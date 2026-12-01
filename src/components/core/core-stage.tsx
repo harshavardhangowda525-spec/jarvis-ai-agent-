@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import type { OrbState } from "@/components/orb";
-import { HexField, HudRings, Spectrum, DataStream, Spark } from "./hud-fx";
+import { HexField, HudRings, Spectrum, DataStream, RingGauge, AgentNet, Radar } from "./hud-fx";
 import { cn } from "@/lib/utils";
 
 // WebGL only in the browser
@@ -29,6 +29,7 @@ const STATE_WORD: Record<OrbState, string> = {
   idle: "STANDING BY", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING",
   executing: "EXECUTING", error: "ATTENTION", offline: "OFFLINE",
 };
+const AGENTS = ["ULTRON", "EV", "MIKE", "RUBIN", "ASTON", "FRIDAY"];
 const PIPE: [string, string][] = [["new", "NEW"], ["contacted", "REACHED"], ["interested", "KEEN"], ["meeting", "MEET"], ["won", "WON"]];
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -83,6 +84,7 @@ function Panel({ title, tag, children, className, delay = 0 }: { title: string; 
     <section className={cn("core-panel", className)} style={{ animationDelay: `${delay}ms` }}>
       <i className="core-corner tl" /><i className="core-corner tr" /><i className="core-corner bl" /><i className="core-corner br" />
       <i className="core-sweep" aria-hidden />
+      <i className="core-trace" aria-hidden />
       <header className="mb-2.5 flex items-center justify-between">
         <h3 className="flex items-center gap-2 text-[10px] font-medium tracking-[0.32em] text-cyan-100/80">
           <i className="core-blink h-1 w-1 rounded-full bg-cyan-300" /><Decode text={title} />
@@ -91,20 +93,6 @@ function Panel({ title, tag, children, className, delay = 0 }: { title: string; 
       </header>
       {children}
     </section>
-  );
-}
-
-function Gauge({ label, on, value }: { label: string; on: boolean | undefined; value?: string }) {
-  return (
-    <div className="py-[5px]">
-      <div className="flex items-center gap-2 text-[10.5px]">
-        <span className="flex-1 tracking-[0.16em] text-white/75">{label}</span>
-        <span className={cn("text-[9px] uppercase tracking-[0.2em]", on ? "text-cyan-200/85" : "text-white/30")}>{value ?? (on == null ? "…" : on ? "online" : "standby")}</span>
-      </div>
-      <div className="mt-1 h-[3px] overflow-hidden bg-white/[0.06]">
-        <div className={cn("h-full transition-all duration-1000", on ? "core-bar w-full" : on === false ? "w-[12%] bg-white/20" : "w-0")} />
-      </div>
-    </div>
   );
 }
 
@@ -156,11 +144,14 @@ export function CoreStage({ state, getLevel, userName, services, jobs, heard }: 
       {/* left HUD */}
       <div className="core-col left">
         <Panel title="SYSTEMS" tag="CORE" delay={100}>
-          <Gauge label="NEURAL CORE" on={services?.ai} />
-          <Gauge label="MEMORY BANK" on={services?.database} />
-          <Gauge label="VOICE MATRIX" on={services?.voice} />
-          <Gauge label="NETWORK" on={services?.search} />
-          <Gauge label="LAPTOP LINK" on={feed?.laptop.online} value={feed ? (feed.laptop.online ? (feed.laptop.device ?? "linked") : "offline") : undefined} />
+          <div className="grid grid-cols-3 gap-y-2">
+            <RingGauge label="NEURAL" on={services?.ai} sub={services ? (services.ai ? "online" : "standby") : "…"} size={58} />
+            <RingGauge label="MEMORY" on={services?.database} sub={services ? (services.database ? "online" : "standby") : "…"} size={58} />
+            <RingGauge label="VOICE" on={services?.voice} sub={services ? (services.voice ? "online" : "standby") : "…"} size={58} />
+            <RingGauge label="NETWORK" on={services?.search} sub={services ? (services.search ? "online" : "standby") : "…"} size={58} />
+            <RingGauge label="LAPTOP" on={feed?.laptop.online} sub={feed ? (feed.laptop.online ? "linked" : "offline") : "…"} size={58} />
+            <RingGauge label="CALLS" on={feed?.calls.enabled} sub={feed ? (feed.calls.running ? "live" : feed.calls.enabled ? "ready" : "off") : "…"} size={58} />
+          </div>
         </Panel>
         <Panel title="OPERATIONS" tag={`${jobs.length} ACTIVE`} delay={250}>
           {jobs.length === 0 && <p className="text-[11px] text-white/40">No tasks running. Ask me for anything.</p>}
@@ -177,9 +168,9 @@ export function CoreStage({ state, getLevel, userName, services, jobs, heard }: 
             ))}
           </ul>
         </Panel>
-        <Panel title="NEURAL TRAFFIC" tag="STREAM" className="min-h-0 flex-1 overflow-hidden" delay={400}>
-          <Spark className="mb-2 h-10 w-full" />
-          <DataStream lines={7} />
+        <Panel title="AGENT NETWORK" tag={`${jobs.filter((j) => j.status === "running").length} WORKING`} className="flex min-h-0 flex-1 flex-col overflow-hidden" delay={400}>
+          <AgentNet busy={jobs.filter((j) => j.status === "running").length} agents={AGENTS} className="min-h-[120px] w-full flex-1" />
+          <div className="mt-1 h-[46px] overflow-hidden opacity-70"><DataStream lines={3} /></div>
         </Panel>
       </div>
 
@@ -194,7 +185,7 @@ export function CoreStage({ state, getLevel, userName, services, jobs, heard }: 
             </ul>
           ) : (
             <div className="flex items-center gap-3">
-              <div className="core-radar" />
+              <Radar blips={feed?.calls.today ?? 0} live={!!feed?.calls.running} size={84} />
               <p className="text-[11px] leading-snug text-white/55">{feed?.calls.error ?? feed?.calls.wait ?? (feed ? `${feed.calls.today} call${feed.calls.today === 1 ? "" : "s"} today` : "Linking…")}</p>
             </div>
           )}
@@ -205,8 +196,8 @@ export function CoreStage({ state, getLevel, userName, services, jobs, heard }: 
               const n = feed?.pipeline[k] ?? 0;
               return (
                 <div key={k} className="text-center">
-                  <div className="relative mx-auto mb-1 h-12 w-2.5 overflow-hidden bg-white/[0.06]">
-                    <div className="core-bar absolute inset-x-0 bottom-0 transition-all duration-1000" style={{ height: `${total ? Math.max(6, (n / total) * 100) : 6}%` }} />
+                  <div className="core-tube relative mx-auto mb-1 h-14 w-3 overflow-hidden bg-white/[0.06]">
+                    <div className="core-bar core-flow absolute inset-x-0 bottom-0 transition-all duration-1000" style={{ height: `${total ? Math.max(6, (n / total) * 100) : 6}%` }} />
                   </div>
                   <div className="font-mono text-[15px] font-light text-cyan-50/95">{n}</div>
                   <div className="text-[7.5px] tracking-[0.12em] text-white/45">{label}</div>
@@ -215,18 +206,22 @@ export function CoreStage({ state, getLevel, userName, services, jobs, heard }: 
             })}
           </div>
         </Panel>
-        <Panel title="ACTIVITY STREAM" tag="LIVE" className="min-h-0 flex-1 overflow-hidden" delay={450}>
-          <ul className="space-y-2">
+        <Panel title="ACTIVITY STREAM" tag="LIVE" className="flex min-h-0 flex-1 flex-col overflow-hidden" delay={450}>
+          <ul className="core-timeline relative min-h-0 space-y-2 overflow-hidden pl-4">
             {(feed?.activity ?? []).map((a, i) => (
-              <li key={a.id} className="core-item leading-tight" style={{ animationDelay: `${i * 60}ms` }}>
+              <li key={a.id} className="core-item relative leading-tight" style={{ animationDelay: `${i * 60}ms` }}>
+                <i className={cn("core-node", a.status === "failed" && "bad")} aria-hidden />
                 <div className="flex items-center gap-2 text-[9px] tracking-[0.2em] text-cyan-100/50">
-                  <i className={cn("h-1 w-1 rounded-full", a.status === "failed" ? "bg-rose-400" : a.status === "success" ? "bg-cyan-300" : "bg-white/30")} />
                   {a.agent} <span className="ml-auto text-white/30">{ago(a.at)}</span>
                 </div>
                 <div className="truncate text-[11px] text-white/80">{a.action}</div>
               </li>
             ))}
           </ul>
+          <div className="mt-auto pt-3">
+            <div className="mb-1 text-[8px] tracking-[0.3em] text-cyan-100/35">VOICE SIGNAL</div>
+            <Spectrum getLevel={level} bars={36} className="h-9 w-full" />
+          </div>
         </Panel>
       </div>
     </div>
@@ -265,6 +260,17 @@ const CORE_CSS = `
 .core-item{animation:core-item .6s ease both}@keyframes core-item{from{opacity:0;transform:translateX(-8px)}to{opacity:1;transform:none}}
 .core-radar{position:relative;width:38px;height:38px;flex:none;border-radius:50%;border:1px solid rgba(103,232,249,.4);background:repeating-radial-gradient(circle,transparent 0 6px,rgba(103,232,249,.12) 6px 7px);overflow:hidden}
 .core-radar::after{content:"";position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,rgba(103,232,249,.55),transparent 25%);animation:core-rot 2.4s linear infinite}
+@property --core-a{syntax:"<angle>";initial-value:0deg;inherits:false}
+.core-trace{position:absolute;inset:0;pointer-events:none;padding:1px;background:conic-gradient(from var(--core-a),transparent 0 70%,rgba(165,243,252,.95) 80%,transparent 90%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:core-trace 5s linear infinite}
+@keyframes core-trace{to{--core-a:360deg}}
+.core-flow{background:repeating-linear-gradient(180deg,#67e8f9 0 4px,rgba(34,211,238,.35) 4px 8px);background-size:100% 16px;animation:core-flow 0.9s linear infinite}
+@keyframes core-flow{to{background-position:0 -16px}}
+.core-tube::after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.12),transparent 30%)}
+.core-timeline::before{content:"";position:absolute;left:4px;top:4px;bottom:4px;width:1px;background:linear-gradient(180deg,rgba(103,232,249,.5),rgba(103,232,249,.05))}
+.core-timeline::after{content:"";position:absolute;left:2px;width:5px;height:22px;border-radius:3px;background:linear-gradient(180deg,transparent,#a5f3fc,transparent);box-shadow:0 0 10px #67e8f9;animation:core-drip 3.2s ease-in infinite}
+@keyframes core-drip{from{top:0;opacity:0}15%{opacity:1}to{top:100%;opacity:0}}
+.core-node{position:absolute;left:-14px;top:3px;width:7px;height:7px;border-radius:50%;border:1px solid #67e8f9;background:#01040a;box-shadow:0 0 6px rgba(103,232,249,.8)}
+.core-node.bad{border-color:#fb7185;box-shadow:0 0 6px rgba(251,113,133,.8)}
 .core-stream-row{animation:core-item .35s ease both;white-space:nowrap;overflow:hidden}
 /* the console's own pieces, placed for this screen: subtitles under the orb, command bar at the bottom */
 .os-reply{position:absolute;left:50%;bottom:92px;z-index:20;width:min(46vw,42rem);transform:translateX(-50%)}

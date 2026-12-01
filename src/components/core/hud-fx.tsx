@@ -180,3 +180,118 @@ export function Spark({ className }: { className?: string }) {
   }, []);
   return <canvas ref={ref} className={className} aria-hidden />;
 }
+
+/** A circular gauge: the value arc fills with a glow, a dashed ring turns over it while it's online. */
+export function RingGauge({ label, on, sub, size = 64 }: { label: string; on: boolean | undefined; sub: string; size?: number }) {
+  const r = size / 2 - 6, c = size / 2, len = 2 * Math.PI * r;
+  const v = on ? 1 : on === false ? 0.12 : 0;
+  return (
+    <div className="flex flex-col items-center">
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} aria-hidden>
+        <circle cx={c} cy={c} r={r} fill="none" stroke="rgba(255,255,255,.07)" strokeWidth="3" />
+        <circle cx={c} cy={c} r={r} fill="none" stroke={on ? "#67e8f9" : "rgba(255,255,255,.3)"} strokeWidth="3" strokeLinecap="round"
+          strokeDasharray={`${len * v} ${len}`} transform={`rotate(-90 ${c} ${c})`} style={{ transition: "stroke-dasharray 1.2s ease", filter: on ? "drop-shadow(0 0 4px #67e8f9)" : undefined }} />
+        <g className={on ? "hud-spin" : undefined} style={{ transformOrigin: `${c}px ${c}px`, animationDuration: "6s" }}>
+          <circle cx={c} cy={c} r={r - 7} fill="none" stroke="rgba(103,232,249,.45)" strokeWidth="1" strokeDasharray="2 4" />
+        </g>
+        <g className={on ? "hud-spin-rev" : undefined} style={{ transformOrigin: `${c}px ${c}px`, animationDuration: "3.5s" }}>
+          <path d={`M ${c} ${c - r + 12} A ${r - 12} ${r - 12} 0 0 1 ${c + r - 12} ${c}`} fill="none" stroke={on ? "rgba(165,243,252,.8)" : "rgba(255,255,255,.15)"} strokeWidth="1.5" />
+        </g>
+        <circle cx={c} cy={c} r="3" fill={on ? "#cffafe" : "rgba(255,255,255,.25)"} className={on ? "core-blink" : undefined} />
+      </svg>
+      <div className="mt-1 text-[8.5px] tracking-[0.2em] text-white/75">{label}</div>
+      <div className={on ? "text-[8px] uppercase tracking-[0.18em] text-cyan-200/80" : "text-[8px] uppercase tracking-[0.18em] text-white/30"}>{sub}</div>
+    </div>
+  );
+}
+
+/**
+ * The agent network: JARVIS at the centre, its agents around it, and packets of light travelling
+ * along the links (faster and more of them while agents are working).
+ */
+export function AgentNet({ busy, agents, className }: { busy: number; agents: string[]; className?: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const busyRef = useRef(busy); busyRef.current = busy;
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return; const ctx = cv.getContext("2d"); if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let raf = 0;
+    const packets: { a: number; b: number; t: number; v: number }[] = [];
+    const t0 = performance.now();
+    const draw = () => {
+      raf = requestAnimationFrame(draw); if (document.hidden) return;
+      const w = cv.clientWidth, h = cv.clientHeight;
+      if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+      const t = (performance.now() - t0) / 1000, cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.38;
+      const nodes = [{ x: cx, y: cy, name: "JARVIS" }, ...agents.map((n, i) => {
+        const a = (i / agents.length) * Math.PI * 2 + t * 0.08;
+        return { x: cx + Math.cos(a) * R * 1.25, y: cy + Math.sin(a) * R, name: n };
+      })];
+      // links
+      for (let i = 1; i < nodes.length; i++) {
+        ctx.strokeStyle = "rgba(103,232,249,.16)"; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(nodes[i].x, nodes[i].y); ctx.stroke();
+        const j = i === nodes.length - 1 ? 1 : i + 1;
+        ctx.strokeStyle = "rgba(103,232,249,.07)"; ctx.beginPath(); ctx.moveTo(nodes[i].x, nodes[i].y); ctx.lineTo(nodes[j].x, nodes[j].y); ctx.stroke();
+      }
+      // packets
+      const rate = 0.04 + busyRef.current * 0.06;
+      if (Math.random() < rate && nodes.length > 1) {
+        const k = 1 + Math.floor(Math.random() * (nodes.length - 1));
+        packets.push(Math.random() < 0.5 ? { a: 0, b: k, t: 0, v: 0.012 + Math.random() * 0.02 } : { a: k, b: 0, t: 0, v: 0.012 + Math.random() * 0.02 });
+      }
+      for (let i = packets.length - 1; i >= 0; i--) {
+        const p = packets[i]; p.t += p.v; if (p.t >= 1) { packets.splice(i, 1); continue; }
+        const A = nodes[p.a], B = nodes[p.b]; if (!A || !B) { packets.splice(i, 1); continue; }
+        const x = A.x + (B.x - A.x) * p.t, y = A.y + (B.y - A.y) * p.t;
+        const g = ctx.createRadialGradient(x, y, 0, x, y, 6); g.addColorStop(0, "rgba(207,250,254,1)"); g.addColorStop(1, "rgba(103,232,249,0)");
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill();
+      }
+      // nodes
+      nodes.forEach((n, i) => {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 2.4 + i);
+        const r = i === 0 ? 7 : 4;
+        ctx.strokeStyle = `rgba(103,232,249,${0.25 + pulse * 0.35})`; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(n.x, n.y, r + 4 + pulse * 3, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = i === 0 ? "#cffafe" : "#67e8f9"; ctx.shadowColor = "#67e8f9"; ctx.shadowBlur = 10;
+        ctx.beginPath(); ctx.arc(n.x, n.y, r, 0, Math.PI * 2); ctx.fill(); ctx.shadowBlur = 0;
+        ctx.fillStyle = "rgba(207,250,254,.7)"; ctx.font = "8px ui-monospace, monospace"; ctx.textAlign = "center";
+        ctx.fillText(n.name, n.x, n.y + (i === 0 ? 20 : 15));
+      });
+    };
+    draw(); return () => cancelAnimationFrame(raf);
+  }, [agents]);
+  return <canvas ref={ref} className={className} aria-hidden />;
+}
+
+/** A radar scope: sweeping beam, range rings, and blips that light up as the beam passes them. */
+export function Radar({ blips, live, size = 92 }: { blips: number; live: boolean; size?: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const st = useRef({ blips, live }); st.current = { blips, live };
+  useEffect(() => {
+    const cv = ref.current; if (!cv) return; const ctx = cv.getContext("2d"); if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2); cv.width = size * dpr; cv.height = size * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const pts = Array.from({ length: 12 }, () => ({ a: Math.random() * Math.PI * 2, r: 0.25 + Math.random() * 0.65 }));
+    let raf = 0; const t0 = performance.now(); const c = size / 2, R = size / 2 - 3;
+    const draw = () => {
+      raf = requestAnimationFrame(draw); if (document.hidden) return;
+      const t = (performance.now() - t0) / 1000, sweep = (t * (st.current.live ? 3.2 : 1.4)) % (Math.PI * 2);
+      ctx.clearRect(0, 0, size, size);
+      ctx.strokeStyle = "rgba(103,232,249,.25)"; ctx.lineWidth = 1;
+      for (const k of [1, 0.66, 0.33]) { ctx.beginPath(); ctx.arc(c, c, R * k, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.beginPath(); ctx.moveTo(c - R, c); ctx.lineTo(c + R, c); ctx.moveTo(c, c - R); ctx.lineTo(c, c + R); ctx.strokeStyle = "rgba(103,232,249,.12)"; ctx.stroke();
+      const g = ctx.createConicGradient(sweep - 0.9, c, c); g.addColorStop(0, "rgba(103,232,249,0)"); g.addColorStop(0.14, "rgba(103,232,249,.55)"); g.addColorStop(0.145, "rgba(103,232,249,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.fill();
+      const n = Math.min(pts.length, Math.max(st.current.live ? 3 : 0, st.current.blips));
+      for (let i = 0; i < n; i++) {
+        const p = pts[i]; let d = sweep - p.a; d = ((d % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+        const glow = Math.max(0, 1 - d / 2.2);
+        ctx.fillStyle = `rgba(${st.current.live ? "251,191,36" : "207,250,254"},${(0.15 + glow * 0.85).toFixed(2)})`;
+        ctx.beginPath(); ctx.arc(c + Math.cos(p.a) * p.r * R, c + Math.sin(p.a) * p.r * R, 2 + glow * 1.5, 0, Math.PI * 2); ctx.fill();
+      }
+    };
+    draw(); return () => cancelAnimationFrame(raf);
+  }, [size]);
+  return <canvas ref={ref} style={{ width: size, height: size }} className="shrink-0 rounded-full" aria-hidden />;
+}
