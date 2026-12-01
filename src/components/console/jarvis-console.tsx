@@ -17,6 +17,7 @@ import { instantAnswer } from "@/lib/instant";
 import { businessEnvCommand } from "@/lib/intel/intent";
 import { HomeOmega, type HomePhase } from "@/components/omega/home-omega";
 import { OmegaStage } from "@/components/omega/omega-stage";
+import { CoreStage, type CoreJob } from "@/components/core/core-stage";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
 import { inIndia, parseOpenLinkRef, parseOpenSite, pickLink, type SiteTarget } from "@/lib/open-site";
@@ -179,12 +180,15 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   const openBriefingRef = useRef<(range?: { from: string; to: string; label: string }) => Promise<void>>(async () => {});
   const [layout, setLayout] = useState<{ hub: Pt; agents: Record<AgentName, Pt>; ribbonY: number } | null>(null);
   // OMEGA (the waveform home) is the default; the classic motion OS stays one click away in Systems
-  const [homeView, setHomeView] = useState<"omega" | "classic">("omega");
-  useEffect(() => { try { if (localStorage.getItem("jarvis-home-view") === "classic") setHomeView("classic"); } catch { /* storage blocked */ } }, []);
-  const omega = homeView === "omega";
+  // JARVIS Core (the orb + live HUD) is the default; OMEGA and the classic motion OS stay in the menu
+  const [homeView, setHomeView] = useState<"core" | "omega" | "classic">("core");
+  useEffect(() => { try { const v = localStorage.getItem("jarvis-home-view"); if (v === "classic" || v === "omega") setHomeView(v); } catch { /* storage blocked */ } }, []);
+  const core = homeView === "core";
+  // the Core screen shares OMEGA's layout slots (.os-reply / .os-heard / .os-cmd) and its calm home
+  const omega = homeView === "omega" || core;
   useEffect(() => {
     try { localStorage.setItem("jarvis-home-view", homeView); } catch { /* storage blocked */ }
-    if (homeView === "omega") { setIntro({ logo: true, online: true, done: true }); setLayout(null); }
+    if (homeView !== "classic") { setIntro({ logo: true, online: true, done: true }); setLayout(null); }
     document.documentElement.dataset.homeView = homeView;
     return () => { delete document.documentElement.dataset.homeView; };
   }, [homeView]);
@@ -1249,7 +1253,9 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       {emails.current && <EmailComposePopup key={emails.current.id} email={emails.current} waiting={emails.waiting} onClose={emails.close} />}
 
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
-      {omega && <OmegaStage phase={homePhase} userName={userName} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.status === "speaking" ? voice.getOutputLevel : undefined} />}
+      {core && <CoreStage state={orbState} getLevel={() => (voice.status === "recording" ? voice.level : voice.status === "speaking" ? voice.getOutputLevel() : 0)} userName={userName} services={services}
+        jobs={jobs.jobs as unknown as CoreJob[]} heard={voiceStarted && !voice.muted ? voice.transcript : undefined} />}
+      {homeView === "omega" && <OmegaStage phase={homePhase} userName={userName} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.status === "speaking" ? voice.getOutputLevel : undefined} />}
       {!omega && <JarvisMotion ref={motion} className="absolute inset-0" cssTarget={stageRef}
         state={jState} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.getOutputLevel}
         paused={humanoidPhase === "active"}
@@ -1401,7 +1407,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
                   <button key={href} onClick={() => { setMenuOpen(false); router.push(href); }} className="rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">{label}</button>
                 ))}
                 <button onClick={() => { setMenuOpen(false); openHumanoid(); }} className="rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">Humanoid</button>
-                <button onClick={() => { setMenuOpen(false); setHomeView(omega ? "classic" : "omega"); }} className="col-span-2 rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">{omega ? "Classic view" : "OMEGA waveform view"}</button>
+                <button onClick={() => { setMenuOpen(false); setHomeView(core ? "omega" : homeView === "omega" ? "classic" : "core"); }} className="col-span-2 rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">{core ? "OMEGA waveform view" : homeView === "omega" ? "Classic view" : "JARVIS Core view"}</button>
                 {/* the agents' chat screens (the side nav is folded away on this screen) */}
                 <a href="/app" onClick={() => setMenuOpen(false)} className="col-span-2 rounded-xl px-3 py-2 text-left text-white/80 transition hover:bg-white/[0.06] hover:text-white">Phone app</a>
                 <button onClick={() => { setMenuOpen(false); launchUltron(); }} className="rounded-xl px-3 py-2 text-left text-white/80 transition hover:bg-white/[0.06] hover:text-white">ULTRON</button>
