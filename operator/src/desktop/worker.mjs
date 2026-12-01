@@ -10,6 +10,7 @@ import { createComputer } from "./computer.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HANDS_CS = path.join(__dirname, "hands.cs");
+const ORB_CS = path.join(__dirname, "orb.cs");
 const HANDS_DIR = path.resolve(__dirname, "../../.hands");
 
 /**
@@ -28,7 +29,7 @@ const HANDS_DIR = path.resolve(__dirname, "../../.hands");
  */
 export function buildHands({ platform = process.platform, exec = execFileSync, env = process.env } = {}) {
   if (platform !== "win32") return null;
-  const hash = createHash("sha1").update(fs.readFileSync(HANDS_CS)).digest("hex").slice(0, 10);
+  const hash = createHash("sha1").update(fs.readFileSync(HANDS_CS)).update(fs.readFileSync(ORB_CS)).digest("hex").slice(0, 10);
   const exe = path.join(HANDS_DIR, `jarvis-hands-${hash}.exe`);
   if (fs.existsSync(exe)) return exe;
   fs.mkdirSync(HANDS_DIR, { recursive: true });
@@ -38,12 +39,20 @@ export function buildHands({ platform = process.platform, exec = execFileSync, e
   const csc = path.join(fw, "csc.exe");
   const base = ["/nologo", "/target:winexe", "/optimize+", `/out:${exe}`, "/r:System.Windows.Forms.dll", "/r:System.Drawing.dll"];
   const uia = ["/define:UIA", ...["UIAutomationClient.dll", "UIAutomationTypes.dll", "WindowsBase.dll"].map((d) => `/r:${path.join(fw, "WPF", d)}`)];
-  log.info("[hands] building JARVIS's hands for this PC (once)…");
-  try { exec(csc, [...base, ...uia, HANDS_CS], { windowsHide: true, stdio: "pipe" }); }
-  catch (e) {
-    log.warn(`[hands] couldn't build with screen reading (${String(e.stdout || e.message).replace(/\s+/g, " ").slice(0, 500)}) — building without it`);
-    exec(csc, [...base, HANDS_CS], { windowsHide: true, stdio: "pipe" });
+  // the corner orb's ears: Windows' own offline speech recognition (System.Speech, part of .NET Framework)
+  const speech = ["/define:SPEECH", "/r:System.Speech.dll"];
+  // last resort: without the corner orb, so calls and laptop control never break because of it
+  const defs = [[...uia, ...speech], [...speech], [...uia], [], [...uia, "/define:NOORB"], ["/define:NOORB"]];
+  log.info("[hands] building JARVIS's hands and corner orb for this PC (once)…");
+  let built = false, why = "";
+  for (const extra of defs) {
+    // csc wants one /define with all symbols
+    const symbols = extra.filter((a) => a.startsWith("/define:")).map((a) => a.slice(8));
+    const args = [...base, ...extra.filter((a) => !a.startsWith("/define:")), ...(symbols.length ? [`/define:${symbols.join(";")}`] : []), HANDS_CS, ...(symbols.includes("NOORB") ? [] : [ORB_CS])];
+    try { exec(csc, args, { windowsHide: true, stdio: "pipe" }); built = true; if (extra !== defs[0]) log.warn(`[hands] built without ${symbols.includes("NOORB") ? "the corner orb" : ["UIA", "SPEECH"].filter((x) => !symbols.includes(x)).join(" + ")} (${why})`); break; }
+    catch (e) { why = String(e.stdout || e.message).replace(/\s+/g, " ").slice(0, 400); }
   }
+  if (!built) throw new Error(`Windows' C# compiler couldn't build JARVIS's hands: ${why}`);
   for (const f of fs.readdirSync(HANDS_DIR)) if (f !== path.basename(exe) && f.endsWith(".exe")) { try { fs.rmSync(path.join(HANDS_DIR, f)); } catch { /* in use */ } }
   log.info("[hands] ready.");
   return exe;
@@ -55,7 +64,8 @@ export const overlayLine = (...parts) => parts.map((p) => String(p ?? "").replac
 /** The "JARVIS is working" frame + bar (Windows). Elsewhere: quiet no-ops, and risky steps are refused. */
 export function createOverlay({ onStop = () => {}, platform = process.platform, spawnImpl = spawn, build = buildHands } = {}) {
   let p = null, buf = "", n = 0, broken = null;
-  const waiting = new Map(), shots = new Map(), ops = new Map();
+  const waiting = new Map(), shots = new Map(), ops = new Map(), played = new Map();
+  const listeners = new Set();
   const start = () => {
     if (platform !== "win32") return null;
     if (p && p.exitCode === null) return p;
@@ -71,6 +81,9 @@ export function createOverlay({ onStop = () => {}, platform = process.platform, 
         const parts = buf.slice(0, i).trim().split("\t"); buf = buf.slice(i + 1);
         const [ev, id, ans] = parts;
         if (ev === "stop") onStop?.();
+        // the corner orb's events (orb.cs): wake / heard / openup / orb-click / orb-btn / speech / played …
+        if (ev === "played" && played.has(id)) { played.get(id)(); played.delete(id); }
+        if (!["res", "shot", "shoterr", "answer", "ready"].includes(ev)) for (const f of listeners) { try { f(ev, parts.slice(1)); } catch { /* a listener's bug never stops the hands */ } }
         if (ev === "answer" && waiting.has(id)) { waiting.get(id)(ans === "yes"); waiting.delete(id); }
         if (ev === "res" && ops.has(id)) {
           const r = ops.get(id); ops.delete(id);
@@ -117,6 +130,19 @@ export function createOverlay({ onStop = () => {}, platform = process.platform, 
       send("shot", id);
     }),
     close: () => { if (p) { try { p.stdin.write("exit\n"); } catch { /* gone */ } } },
+    // ---- the corner orb (orb.cs) ----
+    on: (f) => { listeners.add(f); return () => listeners.delete(f); },
+    cmd: (...parts) => send(...parts),
+    /** The glass card beside the orb (JSON on one line; JSON escapes tabs / newlines). */
+    card: (c) => { const q = start(); if (q) q.stdin.write(`card\t${JSON.stringify(c ?? { mode: "none" })}\n`); },
+    /** Play a voice file (in the temp folder) on the laptop's speakers; resolves when it's done. */
+    play: (file) => new Promise((resolve) => {
+      if (!start()) return resolve();
+      const id = `v${++n}`;
+      const t = setTimeout(() => { played.delete(id); resolve(); }, 120_000);
+      played.set(id, () => { clearTimeout(t); resolve(); });
+      send("play", id, file);
+    }),
   };
 }
 
@@ -129,8 +155,10 @@ export const onHandsStop = (f) => { stopHandlers.add(f); };
 export const runWinPs = (a) => hands().op(a);
 
 export class DesktopWorker {
-  constructor({ pollMs = 3000, fetchImpl = fetch, ps = runWinPs, overlay = null, platform = process.platform } = {}) {
+  constructor({ pollMs = 3000, fetchImpl = fetch, ps = runWinPs, overlay = null, platform = process.platform, orb = null } = {}) {
     this.pollMs = pollMs; this.fetch = fetchImpl; this.ps = ps; this.platform = platform; this.timer = null; this.busy = false; this.warned = "";
+    // the corner orb (when it's running) shows the steps and asks Yes / No; otherwise the bar does
+    this.orb = orb; this.started = false;
     this.overlay = overlay ?? hands();
     if (!overlay) onHandsStop(() => this.stop());
     this.computer = createComputer({
@@ -140,8 +168,11 @@ export class DesktopWorker {
       report: (id, b) => this.api("/api/desktop/tasks", { action: "report", id, ...b }),
       input: (a) => this.ps({ op: "input", ...a }),
       openApp: (name) => this.ps({ op: "open-app", app: String(name).slice(0, 80) }),
-      confirm: (q, detail) => this.overlay.ask(q, detail),
-      label: (t) => { if (t) this.overlay.show(t); else this.overlay.hide(); },
+      confirm: (q, detail) => (this.orb?.active ? this.orb.approve(q, detail) : this.overlay.ask(q, detail)),
+      label: (t) => {
+        if (this.orb?.active) { if (t) { if (!this.started) { this.started = true; this.orb.working(t); } else this.orb.step(t); } return; }
+        if (t) this.overlay.show(t); else this.overlay.hide();
+      },
       ripple: (x, y) => this.overlay.ripple(x, y),
       onStep: (s) => log.info(`[desktop] ${s.n}. ${s.say} (${s.action})`),
     });
@@ -189,7 +220,8 @@ export class DesktopWorker {
     if (!task) return;
     this.busy = true;
     log.info(`[desktop] job on ${os.hostname()}: ${task.goal}`);
-    try { const r = await this.computer.run(task); log.info(`[desktop] ${r.status}: ${r.say}`); }
-    finally { this.busy = false; }
+    this.started = false;
+    try { const r = await this.computer.run(task); log.info(`[desktop] ${r.status}: ${r.say}`); if (this.orb?.active) this.orb.finished(r.status, r.say); }
+    finally { this.busy = false; this.started = false; }
   }
 }

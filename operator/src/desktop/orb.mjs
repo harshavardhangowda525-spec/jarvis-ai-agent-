@@ -1,0 +1,183 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawn } from "node:child_process";
+import { log } from "../log.mjs";
+import { readLink } from "../maps/finder.mjs";
+import { hands as sharedHands } from "./worker.mjs";
+
+/**
+ * JARVIS's corner orb (Windows): always at the bottom-right, listening for "Jarvis".
+ *  - "Jarvis open up"      → opens the full JARVIS dashboard
+ *  - "Jarvis, <anything>"  → the same JARVIS brain and tools as the dashboard; it answers out loud
+ *  - laptop jobs           → the orb turns amber and lists each step; Stop any time
+ *  - anything risky        → it shows exactly what it will do and waits for your Send / No
+ * The orb itself (drawing, Windows speech recognition, playing the voice) lives in orb.cs.
+ */
+
+/** "Jarvis open up" and friends. Pure (tested). */
+export const isOpenUp = (t) => /\b(open\s*(it\s*)?up|open (the |your )?(dashboard|console|command cent(er|re))|show (me )?(the |your )?dashboard)\b/i.test(t);
+/** What you said, without the wake word. Pure (tested). */
+export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?jarvis\b[\s,.!:-]*/i, "").trim();
+/** A spoken answer, short enough for a subtitle. Pure (tested). */
+export const subtitle = (t, max = 240) => { const s = String(t || "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
+
+export class CornerOrb {
+  constructor({ handsImpl = null, fetchImpl = fetch, link = readLink, platform = process.platform, open = null, tmp = os.tmpdir(), env = process.env } = {}) {
+    this.h = handsImpl ?? sharedHands();
+    this.fetch = fetchImpl; this.link = link; this.platform = platform; this.tmp = tmp; this.env = env;
+    this.openImpl = open;
+    this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
+    this.speech = null; this.onStop = () => {}; this.active = false;
+  }
+
+  start() {
+    if (this.platform !== "win32" || this.env.OPERATOR_ORB === "off") return false;
+    this.h.on((ev, a) => { void this.event(ev, a).catch((e) => log.warn(`[orb] ${e.message}`)); });
+    this.h.cmd("orb-on");
+    this.active = true;
+    this.set("idle");
+    log.info("[orb] JARVIS is in the corner — say \"Jarvis …\" or click the orb. \"Jarvis, open up\" opens the dashboard.");
+    return true;
+  }
+
+  set(state, card = null) {
+    this.state = state;
+    this.h.cmd("orb", state);
+    this.h.card(card ?? { mode: "none" });
+    clearTimeout(this.idleTimer);
+  }
+  idleSoon(ms = 5000) { clearTimeout(this.idleTimer); this.idleTimer = setTimeout(() => { if (!this.pending && !this.steps.length) this.set("idle"); }, ms); }
+
+  async event(ev, a) {
+    if (ev === "speech") {
+      this.speech = a[0] === "on";
+      if (!this.speech) { log.warn(`[orb] voice recognition is off: ${a[1] || "unknown"} — click the orb to type instead isn't available yet`); this.set("idle", { mode: "speaking", tag: "SETUP", text: `I can't hear yet: ${a[1] || "Windows speech recognition is missing"}.` }); this.idleSoon(12_000); }
+      return;
+    }
+    if (ev === "orb-click") { if (this.pending) return; this.h.cmd("stopplay"); this.h.cmd("listen"); return; }
+    if (ev === "wake") { if (this.pending || this.steps.length) return; this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening…", wave: "1" }); this.idleSoon(10_000); return; }
+    if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
+    if (ev === "openup" || ev === "orb-open") return this.openUp();
+    if (ev === "orb-btn") return this.button(a[0]);
+    if (ev === "heard") return this.heard(a[0] || "", a[1] || "");
+  }
+
+  /** What you said: JARVIS's own speech-to-text on the recording (better than Windows'), else Windows' words. */
+  async heard(sapiText, wavB64) {
+    if (this.busy) return;
+    this.busy = true;
+    try {
+      this.set("listening", { mode: "listening", tag: "MIC", text: subtitle(command(sapiText) || "…"), wave: "1" });
+      let text = sapiText;
+      if (wavB64) { const t = await this.stt(wavB64).catch(() => null); if (t) text = t; }
+      const cmd = command(text);
+      if (!cmd || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
+      if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(); return; }
+      this.set("thinking", { mode: "thinking", tag: "BRAIN", title: subtitle(cmd, 160), wave: "0" });
+      const r = await this.api("/api/desktop/ask", { text: cmd });
+      const did = (r.did ?? []).slice(0, 4).map((t) => ({ t: subtitle(t, 70), s: "done" }));
+      await this.say(r.reply || "Done.", did);
+    } catch (e) {
+      await this.say(`Sorry, I couldn't do that: ${String(e.message || e).slice(0, 140)}`);
+    } finally { this.busy = false; }
+  }
+
+  /** Speak (JARVIS's voice from the server, played on the laptop) with the subtitle beside the orb. */
+  async say(text, steps = []) {
+    this.set("speaking", { mode: "speaking", tag: "VOICE", text: subtitle(text), steps, wave: "1" });
+    try {
+      const file = await this.tts(subtitle(text, 600));
+      if (file) { await this.h.play(file); fs.rm(file, { force: true }, () => {}); }
+    } catch (e) { log.warn(`[orb] voice: ${e.message}`); }
+    if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(4500); }
+  }
+
+  /** "Jarvis, open up": the orb flies to the centre and the dashboard opens full-size. */
+  async openUp() {
+    const l = this.link();
+    this.set("openup");
+    if (!l) { await this.say("This laptop isn't connected to JARVIS yet."); return; }
+    const url = `${l.url}/dashboard`;
+    try { (this.openImpl ?? openApp)(url); } catch (e) { log.warn(`[orb] couldn't open the dashboard: ${e.message}`); }
+    await new Promise((r) => setTimeout(r, 2300));
+    this.set("idle");
+  }
+
+  // ---- laptop jobs (DesktopWorker) ----
+  working(goal) {
+    this.steps = [];
+    this.goal = subtitle(goal, 120);
+    this.h.cmd("frame", "1");
+    this.render();
+  }
+  step(say) {
+    for (const s of this.steps) s.s = "done";
+    this.steps.push({ t: subtitle(say, 70), s: "now" });
+    this.render();
+  }
+  render() {
+    this.set("working", {
+      mode: "working", tag: `STEP ${this.steps.length || 1}`, title: this.goal, steps: this.steps.slice(-5),
+      buttons: [{ id: "stop", label: "■  Stop", kind: "stop" }],
+    });
+  }
+  finished(status, result) {
+    this.h.cmd("frame", "0");
+    for (const s of this.steps) s.s = "done";
+    const steps = this.steps.slice(-4); this.steps = [];
+    void this.say(result || (status === "done" ? "Done." : "Stopped."), steps);
+  }
+
+  /** Before anything risky: the exact action with Send / No. No answer within 2 minutes = no. */
+  approve(question, detail = "") {
+    return new Promise((resolve) => {
+      const id = `a${++this.n}`;
+      const t = setTimeout(() => { if (this.pending?.id === id) { this.pending = null; this.render(); resolve(false); } }, 120_000);
+      this.pending = { id, resolve: (v) => { clearTimeout(t); this.pending = null; resolve(v); } };
+      this.set("approve", { mode: "approve", tag: "CONFIRM", meta: subtitle(question, 160), text: subtitle(detail || question, 400), buttons: [{ id: "yes", label: "Yes, go ahead", kind: "main" }, { id: "no", label: "No", kind: "stop" }] });
+    });
+  }
+  button(id) {
+    if (this.pending && (id === "yes" || id === "no")) { const p = this.pending; p.resolve(id === "yes"); if (this.steps.length) this.render(); else this.set("idle"); return; }
+    if (id === "stop") { this.onStop(); }
+  }
+
+  /** During a phone call the orb stops listening (it would hear the call). */
+  setInCall(on) { this.h.cmd("mute", on ? "1" : "0"); }
+
+  // ---- the server ----
+  async api(p, body) {
+    const l = this.link();
+    if (!l) throw new Error("this laptop isn't connected to JARVIS");
+    const r = await this.fetch(`${l.url}${p}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.ok) throw new Error(j?.error || `JARVIS answered ${r.status}`);
+    return j.data;
+  }
+  async stt(b64) {
+    const l = this.link(); if (!l) return null;
+    const form = new FormData();
+    form.append("audio", new Blob([Buffer.from(b64, "base64")], { type: "audio/wav" }), "orb.wav");
+    const r = await this.fetch(`${l.url}/api/voice/stt`, { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(30_000) });
+    const j = await r.json().catch(() => null);
+    return r.ok && j?.ok ? String(j.data?.text || "").trim() || null : null;
+  }
+  async tts(text) {
+    const l = this.link(); if (!l) return null;
+    const r = await this.fetch(`${l.url}/api/voice/tts`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: AbortSignal.timeout(45_000) });
+    if (!r.ok) { const j = await r.json().catch(() => null); throw new Error(j?.error || `voice ${r.status}`); }
+    const ext = /wav/i.test(r.headers.get("content-type") || "") ? "wav" : "mp3";
+    const file = path.join(this.tmp, `jarvis-orb-${process.pid}-${++this.n}.${ext}`);
+    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+    return file;
+  }
+}
+
+/** Open the dashboard as its own full-size app window (Edge), else in the default browser. */
+function openApp(url) {
+  if (!/^https?:\/\/[^\s"]+$/.test(url)) throw new Error("bad dashboard address");
+  const edge = ["ProgramFiles(x86)", "ProgramFiles"].map((k) => process.env[k] && path.join(process.env[k], "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => p && fs.existsSync(p));
+  const args = edge ? [edge, [`--app=${url}`, "--start-maximized"]] : ["cmd.exe", ["/c", "start", "", url]];
+  spawn(args[0], args[1], { detached: true, stdio: "ignore", windowsHide: !edge }).unref();
+}

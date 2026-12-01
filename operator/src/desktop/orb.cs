@@ -1,0 +1,445 @@
+// JARVIS's corner orb on Windows: a glowing particle orb that lives at the bottom-right of the screen,
+// listens for "Jarvis", shows a glass card beside it (what you said, the steps it's doing, a Yes / No
+// before anything risky, its spoken answer) and plays JARVIS's voice. Built into the same small
+// program as JARVIS's hands (hands.cs), driven by the JARVIS helper over stdin / stdout.
+// C# 5 (the compiler that ships with Windows): no string interpolation, no ?. operator.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+#if SPEECH
+using System.Speech.Recognition;
+#endif
+
+/** A borderless window drawn with real per-pixel transparency (soft glow over the desktop). */
+public class JvLayered : Form {
+  [StructLayout(LayoutKind.Sequential)] struct PT { public int x, y; public PT(int a, int b) { x = a; y = b; } }
+  [StructLayout(LayoutKind.Sequential)] struct SZ { public int cx, cy; public SZ(int a, int b) { cx = a; cy = b; } }
+  [StructLayout(LayoutKind.Sequential, Pack = 1)] struct BLEND { public byte op, flags, alpha, format; }
+  [DllImport("user32.dll")] static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr hdcDst, ref PT pptDst, ref SZ psize, IntPtr hdcSrc, ref PT pprSrc, int crKey, ref BLEND pblend, int dwFlags);
+  [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr h);
+  [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr h, IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr CreateCompatibleDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern bool DeleteDC(IntPtr dc);
+  [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc, IntPtr o);
+  [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr o);
+
+  public JvLayered() { FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = true; StartPosition = FormStartPosition.Manual; }
+  protected override bool ShowWithoutActivation { get { return true; } }
+  protected override CreateParams CreateParams {
+    get { CreateParams cp = base.CreateParams; cp.ExStyle |= 0x80000 | 0x80 | 0x08000000; return cp; } // layered, tool window, no activate
+  }
+  /** Put a 32-bit premultiplied bitmap on screen at (x, y). */
+  public void Push(Bitmap bmp, int x, int y) {
+    IntPtr screen = GetDC(IntPtr.Zero), mem = CreateCompatibleDC(screen), hb = IntPtr.Zero, old = IntPtr.Zero;
+    try {
+      hb = bmp.GetHbitmap(Color.FromArgb(0)); old = SelectObject(mem, hb);
+      PT dst = new PT(x, y), src = new PT(0, 0); SZ sz = new SZ(bmp.Width, bmp.Height);
+      BLEND bl = new BLEND(); bl.op = 0; bl.flags = 0; bl.alpha = 255; bl.format = 1;
+      UpdateLayeredWindow(Handle, screen, ref dst, ref sz, mem, ref src, 0, ref bl, 2);
+    } finally {
+      if (hb != IntPtr.Zero) { SelectObject(mem, old); DeleteObject(hb); }
+      DeleteDC(mem); ReleaseDC(IntPtr.Zero, screen);
+    }
+  }
+}
+
+public static class JvOrb {
+  public static JvLayered OrbWin, CardWin;
+  static System.Windows.Forms.Timer timer;
+  static int tick = 0;
+  static string state = "idle";
+  static double size = 76, sizeT = 76, level = 0, micLevel = 0, flyT = 0, cardAlpha = 0;
+  static Color col = Color.FromArgb(103, 232, 249), colT = Color.FromArgb(103, 232, 249);
+  static float[] px, py, pz, ps;
+  const int N = 760, W = 190; // particles; orb window size (the orb + its glow)
+  static readonly Random rnd = new Random();
+  public static bool On = false;
+
+  // the card beside the orb
+  static string cMode = "none", cTag = "", cTitle = "", cText = "", cMeta = "";
+  static List<string[]> cSteps = new List<string[]>();   // [text, done|now|todo]
+  static List<string[]> cButtons = new List<string[]>(); // [id, label, main|stop|plain]
+  static List<KeyValuePair<RectangleF, string>> hits = new List<KeyValuePair<RectangleF, string>>();
+  static bool cWave = false;
+  static int cardX, cardY, cardW = 360, cardH = 10;
+
+  static Color StateColor(string s) {
+    if (s == "listening") return Color.FromArgb(52, 211, 153);
+    if (s == "working") return Color.FromArgb(251, 191, 36);
+    if (s == "speaking") return Color.FromArgb(125, 211, 252);
+    if (s == "error") return Color.FromArgb(248, 113, 113);
+    return Color.FromArgb(103, 232, 249);
+  }
+  static double StateSize(string s) {
+    if (s == "listening") return 104; if (s == "speaking") return 98; if (s == "working" || s == "approve" || s == "thinking") return 92; return 76;
+  }
+  static string StateTag(string s) {
+    if (s == "listening") return "LISTENING"; if (s == "working") return "WORKING"; if (s == "approve") return "NEEDS YOU";
+    if (s == "speaking") return "SPEAKING"; if (s == "thinking") return "THINKING"; if (s == "error") return "ATTENTION"; return "JARVIS";
+  }
+
+  public static void Start() {
+    if (On) return; On = true;
+    px = new float[N]; py = new float[N]; pz = new float[N]; ps = new float[N];
+    double g = Math.PI * (3 - Math.Sqrt(5));
+    for (int i = 0; i < N; i++) { double y = 1 - (i / (double)(N - 1)) * 2, r = Math.Sqrt(1 - y * y), t = g * i; px[i] = (float)(Math.Cos(t) * r); py[i] = (float)y; pz[i] = (float)(Math.Sin(t) * r); ps[i] = (float)rnd.NextDouble(); }
+    OrbWin = new JvLayered(); CardWin = new JvLayered();
+    OrbWin.Width = W; OrbWin.Height = W; CardWin.Width = cardW; CardWin.Height = 40;
+    OrbWin.MouseClick += delegate (object s, MouseEventArgs e) { if (e.Button == MouseButtons.Left) JvOverlay.Emit("orb-click"); else if (e.Button == MouseButtons.Right) JvOverlay.Emit("orb-menu"); };
+    OrbWin.MouseDoubleClick += delegate { JvOverlay.Emit("orb-open"); };
+    OrbWin.Cursor = Cursors.Hand;
+    CardWin.MouseClick += delegate (object s, MouseEventArgs e) {
+      foreach (KeyValuePair<RectangleF, string> h in hits) if (h.Key.Contains(e.X, e.Y)) { JvOverlay.Emit("orb-btn\t" + h.Value); return; }
+    };
+    OrbWin.Show(); CardWin.Show(); CardWin.Visible = false;
+    timer = new System.Windows.Forms.Timer(); timer.Interval = 33; timer.Tick += delegate { Frame(); }; timer.Start();
+#if SPEECH
+    Ears.Start();
+#else
+    JvOverlay.Emit("speech\toff\tvoice recognition isn't part of this build");
+#endif
+  }
+
+  /** Commands from the JARVIS helper (UI thread). */
+  public static bool Handle(string cmd, string[] p) {
+    if (cmd == "orb-on") { Start(); return true; }
+    if (!On) return cmd.StartsWith("orb") || cmd == "card" || cmd == "listen" || cmd == "mute" || cmd == "play" || cmd == "stopplay";
+    if (cmd == "orb" && p.Length > 1) { state = p[1]; colT = StateColor(state); sizeT = StateSize(state); if (state == "openup") flyT = 0.001; return true; }
+    if (cmd == "orb-off") { OrbWin.Hide(); CardWin.Hide(); return true; }
+    if (cmd == "card" && p.Length > 1) { SetCard(string.Join("\t", p, 1, p.Length - 1)); return true; }
+#if SPEECH
+    if (cmd == "listen") { Ears.Listen(); return true; }
+    if (cmd == "mute" && p.Length > 1) { Ears.Muted = p[1] == "1"; return true; }
+#endif
+    if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
+    if (cmd == "stopplay") { Voice.Stop(); return true; }
+    return cmd == "listen" || cmd == "mute";
+  }
+
+  static void SetCard(string json) {
+    Dictionary<string, object> d = null;
+    try { d = Json.Parse(json) as Dictionary<string, object>; } catch (Exception) { }
+    if (d == null) return;
+    cMode = S(d, "mode", "none"); cTag = S(d, "tag", ""); cTitle = S(d, "title", ""); cText = S(d, "text", ""); cMeta = S(d, "meta", "");
+    cWave = S(d, "wave", "") == "1";
+    cSteps.Clear(); cButtons.Clear();
+    object o;
+    if (d.TryGetValue("steps", out o) && o is List<object>) foreach (object x in (List<object>)o) { Dictionary<string, object> s = x as Dictionary<string, object>; if (s != null) cSteps.Add(new string[] { S(s, "t", ""), S(s, "s", "todo") }); }
+    if (d.TryGetValue("buttons", out o) && o is List<object>) foreach (object x in (List<object>)o) { Dictionary<string, object> b = x as Dictionary<string, object>; if (b != null) cButtons.Add(new string[] { S(b, "id", ""), S(b, "label", ""), S(b, "kind", "plain") }); }
+  }
+  static string S(Dictionary<string, object> d, string k, string def) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : def; }
+
+  static Color Mix(Color a, Color b, double t) { return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t)); }
+  static Color A(Color c, double a) { return Color.FromArgb(Math.Max(0, Math.Min(255, (int)(a * 255))), c); }
+
+  static void Frame() {
+    tick++;
+    double t = tick / 30.0;
+    col = Mix(col, colT, 0.12);
+    size += (sizeT - size) * 0.15;
+#if SPEECH
+    micLevel = Ears.Level;
+#endif
+    double want = state == "listening" ? Math.Max(0.15, micLevel) : state == "speaking" ? 0.35 + 0.3 * Math.Abs(Math.Sin(t * 7)) * Math.Abs(Math.Sin(t * 2.3)) : state == "working" || state == "thinking" ? 0.18 + 0.1 * Math.Sin(t * 5) : 0.06;
+    level += (want - level) * 0.2;
+    Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+    // where the orb sits: bottom-right, or flying to the centre for "open up"
+    double cx = wa.Right - 64, cy = wa.Bottom - 78;
+    double scale = 1;
+    if (state == "openup") { flyT = Math.Min(1, flyT + 0.05); double e = 1 - Math.Pow(1 - flyT, 3); cx += (wa.Left + wa.Width / 2.0 - cx) * e; cy += (wa.Top + wa.Height / 2.0 - cy) * e; scale = 1 + e * 2.4; }
+    else flyT = 0;
+    int ow = (int)(W * scale);
+    using (Bitmap bmp = new Bitmap(ow, ow, PixelFormat.Format32bppArgb)) {
+      using (Graphics gr = Graphics.FromImage(bmp)) { gr.SmoothingMode = SmoothingMode.AntiAlias; gr.TextRenderingHint = TextRenderingHint.AntiAliasGridFit; DrawOrb(gr, ow, size * scale, t); }
+      OrbWin.Push(bmp, (int)(cx - ow / 2.0), (int)(cy - ow / 2.0));
+    }
+    // the card: fades in/out, sits to the left of the orb, bottoms aligned
+    double ca = cMode == "none" || state == "openup" ? 0 : 1;
+    cardAlpha += (ca - cardAlpha) * 0.2;
+    if (cardAlpha < 0.02) { if (CardWin.Visible) CardWin.Hide(); return; }
+    if (!CardWin.Visible) CardWin.Show();
+    using (Bitmap bmp = new Bitmap(cardW, 600, PixelFormat.Format32bppArgb)) {
+      using (Graphics gr = Graphics.FromImage(bmp)) { gr.SmoothingMode = SmoothingMode.AntiAlias; gr.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; cardH = DrawCard(gr, t); }
+      using (Bitmap cut = bmp.Clone(new Rectangle(0, 0, cardW, Math.Max(20, cardH)), PixelFormat.Format32bppArgb)) {
+        if (cardAlpha < 0.98) FadeBitmap(cut, cardAlpha);
+        cardX = (int)(cx - size / 2 - 26 - cardW); cardY = (int)(cy + size / 2 + 12 - cardH);
+        CardWin.Push(cut, cardX + (int)((1 - cardAlpha) * 18), cardY);
+      }
+    }
+  }
+
+  static void FadeBitmap(Bitmap b, double a) {
+    BitmapData d = b.LockBits(new Rectangle(0, 0, b.Width, b.Height), ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
+    byte[] buf = new byte[d.Stride * b.Height]; Marshal.Copy(d.Scan0, buf, 0, buf.Length);
+    for (int i = 3; i < buf.Length; i += 4) buf[i] = (byte)(buf[i] * a);
+    Marshal.Copy(buf, 0, d.Scan0, buf.Length); b.UnlockBits(d);
+  }
+
+  static void DrawOrb(Graphics g, int w, double sz, double t) {
+    float c = w / 2f, R = (float)(sz * 0.39);
+    bool active = state != "idle";
+    // halo
+    using (GraphicsPath hp = new GraphicsPath()) {
+      float hr = (float)(sz * (0.78 + 0.06 * Math.Sin(t * 1.8)));
+      hp.AddEllipse(c - hr, c - hr, hr * 2, hr * 2);
+      using (PathGradientBrush pb = new PathGradientBrush(hp)) { pb.CenterColor = A(col, 0.30 + level * 0.3); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, hp); }
+    }
+    // tick ring
+    float tr = (float)(sz * 0.56);
+    for (int i = 0; i < 60; i++) {
+      double a = i / 60.0 * Math.PI * 2 + t * 0.4; float L = i % 5 == 0 ? 7 : 3;
+      using (Pen p = new Pen(A(col, i % 5 == 0 ? 0.8 : 0.32), 1f))
+        g.DrawLine(p, c + (float)(Math.Cos(a) * tr), c + (float)(Math.Sin(a) * tr), c + (float)(Math.Cos(a) * (tr + L)), c + (float)(Math.Sin(a) * (tr + L)));
+    }
+    // two glowing arcs turning the other way
+    float ar = (float)(sz * 0.48); double rot = -t * (active ? 130 : 45);
+    using (Pen glow = new Pen(A(col, 0.25), 6f)) using (Pen p = new Pen(A(col, 0.95), 2f)) {
+      glow.StartCap = glow.EndCap = p.StartCap = p.EndCap = LineCap.Round;
+      g.DrawArc(glow, c - ar, c - ar, ar * 2, ar * 2, (float)rot, 63); g.DrawArc(p, c - ar, c - ar, ar * 2, ar * 2, (float)rot, 63);
+      g.DrawArc(glow, c - ar, c - ar, ar * 2, ar * 2, (float)rot + 180, 40); g.DrawArc(p, c - ar, c - ar, ar * 2, ar * 2, (float)rot + 180, 40);
+    }
+    // the hot core
+    using (GraphicsPath cp = new GraphicsPath()) {
+      float cr = (float)(R * (1.05 + level));
+      cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
+      using (PathGradientBrush pb = new PathGradientBrush(cp)) {
+        ColorBlend cb = new ColorBlend(3);
+        cb.Colors = new Color[] { A(col, 0), A(col, 0.45), Color.FromArgb(235, 255, 255, 255) };
+        cb.Positions = new float[] { 0f, 0.7f, 1f };
+        pb.InterpolationColors = cb; g.FillPath(pb, cp);
+      }
+    }
+    // the particle sphere: rotating, rippling with noise and the voice level
+    double ry = t * 0.5, rx = Math.Sin(t * 0.3) * 0.3, cyr = Math.Cos(ry), syr = Math.Sin(ry), cxr = Math.Cos(rx), sxr = Math.Sin(rx);
+    using (SolidBrush b = new SolidBrush(col)) {
+      for (int i = 0; i < N; i++) {
+        double x0 = px[i], y0 = py[i], z0 = pz[i];
+        double n = Math.Sin(x0 * 4 + t * 1.7) * Math.Cos(y0 * 3 - t * 1.3) * Math.Sin(z0 * 5 + t);
+        double k = 1 + 0.09 * n + level * 0.35 * n + level * 0.1;
+        double x = x0 * k, y = y0 * k, z = z0 * k;
+        double x1 = x * cyr - z * syr, z1 = x * syr + z * cyr, y1 = y * cxr - z1 * sxr, z2 = y * sxr + z1 * cxr;
+        double pr = 2.6 / (2.6 + z2);
+        float sx = (float)(c + x1 * R * pr), sy = (float)(c + y1 * R * pr);
+        double al = (0.25 + 0.55 * (1 - (z2 + 1) / 2)) * (0.6 + 0.4 * ps[i]);
+        b.Color = A(col, al); float d = 1.1f + ps[i] * 0.9f * (float)(sz / 76.0);
+        g.FillRectangle(b, sx, sy, d, d);
+      }
+    }
+    // the state word under the orb
+    if (state != "openup") using (Font f = new Font("Segoe UI", 6.5f, FontStyle.Bold)) using (SolidBrush tb = new SolidBrush(A(col, 0.9))) {
+      string tag = Spaced(StateTag(state)); SizeF m = g.MeasureString(tag, f);
+      g.DrawString(tag, f, tb, c - m.Width / 2, c + (float)(sz * 0.62) + 4);
+    }
+  }
+  static string Spaced(string s) { StringBuilder b = new StringBuilder(); foreach (char ch in s) { b.Append(ch); b.Append(' '); } return b.ToString().TrimEnd(); }
+
+  static int DrawCard(Graphics g, double t) {
+    hits.Clear();
+    Color cy = Color.FromArgb(103, 232, 249), soft = Color.FromArgb(165, 243, 252);
+    float pad = 16, y = 14, inner = cardW - pad * 2;
+    // measure first (height depends on the text), then paint the glass behind it
+    using (Font fH = new Font("Segoe UI", 7.2f, FontStyle.Bold)) using (Font fT = new Font("Segoe UI Light", 11f)) using (Font fS = new Font("Segoe UI", 9f)) using (Font fM = new Font("Segoe UI", 8f)) using (Font fB = new Font("Segoe UI", 8.5f, FontStyle.Bold)) {
+      float h = 14 + 18;
+      if (cMeta != "") h += g.MeasureString(cMeta, fM, (int)inner).Height + 4;
+      if (cTitle != "") h += g.MeasureString(cTitle, fS, (int)inner).Height + 6;
+      if (cText != "") h += g.MeasureString(cText, cMode == "approve" ? fS : fT, (int)(inner - (cMode == "approve" ? 20 : 0))).Height + (cMode == "approve" ? 18 : 6);
+      h += cSteps.Count * 21;
+      if (cWave) h += 32;
+      if (cMode == "working") h += 12;
+      if (cButtons.Count > 0) h += 40;
+      int H = (int)Math.Ceiling(h + 8);
+      // glass panel with cut corners
+      using (GraphicsPath p = new GraphicsPath()) {
+        p.AddLines(new PointF[] { new PointF(0, 0), new PointF(cardW - 15, 0), new PointF(cardW - 1, 14), new PointF(cardW - 1, H - 1), new PointF(14, H - 1), new PointF(0, H - 15) }); p.CloseFigure();
+        using (LinearGradientBrush lb = new LinearGradientBrush(new Rectangle(0, 0, cardW, H), Color.FromArgb(225, 10, 40, 60), Color.FromArgb(232, 3, 12, 22), 60f)) g.FillPath(lb, p);
+        using (Pen bp = new Pen(A(cy, 0.32), 1f)) g.DrawPath(bp, p);
+        // a light tracing the border
+        float per = 2 * (cardW + H), pos = (float)((t * 160) % per);
+        PointF a = Along(pos, H), b2 = Along((pos + 70) % per, H);
+        using (Pen tp = new Pen(A(soft, 0.9), 1.6f)) g.DrawLine(tp, a, Along((pos + 35) % per, H));
+        using (Pen tp2 = new Pen(A(soft, 0.45), 1.2f)) g.DrawLine(tp2, Along((pos + 35) % per, H), b2);
+      }
+      // header: blinking dot, title, tag
+      bool blink = (tick / 18) % 2 == 0;
+      using (SolidBrush db = new SolidBrush(A(cy, blink ? 1 : 0.25))) g.FillEllipse(db, pad, y + 3, 5, 5);
+      string head = cMode == "listening" ? "LISTENING" : cMode == "working" ? "ON YOUR LAPTOP" : cMode == "approve" ? "APPROVAL NEEDED" : cMode == "speaking" ? "JARVIS" : cMode == "thinking" ? "THINKING" : "JARVIS";
+      using (SolidBrush hb = new SolidBrush(A(soft, 0.85))) g.DrawString(Spaced(head), fH, hb, pad + 12, y);
+      if (cTag != "") {
+        string tg = Spaced(cTag.ToUpperInvariant()); SizeF m = g.MeasureString(tg, fH);
+        using (Pen tp = new Pen(A(cy, 0.35))) g.DrawRectangle(tp, cardW - pad - m.Width - 6, y - 2, m.Width + 6, m.Height + 2);
+        using (SolidBrush hb = new SolidBrush(A(soft, 0.8))) g.DrawString(tg, fH, hb, cardW - pad - m.Width - 3, y - 1);
+      }
+      y += 22;
+      if (cMeta != "") { using (SolidBrush mb = new SolidBrush(Color.FromArgb(130, 255, 255, 255))) { RectangleF r = new RectangleF(pad, y, inner, 200); g.DrawString(cMeta, fM, mb, r); y += g.MeasureString(cMeta, fM, (int)inner).Height + 4; } }
+      if (cTitle != "") { using (SolidBrush wb = new SolidBrush(Color.FromArgb(235, 255, 255, 255))) { g.DrawString(cTitle, fS, wb, new RectangleF(pad, y, inner, 200)); y += g.MeasureString(cTitle, fS, (int)inner).Height + 6; } }
+      if (cText != "") {
+        if (cMode == "approve") {
+          float th = g.MeasureString(cText, fS, (int)(inner - 20)).Height;
+          using (SolidBrush qb = new SolidBrush(A(cy, 0.08))) g.FillRectangle(qb, pad, y, inner, th + 14);
+          using (Pen qp = new Pen(cy, 2f)) g.DrawLine(qp, pad + 1, y, pad + 1, y + th + 14);
+          using (SolidBrush wb = new SolidBrush(Color.White)) g.DrawString(cText, fS, wb, new RectangleF(pad + 12, y + 7, inner - 20, th + 4));
+          y += th + 18;
+        } else {
+          float th = g.MeasureString(cText, fT, (int)inner).Height;
+          using (SolidBrush wb = new SolidBrush(Color.White)) g.DrawString(cText, fT, wb, new RectangleF(pad, y, inner, th + 4));
+          if (cMode == "listening" && blink) using (SolidBrush caret = new SolidBrush(soft)) g.FillRectangle(caret, pad + Math.Min(inner - 4, g.MeasureString(cText, fT).Width), y + th - 19, 2, 15);
+          y += th + 6;
+        }
+      }
+      foreach (string[] st in cSteps) {
+        Color sc = st[1] == "done" ? Color.FromArgb(220, 255, 255, 255) : st[1] == "now" ? Color.White : Color.FromArgb(130, 255, 255, 255);
+        if (st[1] == "done") { using (SolidBrush cb2 = new SolidBrush(cy)) g.FillEllipse(cb2, pad, y + 3, 12, 12); using (Pen ck = new Pen(Color.FromArgb(1, 19, 28), 1.6f)) { g.DrawLine(ck, pad + 3, y + 9, pad + 5.5f, y + 11.5f); g.DrawLine(ck, pad + 5.5f, y + 11.5f, pad + 9.5f, y + 6); } }
+        else if (st[1] == "now") { using (Pen sp = new Pen(soft, 1.6f)) g.DrawArc(sp, pad, y + 3, 12, 12, (float)(t * 360 % 360), 270); }
+        else using (Pen sp = new Pen(A(cy, 0.45), 1f)) g.DrawEllipse(sp, pad, y + 3, 12, 12);
+        using (SolidBrush sb = new SolidBrush(sc)) g.DrawString(st[0], fS, sb, new RectangleF(pad + 20, y + 1, inner - 20, 18), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+        y += 21;
+      }
+      if (cMode == "working") {
+        float bw = inner * 0.4f, bx = pad + (float)(((t * 0.75) % 1.4 - 0.2) * inner);
+        using (LinearGradientBrush pb = new LinearGradientBrush(new RectangleF(bx - 1, y + 4, bw + 2, 2), A(cy, 0), A(cy, 0), 0f)) {
+          ColorBlend cb3 = new ColorBlend(3); cb3.Colors = new Color[] { A(cy, 0), cy, A(cy, 0) }; cb3.Positions = new float[] { 0, 0.5f, 1 }; pb.InterpolationColors = cb3;
+          g.SetClip(new RectangleF(pad, y, inner, 10)); g.FillRectangle(pb, bx, y + 4, bw, 2); g.ResetClip();
+        }
+        y += 12;
+      }
+      if (cWave) {
+        int bars = 30; float bwd = inner / bars;
+        using (SolidBrush wb = new SolidBrush(A(cy, 0.85)))
+          for (int i = 0; i < bars; i++) {
+            double v = 0.15 + (0.25 + level) * Math.Abs(Math.Sin(t * 6 + i * 0.9)) * Math.Sin((i + 1.0) / (bars + 1) * Math.PI);
+            float bh = (float)Math.Max(2, Math.Min(26, v * 26));
+            g.FillRectangle(wb, pad + i * bwd + 1, y + 13 - bh / 2, bwd - 3, bh);
+          }
+        y += 32;
+      }
+      if (cButtons.Count > 0) {
+        float bx = pad; y += 6;
+        foreach (string[] b in cButtons) {
+          SizeF m = g.MeasureString(b[1], fB); RectangleF r = new RectangleF(bx, y, m.Width + 22, 26);
+          Color fill = b[2] == "main" ? cy : b[2] == "stop" ? Color.FromArgb(30, 251, 113, 133) : A(cy, 0.07);
+          Color line = b[2] == "stop" ? Color.FromArgb(140, 251, 113, 133) : A(cy, 0.45);
+          Color txt = b[2] == "main" ? Color.FromArgb(1, 19, 28) : b[2] == "stop" ? Color.FromArgb(254, 205, 211) : Color.FromArgb(207, 250, 254);
+          using (SolidBrush fb = new SolidBrush(fill)) g.FillRectangle(fb, r);
+          using (Pen lp = new Pen(line)) g.DrawRectangle(lp, r.X, r.Y, r.Width, r.Height);
+          using (SolidBrush tb = new SolidBrush(txt)) g.DrawString(b[1], fB, tb, r.X + 11, r.Y + 5);
+          hits.Add(new KeyValuePair<RectangleF, string>(r, b[0]));
+          bx += r.Width + 8;
+        }
+        y += 34;
+      }
+      return H;
+    }
+  }
+  static PointF Along(float d, int H) {
+    float w = cardW - 1, h = H - 1;
+    if (d < w) return new PointF(d, 0); d -= w;
+    if (d < h) return new PointF(w, d); d -= h;
+    if (d < w) return new PointF(w - d, h); d -= w;
+    return new PointF(0, Math.Max(0, h - d));
+  }
+}
+
+/** JARVIS's voice on the laptop: plays the MP3 / WAV the helper downloaded, then says "played". */
+public static class Voice {
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
+  static readonly object gate = new object();
+  public static void Play(string id, string path) {
+    // only JARVIS's own temp voice files
+    string full = Path.GetFullPath(path), tmp = Path.GetFullPath(Path.GetTempPath());
+    if (!full.StartsWith(tmp, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(full).StartsWith("jarvis-orb-")) { JvOverlay.Emit("played\t" + id + "\terror"); return; }
+    Thread th = new Thread(delegate () {
+      lock (gate) {
+#if SPEECH
+        Ears.Muted = true; // never hear itself
+#endif
+        try {
+          mciSendString("close jvvoice", null, 0, IntPtr.Zero);
+          int r = mciSendString("open \"" + full + "\" type mpegvideo alias jvvoice", null, 0, IntPtr.Zero);
+          if (r == 0) mciSendString("play jvvoice wait", null, 0, IntPtr.Zero);
+          mciSendString("close jvvoice", null, 0, IntPtr.Zero);
+        } catch (Exception) { }
+#if SPEECH
+        Thread.Sleep(250); Ears.Muted = false;
+#endif
+      }
+      JvOverlay.Emit("played\t" + id);
+    });
+    th.IsBackground = true; th.Start();
+  }
+  public static void Stop() { try { mciSendString("stop jvvoice", null, 0, IntPtr.Zero); } catch (Exception) { } }
+}
+
+#if SPEECH
+/**
+ * The orb's ears: Windows' own offline speech recognition listens for "Jarvis". "Jarvis open up"
+ * opens the dashboard; "Jarvis, <anything>" (or "Jarvis" then a sentence) sends that recording to
+ * the helper, which turns it into words with JARVIS's speech-to-text. Nothing is recorded
+ * or sent until you say "Jarvis" (or click the orb).
+ */
+public static class Ears {
+  static SpeechRecognitionEngine eng;
+  static Grammar gOpen, gWake, gCmd, gDict;
+  static System.Threading.Timer timeout;
+  public static volatile bool Muted = false;
+  public static double Level = 0;
+  static volatile bool waiting = false;
+
+  public static void Start() {
+    try {
+      RecognizerInfo pick = null;
+      foreach (RecognizerInfo ri in SpeechRecognitionEngine.InstalledRecognizers()) {
+        if (ri.Culture.Name == "en-IN" || ri.Culture.Name == "en-US") { pick = ri; break; }
+        if (pick == null && ri.Culture.TwoLetterISOLanguageName == "en") pick = ri;
+      }
+      if (pick == null) { JvOverlay.Emit("speech\toff\tWindows has no English speech recognizer installed (Settings > Time & Language > Speech)"); return; }
+      eng = new SpeechRecognitionEngine(pick);
+      eng.SetInputToDefaultAudioDevice();
+      gOpen = new Grammar(new GrammarBuilder(new Choices("jarvis open up", "jarvis open the dashboard", "jarvis show the dashboard", "hey jarvis open up", "open up jarvis")));
+      gOpen.Name = "open";
+      gWake = new Grammar(new GrammarBuilder(new Choices("jarvis", "hey jarvis", "okay jarvis"))); gWake.Name = "wake";
+      GrammarBuilder cb = new GrammarBuilder(new Choices("jarvis", "hey jarvis")); cb.AppendWildcard();
+      gCmd = new Grammar(cb); gCmd.Name = "cmd";
+      gDict = new DictationGrammar(); gDict.Name = "dict"; gDict.Enabled = false;
+      eng.LoadGrammar(gOpen); eng.LoadGrammar(gWake); eng.LoadGrammar(gCmd); eng.LoadGrammar(gDict);
+      eng.SpeechRecognized += OnHeard;
+      eng.AudioLevelUpdated += delegate (object s, AudioLevelUpdatedEventArgs e) { Level = Math.Min(1.0, e.AudioLevel / 60.0); };
+      eng.RecognizeAsync(RecognizeMode.Multiple);
+      JvOverlay.Emit("speech\ton\t" + pick.Culture.Name);
+    } catch (Exception ex) { JvOverlay.Emit("speech\toff\t" + ex.Message.Replace("\t", " ").Replace("\n", " ")); }
+  }
+
+  /** Click on the orb (or "Jarvis" alone): the next sentence is the command. */
+  public static void Listen() {
+    if (eng == null) return;
+    waiting = true;
+    try { gDict.Enabled = true; } catch (Exception) { }
+    JvOverlay.Emit("wake");
+    if (timeout != null) timeout.Dispose();
+    timeout = new System.Threading.Timer(delegate { if (waiting) { waiting = false; try { gDict.Enabled = false; } catch (Exception) { } JvOverlay.Emit("listen-timeout"); } }, null, 9000, Timeout.Infinite);
+  }
+
+  static void OnHeard(object s, SpeechRecognizedEventArgs e) {
+    if (Muted) return;
+    string g = e.Result.Grammar == null ? "" : e.Result.Grammar.Name;
+    float conf = e.Result.Confidence;
+    if (g == "open" && conf >= 0.55f) { waiting = false; JvOverlay.Emit("openup"); return; }
+    if (g == "wake" && conf >= 0.6f) { Listen(); return; }
+    if (g == "cmd" && conf >= 0.5f && e.Result.Words.Count > 1) { Send(e.Result); return; }
+    if (g == "dict" && waiting) { waiting = false; try { gDict.Enabled = false; } catch (Exception) { } Send(e.Result); }
+  }
+
+  static void Send(RecognitionResult r) {
+    string audio = "";
+    try { using (MemoryStream ms = new MemoryStream()) { if (r.Audio != null) { r.Audio.WriteToWaveStream(ms); audio = Convert.ToBase64String(ms.ToArray()); } } } catch (Exception) { }
+    JvOverlay.Emit("heard\t" + r.Text.Replace("\t", " ").Replace("\n", " ") + "\t" + audio);
+  }
+}
+#endif

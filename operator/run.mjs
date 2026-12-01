@@ -21,6 +21,7 @@ import { log } from "./src/log.mjs";
 import { MapsFinder } from "./src/maps/finder.mjs";
 import { CallsWindow } from "./src/calls/caller.mjs";
 import { DesktopWorker } from "./src/desktop/worker.mjs";
+import { CornerOrb } from "./src/desktop/orb.mjs";
 import { RemoteTicks } from "./src/ticks.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -47,11 +48,25 @@ startServer({ port, session, mgr });
 // JARVIS CRM: the Google Maps lead finder (searches JARVIS queues run here, in the visible browser)
 const finder = new MapsFinder({ mgr });
 if (process.env.OPERATOR_MAPS !== "off") finder.start();
-// JARVIS's calls (to you and to leads): its own small window, opened by itself when calling is on — no orb
+// JARVIS in the corner of the screen: says "Jarvis…", "Jarvis, open up" (OPERATOR_ORB=off turns it off)
+const orb = new CornerOrb();
+if (process.env.OPERATOR_DESKTOP !== "off") orb.start();
+// JARVIS's calls (to you and to leads): its own small window, opened by itself when calling is on
 const calls = new CallsWindow();
+// while a call is on, the orb stops listening (it would hear the call); back after hang-up (or 30 min at most)
+{
+  const phone = calls.phone; let unmute = null;
+  calls.phone = async (op, arg) => {
+    const r = await phone(op, arg);
+    if (op === "dial" && r?.ok) { orb.setInCall(true); clearTimeout(unmute); unmute = setTimeout(() => orb.setInCall(false), 30 * 60_000); }
+    if (op === "hangup" || (op === "state" && r?.ok && r.inCall === false)) { clearTimeout(unmute); orb.setInCall(false); }
+    return r;
+  };
+}
 if (process.env.OPERATOR_CALLS !== "off") calls.start();
 // JARVIS on your laptop: opening apps and working on the screen (no orb)
-const desktop = new DesktopWorker();
+const desktop = new DesktopWorker({ orb });
+orb.onStop = () => desktop.stop();
 if (process.env.OPERATOR_DESKTOP !== "off") desktop.start();
 // JARVIS on Vercel: its every-minute background jobs run from here (off when JARVIS runs on this laptop)
 new RemoteTicks().start();

@@ -1,0 +1,98 @@
+import { describe, it, expect, vi } from "vitest";
+import { CornerOrb, isOpenUp, command, subtitle } from "../operator/src/desktop/orb.mjs";
+
+function fakeHands() {
+  const cmds: unknown[][] = [], cards: Record<string, unknown>[] = [];
+  let listener: ((ev: string, a: string[]) => void) | null = null;
+  return {
+    cmds, cards,
+    emit: (ev: string, ...a: string[]) => listener?.(ev, a),
+    h: {
+      on: (f: (ev: string, a: string[]) => void) => { listener = f; return () => {}; },
+      cmd: (...p: unknown[]) => { cmds.push(p); },
+      card: (c: Record<string, unknown>) => { cards.push(c); },
+      play: vi.fn(async (_file: string) => {}),
+    },
+  };
+}
+const link = () => ({ url: "https://jarvis.example", token: "jmf_x" });
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe("corner orb: words", () => {
+  it("knows 'open up' and strips the wake word", () => {
+    for (const t of ["Jarvis open up", "open up", "open the dashboard", "show me the dashboard", "jarvis, open it up"]) expect(isOpenUp(t)).toBe(true);
+    for (const t of ["open WhatsApp", "call mom", "open the quotation for Ravi"]) expect(isOpenUp(t)).toBe(false);
+    expect(command("Hey Jarvis, call Mom and tell her I'll be late")).toBe("call Mom and tell her I'll be late");
+    expect(command("jarvis")).toBe("");
+    expect(subtitle("**Done** — " + "x".repeat(300), 40)).toHaveLength(40);
+  });
+});
+
+describe("corner orb: talking to JARVIS", () => {
+  it("hears, asks JARVIS (laptop key), shows the subtitle and speaks the answer", async () => {
+    const f = fakeHands();
+    const calls: { url: string; init: RequestInit }[] = [];
+    const fetchImpl = vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      if (url.endsWith("/api/voice/stt")) return new Response(JSON.stringify({ ok: true, data: { text: "Jarvis, call Mom and tell her I'll be late" } }));
+      if (url.endsWith("/api/desktop/ask")) return new Response(JSON.stringify({ ok: true, data: { reply: "Calling Mom now.", did: ["Calling Mom"] } }));
+      if (url.endsWith("/api/voice/tts")) return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
+      return new Response("{}", { status: 404 });
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    expect(orb.start()).toBe(true);
+    expect(f.cmds[0]).toEqual(["orb-on"]);
+    f.emit("heard", "jarvis call mom", "UklGRg==");
+    for (let i = 0; i < 20 && !f.h.play.mock.calls.length; i++) await tick();
+    const ask = calls.find((c) => c.url.endsWith("/api/desktop/ask"))!;
+    expect(JSON.parse(String(ask.init.body))).toEqual({ text: "call Mom and tell her I'll be late" });
+    expect((ask.init.headers as Record<string, string>).Authorization).toBe("Bearer jmf_x");
+    expect(f.cards.some((c) => c.mode === "speaking" && c.text === "Calling Mom now.")).toBe(true);
+    expect(String(f.h.play.mock.calls[0][0])).toMatch(/jarvis-orb-.*\.mp3$/);
+    expect(f.cmds).toContainEqual(["orb", "speaking"]);
+  });
+
+  it("'Jarvis, open up' opens the dashboard instead of asking JARVIS", async () => {
+    const f = fakeHands();
+    const open = vi.fn();
+    const fetchImpl = vi.fn(async () => new Response("{}"));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never, open: open as never });
+    orb.start();
+    vi.useFakeTimers();
+    f.emit("openup");
+    await vi.advanceTimersByTimeAsync(2500);
+    vi.useRealTimers();
+    expect(open).toHaveBeenCalledWith("https://jarvis.example/dashboard");
+    expect(f.cmds).toContainEqual(["orb", "openup"]);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("stays off outside Windows or when turned off", () => {
+    expect(new CornerOrb({ handsImpl: fakeHands().h as never, platform: "linux" }).start()).toBe(false);
+    expect(new CornerOrb({ handsImpl: fakeHands().h as never, platform: "win32", env: { OPERATOR_ORB: "off" } as never }).start()).toBe(false);
+  });
+});
+
+describe("corner orb: laptop jobs and approvals", () => {
+  it("lists the steps, waits for your yes / no, and Stop stops the job", async () => {
+    const f = fakeHands();
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: vi.fn() as never, link: () => null, platform: "win32", env: {} as never });
+    orb.start();
+    const stop = vi.fn(); orb.onStop = stop;
+    orb.working("Find bakeries in Indiranagar");
+    orb.step("Opening Chrome"); orb.step("Searching");
+    const last = f.cards.at(-1) as { mode: string; steps: { t: string; s: string }[] };
+    expect(last.mode).toBe("working");
+    expect(last.steps).toEqual([{ t: "Opening Chrome", s: "done" }, { t: "Searching", s: "now" }]);
+    expect(f.cmds).toContainEqual(["frame", "1"]);
+    const yes = orb.approve("Send this WhatsApp to Ravi?", "Hi Ravi, here's the quotation.");
+    expect((f.cards.at(-1) as { mode: string }).mode).toBe("approve");
+    f.emit("orb-btn", "yes");
+    expect(await yes).toBe(true);
+    const no = orb.approve("Delete the file?");
+    f.emit("orb-btn", "no");
+    expect(await no).toBe(false);
+    f.emit("orb-btn", "stop");
+    expect(stop).toHaveBeenCalled();
+  });
+});

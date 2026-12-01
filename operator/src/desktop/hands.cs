@@ -98,7 +98,7 @@ public class JvPill : JvGlass {
 
 public static class JvOverlay {
   [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
-  static JvPill pill; static JvGlass[] edges; static double target = 0, level = 0; static int tick = 0;
+  static JvPill pill; static JvGlass[] edges; static double target = 0, level = 0; static int tick = 0; static bool framesOnly = false;
   static readonly object outLock = new object();
 
   public static void Emit(string line) { lock (outLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
@@ -134,7 +134,8 @@ public static class JvOverlay {
     double pulse = level * (0.72 + 0.22 * Math.Sin(tick * 0.11));
     bool vis = level > 0.01;
     foreach (JvGlass e in edges) { if (vis && !e.Visible) e.Show(); if (!vis && e.Visible) e.Hide(); if (vis) e.Opacity = pulse; }
-    if (vis && !pill.Visible) pill.Show(); if (!vis && pill.Visible) pill.Hide();
+    bool pillVis = vis && (!framesOnly || pill.AskId != null);
+    if (pillVis && !pill.Visible) pill.Show(); if (!pillVis && pill.Visible) pill.Hide();
     if (vis) { pill.Opacity = Math.Min(0.97, level); pill.Dot.Visible = (tick / 12) % 2 == 0; pill.TopMost = true; }
   }
 
@@ -186,6 +187,11 @@ public static class JvOverlay {
   }
 
   static void Handle(string cmd, string[] p) {
+#if !NOORB
+    if (JvOrb.Handle(cmd, p)) return; // the corner orb (orb.cs)
+#endif
+    if (cmd == "frame") { framesOnly = true; target = p.Length > 1 && p[1] == "1" ? 1 : 0; return; } // the screen frame only (the corner orb shows the steps)
+    if (cmd == "show") { framesOnly = false; }
     if (cmd == "show") { if (pill.AskId == null) { pill.Layout2(false); pill.Text1.Text = "JARVIS is working" + (p.Length > 1 && p[1] != "" ? "  —  " + p[1] : ""); } target = 1; }
     else if (cmd == "hide") { if (pill.AskId == null) target = 0; }
     else if (cmd == "ripple" && p.Length > 2) { int x, y; if (int.TryParse(p[1], out x) && int.TryParse(p[2], out y)) new JvRipple(x, y).Show(); }
