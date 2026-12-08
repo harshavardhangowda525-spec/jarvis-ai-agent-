@@ -4,6 +4,7 @@ import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { VoiceNotConfiguredError, VoiceProviderError } from "@/lib/voice/provider";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
 import { groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
+import { sarvamAvailable, sarvamTranscribe } from "@/lib/voice/sarvam";
 
 export const runtime = "nodejs";
 export const maxDuration = 30;
@@ -18,8 +19,9 @@ export async function POST(req: NextRequest) {
     const provider = getVoiceProvider();
     // no ElevenLabs on this PC → Groq's Whisper (same key JARVIS already uses)
     const useGroq = !provider.isConfigured() && groqSttAvailable();
-    if (!provider.isConfigured() && !useGroq) {
-      return fail("Speech recognition needs ELEVENLABS_API_KEY or GROQ_API_KEY in .env.local.", 503);
+    const useSarvam = sarvamAvailable();
+    if (!provider.isConfigured() && !useGroq && !useSarvam) {
+      return fail("Speech recognition needs SARVAM_API_KEY, ELEVENLABS_API_KEY or GROQ_API_KEY in .env.local.", 503);
     }
 
     const form = await req.formData();
@@ -29,7 +31,15 @@ export async function POST(req: NextRequest) {
     if (file.size > 25 * 1024 * 1024) return fail("Audio too large.", 413);
 
     let result;
-    try {
+    // Sarvam first when its key is set (Indian English, Hindi, Kannada); the others are the backup
+    if (useSarvam) {
+      try { result = await sarvamTranscribe(file); }
+      catch (e) {
+        if (!provider.isConfigured() && !useGroq) throw e;
+        console.warn("[stt] Sarvam failed, using the backup:", (e as Error).message);
+      }
+    }
+    if (!result) try {
       result = useGroq ? await groqTranscribe(file) : await provider.transcribe(file, file.type || "audio/webm");
     } catch (e) {
       // ElevenLabs refused (bad key, no speech-to-text permission, quota…) → Groq's Whisper, if there's a key

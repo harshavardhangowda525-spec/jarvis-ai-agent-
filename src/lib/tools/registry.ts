@@ -7,6 +7,7 @@ import { delegateTaskTool, taskControlTool, taskStatusTool } from "./jobs";
 import { astonBuildTool, astonDemosTool, astonPlanTool, astonProjectTool, jarvisAstonDemoTool, jarvisPlanTool, jarvisProjectTool } from "./aston";
 import { fridayAgentTool, jarvisFridayTool } from "./friday";
 import type { ToolDefinition } from "./types";
+import { cloudBrowserTool } from "./cloud";
 import { capabilities } from "@/lib/env";
 import { isProviderConfigured } from "@/lib/integrations/providers";
 
@@ -110,6 +111,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   crmPlanCallsTool as ToolDefinition,
   callMeTool as ToolDefinition,
   computerTaskTool as ToolDefinition,
+  cloudBrowserTool as ToolDefinition,
   callPersonTool as ToolDefinition,
   saveContactTool as ToolDefinition,
   personalCallsTool as ToolDefinition,

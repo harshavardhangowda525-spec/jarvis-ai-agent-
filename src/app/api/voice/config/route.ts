@@ -2,6 +2,7 @@ import { requireUser } from "@/lib/auth/session";
 import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { getDb } from "@/lib/db";
 import { ok, handleError } from "@/lib/api";
+import { sarvamAvailable } from "@/lib/voice/sarvam";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -17,6 +18,7 @@ export async function GET() {
     const user = await requireUser();
     const provider = getVoiceProvider();
     const configured = provider.isConfigured();
+    const sarvam = sarvamAvailable();
 
     const pref = await getDb().voicePreference.findUnique({
       where: { userId: user.id },
@@ -32,8 +34,9 @@ export async function GET() {
     }
 
     return ok({
-      configured,
-      provider: provider.name,
+      // server speech recognition is ready with Sarvam too
+      configured: configured || sarvam,
+      provider: sarvam ? "sarvam" : provider.name,
       preferences: {
         voiceId: pref?.voiceId ?? null,
         voiceEnabled: pref?.voiceEnabled ?? true,

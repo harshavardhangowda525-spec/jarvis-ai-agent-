@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
       return fail("The AI model is not configured. Set AI_API_KEY.", 503);
     }
 
-    const { conversationId, message, agent } = agentRequestSchema.parse(await req.json());
+    const { conversationId, message, agent, runOn } = agentRequestSchema.parse(await req.json());
     const db = getDb();
 
     // Everything before the first word runs in ONE parallel batch — each
@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
             displayName: profile?.displayName ?? null,
             history,
             historyTotal: found ? historyTotal : 0,
-            message,
+            message: runOnHint(message, runOn),
             startedAt,
             prefetch,
             preferredProvider: (profile as { aiProvider?: string | null } | null)?.aiProvider ?? null,
@@ -184,4 +184,11 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return handleError(err);
   }
+}
+
+/** The phone's "Run on" switch, passed to JARVIS as a note on this turn only (never saved in the chat). */
+function runOnHint(message: string, runOn?: "auto" | "cloud" | "laptop"): string {
+  if (runOn === "cloud") return `${message}\n\n[The user chose: do any computer or browser work for this on your cloud PC (cloud_browser_task), not the laptop.]`;
+  if (runOn === "laptop") return `${message}\n\n[The user chose: do any computer or browser work for this on their laptop (computer_task), not the cloud PC.]`;
+  return message;
 }

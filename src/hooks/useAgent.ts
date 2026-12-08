@@ -8,6 +8,8 @@ export interface ChatMessage {
   content: string;
   tools?: { name: string; status: string; summary: string }[];
   links?: { url: string; label: string }[];
+  /** A task JARVIS started on its cloud PC during this reply (watch it live). */
+  cloudTask?: { id: string; liveUrl: string | null };
   /** JARVIS's own follow-up note (e.g. "your video is ready") — never an EV caption. */
   note?: boolean;
 }
@@ -44,6 +46,8 @@ interface UseAgentOptions {
   onArtifact?: (a: { siteId: string; version: number; url: string; title: string; mode?: "open" | "walk" }) => void;
   /** MIKE pulled up a market's chart. */
   onChart?: (c: { asset: string; timeframe: string; title: string }) => void;
+  /** JARVIS started a task on its cloud PC. */
+  onCloudTask?: (t: { id: string; liveUrl: string | null }) => void;
   /** The turn failed (no provider answered, rate limit, connection error…) — the message to show/say. */
   onError?: (message: string) => void;
 }
@@ -51,6 +55,8 @@ interface UseAgentOptions {
 /** Per-send options. `agent` routes the turn through a specific internal brain. */
 export interface SendOptions {
   agent?: "jarvis" | "ev" | "darwin" | "mike" | "robin" | "aston" | "friday";
+  /** Where JARVIS should do computer work this turn (the phone's Run on switch). */
+  runOn?: "auto" | "cloud" | "laptop";
 }
 
 let idc = 0;
@@ -61,7 +67,7 @@ const nextId = () => `m${Date.now()}_${idc++}`;
  * and exposes messages, the live-activity feed, and the currently streaming
  * assistant text. Voice and text share this same flow.
  */
-export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onError }: UseAgentOptions = {}) {
+export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onError }: UseAgentOptions = {}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [streaming, setStreaming] = useState(false);
@@ -137,6 +143,7 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
             conversationId: conversationIdRef.current,
             message: trimmed,
             ...(opts?.agent ? { agent: opts.agent } : {}),
+            ...(opts?.runOn && opts.runOn !== "auto" ? { runOn: opts.runOn } : {}),
           }),
           signal: ac.signal,
         });
@@ -244,6 +251,12 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
                   ),
                 );
                 break;
+              case "cloud_task":
+                onCloudTask?.({ id: ev.id, liveUrl: ev.liveUrl ?? null });
+                setMessages((m) =>
+                  m.map((x) => (x.id === assistantId ? { ...x, cloudTask: { id: ev.id, liveUrl: ev.liveUrl ?? null } } : x)),
+                );
+                break;
               case "link":
                 setMessages((m) =>
                   m.map((x) =>
@@ -289,7 +302,7 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
         onTurnEnd?.();
       }
     },
-    [onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onError, pushActivity, setConversation, streaming],
+    [onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onError, pushActivity, setConversation, streaming],
   );
 
   return {

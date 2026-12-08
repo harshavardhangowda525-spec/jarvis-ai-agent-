@@ -41,6 +41,8 @@ export const agentRequestSchema = z.object({
   // Which internal agent should handle this turn. "ev" = marketing brain/tools,
   // "darwin" = lead-gen/CRM brain/tools; omitted/"jarvis" is the default assistant.
   agent: z.enum(["jarvis", "ev", "darwin", "mike", "robin", "aston", "friday"]).optional(),
+  // The phone's "Run on" switch: where JARVIS should do computer work this turn (auto when omitted).
+  runOn: z.enum(["auto", "cloud", "laptop"]).optional(),
   // Client may confirm a previously-requested destructive action.
   confirm: z
     .object({

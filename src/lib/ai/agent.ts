@@ -46,6 +46,8 @@ export type AgentEvent =
   | { type: "open_app"; names: string[] }
   /** An extra clickable link for the reply (not opened automatically). */
   | { type: "link"; url: string; label: string }
+  /** A task started on JARVIS's own cloud PC (Hyperbrowser) — the phone app can watch it live. */
+  | { type: "cloud_task"; id: string; liveUrl: string | null }
   /** A Magic Hour render still in progress — the app keeps checking and shows it when done. */
   | { type: "pending_media"; kind: "image" | "video"; projectId: string; label: string; fallback?: { prompt: string; seconds?: number; aspect?: "square" | "portrait" | "landscape" } }
   | { type: "provider"; name: string }
@@ -503,6 +505,9 @@ async function* runOneTool(
     }
     if (data && typeof data.openUrl === "string") {
       yield { type: "open", url: data.openUrl, label: String(data.label ?? "link") };
+    }
+    if (data && typeof data.cloudTaskId === "string") {
+      yield { type: "cloud_task", id: data.cloudTaskId, liveUrl: typeof data.liveUrl === "string" && data.liveUrl.startsWith("https://") ? data.liveUrl : null };
     }
     if (data && Array.isArray(data.links)) {
       for (const l of data.links as { url?: unknown; label?: unknown }[]) {

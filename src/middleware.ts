@@ -44,7 +44,8 @@ export async function middleware(req: NextRequest) {
     return NextResponse.next();
   }
 
-  const isProtected = PROTECTED_PREFIXES.some((p) => pathname.startsWith(p));
+  // the phone app (/m …) is yours alone too — "/m" exactly, so /manifest and /mike aren't caught
+  const isProtected = PROTECTED_PREFIXES.some((p) => pathname.startsWith(p)) || pathname === "/m" || pathname.startsWith("/m/");
   const isAuthPage = AUTH_PAGES.some((p) => pathname.startsWith(p));
 
   if (isProtected) {
@@ -69,5 +70,5 @@ export async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/dashboard/:path*", "/login", "/signup", "/unlock", "/api/:path*"],
+  matcher: ["/", "/dashboard/:path*", "/m", "/m/:path*", "/login", "/signup", "/unlock", "/api/:path*"],
 };

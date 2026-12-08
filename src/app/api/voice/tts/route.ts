@@ -8,6 +8,7 @@ import { env } from "@/lib/env";
 import { fail, handleError, rateLimit } from "@/lib/api";
 import { robinVoiceFor } from "@/lib/robin/voice";
 import { localTts, localVoiceAvailable, scriptLang } from "@/lib/voice/local-tts";
+import { sarvamAvailable, sarvamTts } from "@/lib/voice/sarvam";
 
 // short lines repeat a lot (fillers, "Hello? Can you hear me?") — keep the last few ready
 const cache = new Map<string, Buffer>();
@@ -30,6 +31,18 @@ export async function POST(req: NextRequest) {
 
     const provider = getVoiceProvider();
     const l = lang ?? scriptLang(text);
+
+    // Sarvam (SARVAM_API_KEY): JARVIS's own voice first — and every agent's when ElevenLabs isn't set up.
+    // If Sarvam fails, the voices below take over, so JARVIS never goes silent.
+    if (sarvamAvailable() && (!agent || agent === "jarvis" || !provider.isConfigured() || process.env.JARVIS_VOICE === "sarvam")) {
+      const key = `sarvam|${l}|${text}`;
+      let wav = cache.get(key);
+      if (!wav) {
+        try { wav = await sarvamTts(text, l); if (text.length <= 80) remember(key, wav); }
+        catch (e) { console.warn("[tts] Sarvam failed, using the backup voice:", (e as Error).message); }
+      }
+      if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": `sarvam-${l}` } });
+    }
     // JARVIS's own voice (free, on this PC): when ElevenLabs isn't set up, when you choose it
     // (JARVIS_VOICE=local), and always for Kannada
     // (on Vercel, where the PC voice doesn't exist, everything goes to ElevenLabs once its key is set)
