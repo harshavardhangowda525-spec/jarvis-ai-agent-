@@ -538,7 +538,8 @@ export function resolveVisionConfigs(): AiConfig[] {
   for (const p of order) {
     if (p === "claude") {
       const c = buildAiConfig("claude");
-      if (c) configs.push({ ...c, timeoutMs: Math.min(c.timeoutMs ?? 90_000, 90_000) });
+      // screen reading wants speed: Claude Haiku (CLAUDE_VISION_MODEL=sonnet for the bigger one)
+      if (c) configs.push({ ...c, model: (process.env.CLAUDE_VISION_MODEL || "haiku").trim(), timeoutMs: Math.min(c.timeoutMs ?? 90_000, 90_000) });
       continue;
     }
     const base = buildAiConfig(p);

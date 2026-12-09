@@ -65,10 +65,10 @@ describe("Sarvam variables the agent doesn't have", () => {
 
 describe("two Sarvam agents: one orders, one calls you", () => {
   it("calls to you use the 'me' agent when it's set; orders use the main one", () => {
-    const e = { SARVAM_APP_ID: "order-agent", SARVAM_APP_VERSION: "3", SARVAM_ME_APP_ID: "me-agent", SARVAM_ME_APP_VERSION: "2" } as NodeJS.ProcessEnv;
+    const e = { SARVAM_APP_ID: "order-agent", SARVAM_APP_VERSION: "3", SARVAM_ME_APP_ID: "me-agent", SARVAM_ME_APP_VERSION: "2" } as unknown as NodeJS.ProcessEnv;
     expect(agentApp("business", e)).toEqual({ app_id: "order-agent", app_version: 3 });
     expect(agentApp("me", e)).toEqual({ app_id: "me-agent", app_version: 2 });
     expect(agentApp("alert", e)).toEqual({ app_id: "me-agent", app_version: 2 });
-    expect(agentApp("me", { SARVAM_APP_ID: "order-agent", SARVAM_APP_VERSION: "3" } as NodeJS.ProcessEnv)).toEqual({ app_id: "order-agent", app_version: 3 });
+    expect(agentApp("me", { SARVAM_APP_ID: "order-agent", SARVAM_APP_VERSION: "3" } as unknown as NodeJS.ProcessEnv)).toEqual({ app_id: "order-agent", app_version: 3 });
   });
 });

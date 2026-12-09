@@ -190,6 +190,7 @@ describe("Claude on your PC reads the screen", () => {
     };
     const on = await load({ GEMINI_API_KEY: "g", CLAUDE_BRIDGE_KEY: "claude_k", CLAUDE_BRIDGE_URL: "http://127.0.0.1:11510" });
     expect(on.resolveVisionConfigs().map((c) => c.provider)).toEqual(["claude", "gemini"]);
+    expect(on.resolveVisionConfigs()[0].model).toBe("haiku"); // fast screen reading
     const noBridge = await load({ GEMINI_API_KEY: "g" });
     expect(noBridge.resolveVisionConfigs().map((c) => c.provider)).toEqual(["gemini"]);
     const off = await load({ GEMINI_API_KEY: "g", CLAUDE_BRIDGE_KEY: "claude_k", CLAUDE_BRIDGE_URL: "http://127.0.0.1:11510", CLAUDE_FALLBACK: "off" });

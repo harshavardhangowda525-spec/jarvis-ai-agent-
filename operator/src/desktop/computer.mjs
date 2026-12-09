@@ -11,7 +11,7 @@
 const BROWSER = /\b(chrome|edge|firefox|brave|opera|browser)\b/i;
 
 export function createComputer(deps) {
-  const d = { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: () => {}, onStep: () => {}, maxSteps: 30, settleMs: 700, ...deps };
+  const d = { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: () => {}, onStep: () => {}, maxSteps: 30, settleMs: 450, ...deps };
   let stopped = false, running = null;
 
   const describe = (a) => ({ click: `click ${a.target}`, double_click: `double-click ${a.target}`, right_click: `right-click ${a.target}`, type: `type "${String(a.text).slice(0, 40)}"${a.enter ? " + Enter" : ""}`, key: `press ${a.keys}`, scroll: `scroll ${a.direction}`, open_app: `open ${a.app}`, wait: `wait ${a.seconds}s`, done: "done", fail: "stop" })[a.type] || a.type;
@@ -71,7 +71,7 @@ export function createComputer(deps) {
         history.push(line);
         d.onStep({ n: n + 1, say: step.say, action: describe(a) });
         await d.report(task.id, { step: { say: step.say, action: describe(a) } }).then((x) => { if (x && x.stop) stopped = true; }).catch(() => {});
-        await d.sleep(a.type === "open_app" ? 2500 : d.settleMs);
+        await d.sleep(a.type === "open_app" ? 1600 : d.settleMs);
       }
       return await finish("failed", `I stopped after ${task.maxSteps || d.maxSteps} steps without finishing.`);
     } finally { running = null; }
