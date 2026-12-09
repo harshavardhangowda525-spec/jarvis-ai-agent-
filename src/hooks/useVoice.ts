@@ -112,7 +112,10 @@ const BROWSER_VOICE: Record<VoiceProfile, { rate: number; pitch: number; match: 
 // VAD tuning (normalized RMS 0..1)
 const SPEECH_START = 0.05;
 const SPEECH_START_WHILE_SPEAKING = 0.14; // higher bar for barge-in
-const SILENCE_HANG_MS = 850;
+// How long a pause means "I'm done" — long enough for a breath or a thinking pause mid-sentence
+const SILENCE_HANG_MS = 1600;
+/** Browser speech recognition: wait this long after the last words before acting (it finalizes on every short pause). */
+const FINISH_PAUSE_MS = 1500;
 const MIN_UTTERANCE_MS = 260; // a quick "hi" is real speech
 // Never stay deaf: a reply that isn't actually playing, or a transcription that
 // never comes back, hands the mic back after this long.
@@ -124,6 +127,8 @@ const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !==
 
 export function useVoice({ onTranscript, onError, autoListen = true, voiceProfile = "jarvis" }: UseVoiceOptions) {
   const profileRef = useRef<VoiceProfile>(voiceProfile);
+  const pendingSpeechRef = useRef("");
+  const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   profileRef.current = voiceProfile;
 
   const [status, setStatus] = useState<VoiceStatus>("uninitialized");
@@ -355,24 +360,33 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
         if (disposedRef.current || !mine() || mutedRef.current) return;
         // Build the full live text (interim + final) so the caption always shows
         // what's being heard, and detect when a segment is finalized.
-        let live = "", hasFinal = false;
+        let finalPart = "", interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          live += ev.results[i][0]?.transcript ?? "";
-          if (ev.results[i].isFinal) hasFinal = true;
+          const t = ev.results[i][0]?.transcript ?? "";
+          if (ev.results[i].isFinal) finalPart += t; else interim += t;
         }
-        live = live.trim();
         if (statusRef.current === "speaking") return;
+        // still talking → don't act yet; finalized words wait for a real pause (FINISH_PAUSE_MS)
+        if (finishTimerRef.current) { clearTimeout(finishTimerRef.current); finishTimerRef.current = null; }
+        if (finalPart.trim()) pendingSpeechRef.current = `${pendingSpeechRef.current} ${finalPart.trim()}`.trim();
+        const live = `${pendingSpeechRef.current} ${interim.trim()}`.trim();
         if (live) { setTranscript(live); if (statusRef.current === "listening") setStatusBoth("recording"); }
-        if (!hasFinal || !live) return;
-        // Finalized → dispatch the command, keep the words visible briefly.
-        setStatusBoth("processing");
-        deliver(live);
-        setTimeout(() => {
-          if (enabledRef.current && !mutedRef.current && statusRef.current === "processing") {
-            setTranscript("");
-            setStatusBoth("listening");
-          }
-        }, 2500);
+        if (interim.trim() || !pendingSpeechRef.current) return;
+        finishTimerRef.current = setTimeout(() => {
+          finishTimerRef.current = null;
+          const said = pendingSpeechRef.current.trim();
+          pendingSpeechRef.current = "";
+          if (!said || disposedRef.current || !mine() || mutedRef.current || statusRef.current === "speaking") return;
+          // Finished → dispatch the command, keep the words visible briefly.
+          setStatusBoth("processing");
+          deliver(said);
+          setTimeout(() => {
+            if (enabledRef.current && !mutedRef.current && statusRef.current === "processing") {
+              setTranscript("");
+              setStatusBoth("listening");
+            }
+          }, 2500);
+        }, FINISH_PAUSE_MS);
       };
       r.onerror = (e: any) => {
         const err = e?.error;
