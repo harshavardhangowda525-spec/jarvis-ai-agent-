@@ -163,3 +163,36 @@ describe("Claude on your PC in JARVIS's brain chain", () => {
     expect(agentConfigs("jarvis", null).configs[0]).toMatchObject({ provider: "claude", baseUrl: "http://127.0.0.1:11510/v1" });
   });
 });
+
+describe("Claude on your PC reads the screen", () => {
+  const png = "iVBORw0KGgo=";
+  it("passes screenshots on as pictures (stream-json in), newest few only", () => {
+    const body = { messages: [{ role: "system", content: "sys" }, { role: "user", content: [{ type: "text", text: "what's on my screen?" }, { type: "image_url", image_url: { url: `data:image/png;base64,${png}` } }] }] };
+    const r = P.buildRequest(body);
+    expect(r.images).toEqual([{ media_type: "image/png", data: png }]);
+    expect(r.prompt).toMatch(/\[image 1 — attached below\]/);
+    const line = JSON.parse(P.stdinFor(r.prompt, r.images));
+    expect(line.type).toBe("user");
+    expect(line.message.content[1]).toEqual({ type: "image", source: { type: "base64", media_type: "image/png", data: png } });
+    expect(P.stdinFor("hi", [])).toBe("hi");
+    const args = P.claudeArgs({ model: "sonnet", systemFile: "s.txt", schema: null, images: true });
+    expect(args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--output-format"]));
+    expect(args[args.indexOf("--output-format") + 1]).toBe("stream-json");
+    expect(P.claudeArgs({ model: "sonnet", systemFile: "s.txt", schema: null })).not.toContain("--input-format");
+  });
+  it("is first in line to read the screen when the bridge is running; Gemini is the backup", async () => {
+    const { vi } = await import("vitest");
+    const load = async (vars: Record<string, string>) => {
+      vi.resetModules();
+      for (const k of ["GROQ_API_KEY", "GEMINI_API_KEY", "CLAUDE_BRIDGE_KEY", "CLAUDE_BRIDGE_URL", "CLAUDE_FALLBACK", "OPENAI_API_KEY", "AI_API_KEY"]) delete process.env[k];
+      Object.assign(process.env, vars);
+      return import("@/lib/env");
+    };
+    const on = await load({ GEMINI_API_KEY: "g", CLAUDE_BRIDGE_KEY: "claude_k", CLAUDE_BRIDGE_URL: "http://127.0.0.1:11510" });
+    expect(on.resolveVisionConfigs().map((c) => c.provider)).toEqual(["claude", "gemini"]);
+    const noBridge = await load({ GEMINI_API_KEY: "g" });
+    expect(noBridge.resolveVisionConfigs().map((c) => c.provider)).toEqual(["gemini"]);
+    const off = await load({ GEMINI_API_KEY: "g", CLAUDE_BRIDGE_KEY: "claude_k", CLAUDE_BRIDGE_URL: "http://127.0.0.1:11510", CLAUDE_FALLBACK: "off" });
+    expect(off.resolveVisionConfigs().map((c) => c.provider)).toEqual(["gemini"]);
+  });
+});

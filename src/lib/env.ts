@@ -532,7 +532,15 @@ const VISION_MODEL: Record<string, string> = {
  */
 export function resolveVisionConfigs(): AiConfig[] {
   const configs: AiConfig[] = [];
-  for (const p of VISION_PRIORITY) {
+  // Claude on your PC reads the screen first when its bridge is running (your Claude plan;
+  // CLAUDE_FALLBACK=off keeps it out), then Gemini and the rest.
+  const order = env.claudeFallback ? ["claude", ...VISION_PRIORITY] : VISION_PRIORITY;
+  for (const p of order) {
+    if (p === "claude") {
+      const c = buildAiConfig("claude");
+      if (c) configs.push({ ...c, timeoutMs: Math.min(c.timeoutMs ?? 90_000, 90_000) });
+      continue;
+    }
     const base = buildAiConfig(p);
     if (!base) continue;
     // OpenRouter only joins if the user explicitly set a (vision) model.

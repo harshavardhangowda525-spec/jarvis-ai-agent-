@@ -97,7 +97,7 @@ export async function askVision(system: string, text: string, dataUrl: string): 
         model: cfg.model, max_tokens: gemini ? 2048 : 600,
         ...(gemini ? { reasoning_effort: "low" as const } : {}),
         messages: [{ role: "system", content: system }, { role: "user", content: [{ type: "text", text }, { type: "image_url", image_url: { url: dataUrl } }] }],
-      }, { timeout: gemini ? 60_000 : 40_000, maxRetries: 0 });
+      }, { timeout: gemini || cfg.provider === "claude" ? 60_000 : 40_000, maxRetries: 0 });
       const out = r.choices[0]?.message?.content ?? "";
       if (out.trim()) { if (gemini) { geminiState.good = cfg.model; geminiState.bad.delete(cfg.model); } return out; }
       throw new Error("empty answer");

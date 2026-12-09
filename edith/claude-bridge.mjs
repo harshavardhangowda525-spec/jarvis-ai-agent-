@@ -25,7 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadEnv } from "./src/loadenv.mjs";
 import { startTunnel, waitReachable, stopTunnel } from "./src/tunnel.mjs";
-import { BridgeError, buildRequest, claudeArgs, parseResult, shimTarget, streamLine, toChunks, toCompletion, triedDirectToolCall } from "./src/claude-protocol.mjs";
+import { BridgeError, buildRequest, claudeArgs, parseResult, shimTarget, stdinFor, streamLine, toChunks, toCompletion, triedDirectToolCall } from "./src/claude-protocol.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 loadEnv(path.resolve(__dirname, ".env"));
@@ -174,19 +174,20 @@ const release = () => { const next = queue.shift(); if (next) next(); else runni
 
 /** One JARVIS turn → one `claude -p` run → { text, toolCalls }. */
 async function think(body, signal, onDelta, onThinking) {
-  const { system, prompt, schema, toolNames } = buildRequest(body);
+  const { system, prompt, schema, toolNames, images } = buildRequest(body);
+  const pics = images.length > 0;
   const live = !!onDelta && !toolNames.length; // tool turns need the whole structured answer first
   const sysFile = path.join(WORKDIR, `system-${crypto.randomBytes(6).toString("hex")}.txt`);
   fs.writeFileSync(sysFile, system || "You are a helpful assistant.");
   await slot();
   try {
-    const stdout = await runClaude(claudeArgs({ model: MODEL, systemFile: sysFile, schema, stream: live }), prompt, signal, live ? onDelta : undefined, live ? onThinking : undefined);
+    const stdout = await runClaude(claudeArgs({ model: MODEL, systemFile: sysFile, schema, stream: live, images: pics }), stdinFor(prompt, images), signal, live ? onDelta : undefined, live ? onThinking : undefined);
     if (DEBUG_DIR) fs.writeFileSync(path.join(DEBUG_DIR, `${Date.now()}.json`), JSON.stringify({ system, prompt, schema, stdout }, null, 1));
     const r = parseResult(stdout, toolNames);
     if (!toolNames.length || !triedDirectToolCall(r)) return r;
     // it tried to call the app's tools itself → once more, with a plain reminder
     say("  (Claude tried to run a tool itself — asking again the right way)");
-    const again = await runClaude(claudeArgs({ model: MODEL, systemFile: sysFile, schema }), `${prompt}\n\n[Reminder: you cannot call ${toolNames.slice(0, 6).join(", ")}${toolNames.length > 6 ? "…" : ""} yourself. Request them in tool_calls in your JSON answer; the app runs them.]`, signal);
+    const again = await runClaude(claudeArgs({ model: MODEL, systemFile: sysFile, schema, images: pics }), stdinFor(`${prompt}\n\n[Reminder: you cannot call ${toolNames.slice(0, 6).join(", ")}${toolNames.length > 6 ? "…" : ""} yourself. Request them in tool_calls in your JSON answer; the app runs them.]`, images), signal);
     return parseResult(again, toolNames);
   } finally {
     release();

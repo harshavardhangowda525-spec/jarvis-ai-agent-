@@ -12,10 +12,24 @@
 
 const MAX_TOOL_RESULT = 12_000;
 
-const textOf = (content) => {
+const MAX_IMAGES = 4;
+/** "data:image/png;base64,…" → { media_type, data }, or null. Pure (tested). */
+export function dataImage(url) {
+  const m = /^data:(image\/(?:png|jpeg|jpg|gif|webp));base64,(.+)$/s.exec(String(url ?? ""));
+  return m ? { media_type: m[1] === "image/jpg" ? "image/jpeg" : m[1], data: m[2] } : null;
+}
+// images in the conversation, in order; the text says where each one goes
+const textOf = (content, images) => {
   if (content == null) return "";
   if (typeof content === "string") return content;
-  if (Array.isArray(content)) return content.map((p) => (p?.type === "text" ? p.text : p?.type === "image_url" ? "[image omitted — this brain can't see images]" : "")).join("\n");
+  if (Array.isArray(content)) return content.map((p) => {
+    if (p?.type === "text") return p.text;
+    if (p?.type !== "image_url") return "";
+    const img = images && dataImage(p.image_url?.url ?? p.image_url);
+    if (!img) return "[image omitted]";
+    images.push(img);
+    return `[image ${images.length} — attached below]`;
+  }).join("\n");
   return String(content);
 };
 
@@ -51,9 +65,10 @@ export function buildRequest(body) {
   // tool results only carry the call id — name them after the call they answer
   const callName = new Map(msgs.flatMap((m) => (m.role === "assistant" ? (m.tool_calls ?? []).map((c) => [c.id, c.function?.name]) : [])));
   const lines = [];
+  const images = [];
   for (const m of msgs) {
     if (m.role === "system") continue;
-    if (m.role === "user") lines.push(`[USER]\n${textOf(m.content)}`);
+    if (m.role === "user") lines.push(`[USER]\n${textOf(m.content, images)}`);
     else if (m.role === "assistant") {
       const t = textOf(m.content).trim();
       if (t) lines.push(`[YOU]\n${t}`);
@@ -82,7 +97,15 @@ export function buildRequest(body) {
 
   const system = [...systemParts, protocol].filter(Boolean).join("\n\n");
   const prompt = `${lines.join("\n\n")}\n\n[Now write your next turn.]`;
-  return { system, prompt, schema: toolNames.length ? answerSchema(toolNames) : null, toolNames };
+  // only the newest few pictures go to Claude (older screenshots are history)
+  return { system, prompt, schema: toolNames.length ? answerSchema(toolNames) : null, toolNames, images: images.slice(-MAX_IMAGES) };
+}
+
+/** What goes into `claude -p` on stdin: the prompt, or — with pictures — one stream-json user message. Pure (tested). */
+export function stdinFor(prompt, images = []) {
+  if (!images.length) return prompt;
+  const content = [{ type: "text", text: prompt }, ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.media_type, data: i.data } }))];
+  return `${JSON.stringify({ type: "user", message: { role: "user", content } })}\n`;
 }
 
 /** First JSON object in a string (Claude's `result` when structured_output is missing). */
@@ -160,10 +183,12 @@ export function toChunks(model, r) {
  * The `claude` command-line arguments. The prompt goes on stdin and the system
  * prompt in a file (JARVIS's tool list is too long for a Windows command line).
  */
-export function claudeArgs({ model, systemFile, schema, stream = false }) {
+export function claudeArgs({ model, systemFile, schema, stream = false, images = false }) {
   return [
     // stream: text arrives as Claude writes it (ASTON shows code being written live)
-    "-p", ...(stream ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : ["--output-format", "json"]),
+    // images: pictures go in as a stream-json message (which needs stream-json out too)
+    "-p", ...(stream ? ["--output-format", "stream-json", "--verbose", "--include-partial-messages"] : images ? ["--output-format", "stream-json", "--verbose"] : ["--output-format", "json"]),
+    ...(images ? ["--input-format", "stream-json"] : []),
     "--tools", "",                 // none of Claude's own tools — JARVIS runs the tools
     "--strict-mcp-config",         // and none of your MCP servers
     "--setting-sources", "",       // ignore project/user settings, hooks and CLAUDE.md
