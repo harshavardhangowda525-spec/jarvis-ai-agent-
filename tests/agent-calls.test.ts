@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeAll } from "vitest";
 vi.mock("server-only", () => ({}));
-import { e164, opener, callsConfigured } from "@/lib/calls/sarvam-agent";
+import { e164, opener, callsConfigured, orderOpener, orderScript, spokenNumber } from "@/lib/calls/sarvam-agent";
 
 describe("phone numbers", () => {
   it("cleans what people type", () => {
@@ -17,7 +17,7 @@ describe("phone numbers", () => {
 describe("what the agent says first", () => {
   it("always says it's an AI assistant to a business", () => {
     const o = opener("business", { ownerName: "Harsha", purpose: "i'd like to order one cappuccino for pickup.", toName: "Third Wave Coffee" });
-    expect(o).toMatch(/AI assistant calling on behalf of Harsha/);
+    expect(o).toMatch(/I'm JARVIS, Harsha's AI personal assistant/);
     expect(o).toMatch(/I'd like to order one cappuccino for pickup\.$/);
   });
   it("test call to you", () => {
@@ -36,4 +36,22 @@ describe("settings", () => {
     const d = callsConfigured();
     if (!d.ok) expect(d.missing).not.toContain("SARVAM_AGENT_API_KEY");
   });
+});
+
+describe("ordering script", () => {
+  const order = { item: "cappuccino", quantity: "one" };
+  it("opens like a person would, and says it's an AI assistant", () => {
+    expect(orderOpener({ ownerName: "Harsha", toName: "Third Wave Coffee", order })).toBe(
+      "Hello, am I speaking with Third Wave Coffee? Hi, I'm JARVIS, Harsha's AI personal assistant. I'd like to order one cappuccino — is that available?",
+    );
+  });
+  it("places the order, asks the price, and asks for the QR on your WhatsApp", () => {
+    const s = orderScript({ ownerName: "Harsha", toName: "Cafe", order, payTo: "+916360471652" });
+    expect(s).toMatch(/place an order for one cappuccino/);
+    expect(s).toMatch(/How much will that be/);
+    expect(s).toMatch(/payment QR code or UPI ID on WhatsApp to 6 3 6 0 4, 7 1 6 5 2\? Harsha will pay you right away/);
+    expect(s).toMatch(/never pay on the call/);
+    expect(orderScript({ ownerName: "Harsha", order, payTo: null })).toMatch(/tell me your UPI ID/);
+  });
+  it("reads numbers digit by digit", () => expect(spokenNumber("+916360471652")).toBe("6 3 6 0 4, 7 1 6 5 2"));
 });

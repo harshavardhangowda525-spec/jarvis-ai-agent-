@@ -60,11 +60,44 @@ const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 export function opener(kind: "me" | "alert" | "business", o: { ownerName: string; purpose: string; toName?: string | null }): string {
   const purpose = o.purpose.trim().replace(/[.!?]+$/, "");
   if (kind !== "business") return `Hi ${o.ownerName}, it's JARVIS. ${purpose ? `I'm calling about ${purpose}.` : "This is your test call — I can hear you."}`;
-  return `Hi${o.toName ? `, is this ${o.toName}` : ""}? I'm JARVIS, an AI assistant calling on behalf of ${o.ownerName}. ${purpose.charAt(0).toUpperCase()}${purpose.slice(1)}.`;
+  return `Hello${o.toName ? `, am I speaking with ${o.toName}` : ""}? I'm JARVIS, ${o.ownerName}'s AI personal assistant. ${purpose.charAt(0).toUpperCase()}${purpose.slice(1)}.`;
+}
+
+export type Order = { item: string; quantity?: string | null; notes?: string | null };
+/** A phone number read out digit by digit ("6 3 6 0 4, 7 1 6 5 2"). Pure (tested). */
+export function spokenNumber(n: string | null | undefined): string {
+  const d = String(n ?? "").replace(/^\+91/, "").replace(/\D/g, "");
+  if (!d) return "";
+  const half = d.length === 10 ? [d.slice(0, 5), d.slice(5)] : [d];
+  return half.map((p) => p.split("").join(" ")).join(", ");
+}
+const what = (o: Order) => `${o.quantity?.trim() || "one"} ${o.item.trim()}`.replace(/\s+/g, " ");
+
+/** The first thing the agent says when it calls to order. Pure (tested). */
+export function orderOpener(o: { ownerName: string; toName?: string | null; order: Order }): string {
+  return `Hello${o.toName ? `, am I speaking with ${o.toName}` : ""}? Hi, I'm JARVIS, ${o.ownerName}'s AI personal assistant. I'd like to order ${what(o.order)} — is that available?`;
+}
+
+/** The agent's step-by-step ordering script (sent as {{task}}). Pure (tested). */
+export function orderScript(o: { ownerName: string; toName?: string | null; order: Order; payTo?: string | null }): string {
+  const item = what(o.order);
+  const num = spokenNumber(o.payTo);
+  return [
+    `You are JARVIS, ${o.ownerName}'s AI personal assistant, phoning ${o.toName || "a business"} to order ${item}${o.order.notes ? ` (${o.order.notes})` : ""}. Be warm, polite and brief; reply in whatever language they use.`,
+    `1. You've already asked if they have ${o.order.item}. Wait for the answer.`,
+    `2. If it's available: "Great, I'd like to place an order for ${item}. How much will that be in total?" Note the price.`,
+    num
+      ? `3. Payment: "Could you please send your payment QR code or UPI ID on WhatsApp to ${num}? ${o.ownerName} will pay you right away." Repeat the number slowly if they ask.`
+      : `3. Payment: "Could you tell me your UPI ID? I'll pass it to ${o.ownerName} to pay you right away."`,
+    `4. Ask when it'll be ready, and confirm the order is under the name ${o.ownerName}.`,
+    `5. Read the order back (item, quantity, price, time), thank them and end the call.`,
+    `If it isn't available: ask what similar they have and the price, but don't order anything else — say ${o.ownerName} will get back to them.`,
+    `Never give card or bank details and never pay on the call. If they ask whether you're a real person, say you're an AI assistant calling for ${o.ownerName}.`,
+  ].join("\n");
 }
 
 /** Place a call now. Returns the call record. */
-export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string }) {
+export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; order?: Order | null }) {
   const cfg = callsConfigured();
   if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
   const to = e164(i.to);
@@ -74,6 +107,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
     const recent = await db().agentCall.count({ where: { userId, kind: "business", createdAt: { gte: new Date(Date.now() - 3600_000) } } });
     if (recent >= 5) throw new CallError("I've already made 5 calls in the last hour — let's wait a bit before the next one.");
   }
+  const order = i.kind === "business" && i.order?.item?.trim() ? i.order : null;
   const token = randomBytes(24).toString("base64url");
   const call = await db().agentCall.create({ data: { userId, kind: i.kind, toNumber: to, toName: i.toName ?? null, purpose: i.purpose.slice(0, 500), tokenHash: hash(token) } });
   const base = env.appUrl.startsWith("https://") ? env.appUrl : "";
@@ -83,8 +117,12 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
       app_version: Number(v("SARVAM_APP_VERSION")) || 1,
       connection_config: { connection_id: v("SARVAM_CONNECTION_ID"), agent_phone_number: e164(v("SARVAM_AGENT_PHONE_NUMBER")) ?? v("SARVAM_AGENT_PHONE_NUMBER") },
       // your Sarvam agent can use these in its prompt: {{task}}, {{caller_for}}, {{call_kind}}, {{business_name}}
-      agent_variables: { task: i.purpose, caller_for: i.ownerName, call_kind: i.kind, business_name: i.toName ?? "" },
-      app_overrides: { initial_bot_message: opener(i.kind, i), ...(i.language ? { initial_language_name: i.language } : {}) },
+      agent_variables: {
+        task: order ? orderScript({ ownerName: i.ownerName, toName: i.toName, order, payTo: ownerPhone() }) : i.purpose,
+        caller_for: i.ownerName, call_kind: order ? "order" : i.kind, business_name: i.toName ?? "",
+        ...(order ? { order_item: what(order), pay_to_whatsapp: ownerPhone() ?? "" } : {}),
+      },
+      app_overrides: { initial_bot_message: order ? orderOpener({ ownerName: i.ownerName, toName: i.toName, order }) : opener(i.kind, i), ...(i.language ? { initial_language_name: i.language } : {}) },
     },
     user_config: { user_phone_number: to },
     ...(base ? { webhook_config: { url: `${base}/api/webhooks/sarvam-call?c=${call.id}&t=${token}`, metadata: { call_id: call.id } } } : {}),

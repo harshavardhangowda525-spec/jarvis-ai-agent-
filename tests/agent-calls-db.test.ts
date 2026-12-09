@@ -31,7 +31,7 @@ d("call → Sarvam → result", () => {
     expect(sent[0].key).toBe("sk_samvaad_test");
     expect(sent[0].body.user_config.user_phone_number).toBe("+918064260541");
     expect(sent[0].body.app_config.app_version).toBe(10);
-    expect(sent[0].body.app_config.app_overrides.initial_bot_message).toMatch(/AI assistant calling on behalf of Harsha/);
+    expect(sent[0].body.app_config.app_overrides.initial_bot_message).toMatch(/I'm JARVIS, Harsha's AI personal assistant/);
 
     expect(await recordResult(call.id, "wrong", { attempt_id: att, status: "connected" })).toBe(false);
     const row = await getDb().agentCall.update({ where: { id: call.id }, data: { tokenHash: createHash("sha256").update("good").digest("hex") } });
