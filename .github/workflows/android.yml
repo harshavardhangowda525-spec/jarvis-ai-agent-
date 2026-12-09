@@ -15,7 +15,7 @@ on:
       jarvis_url:
         description: "Address the app opens"
         required: false
-        default: "https://jarvis-ai-agent-cazl.vercel.app/m"
+        default: "https://jarvis-ai-agent-self.vercel.app/m"
   push:
     paths:
       - "android-app/**"
@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 30
     env:
       VERSION_CODE: ${{ github.run_number }}
-      JARVIS_URL: ${{ github.event.inputs.jarvis_url || 'https://jarvis-ai-agent-cazl.vercel.app/m' }}
+      JARVIS_URL: ${{ github.event.inputs.jarvis_url || 'https://jarvis-ai-agent-self.vercel.app/m' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

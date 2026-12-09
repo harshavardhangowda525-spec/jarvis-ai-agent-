@@ -4,7 +4,7 @@ plugins {
 
 // The address the app opens. Change it at build time with -PjarvisUrl=https://…/m,
 // or in the app itself (it asks when it can't reach JARVIS).
-def jarvisUrl = (project.findProperty("jarvisUrl") ?: "https://jarvis-ai-agent-cazl.vercel.app/m").toString()
+def jarvisUrl = (project.findProperty("jarvisUrl") ?: "https://jarvis-ai-agent-self.vercel.app/m").toString()
 def buildNumber = (System.getenv("VERSION_CODE") ?: "1").toInteger()
 
 // Sign with a fixed key when CI provides one (keeps updates installable over each other);

@@ -9,7 +9,7 @@ change here and publishes it at
 `https://github.com/harshavardhangowda525-spec/jarvis-ai-agent-/releases/latest/download/JARVIS.apk`.
 Open that link on the phone, install, and sign in to JARVIS.
 
-**Address:** it opens `https://jarvis-ai-agent-cazl.vercel.app/m` by default.
+**Address:** it opens `https://jarvis-ai-agent-self.vercel.app/m` by default.
 If JARVIS can't be reached it offers *Change address* (for example your own
 deployment). The microphone needs an `https://` address.
 
