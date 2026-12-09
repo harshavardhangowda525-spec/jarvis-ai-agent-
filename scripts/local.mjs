@@ -600,6 +600,18 @@ if (await waitFor(`${local}/login`, 120)) {
       }
     } catch { /* offline — next round */ } finally { apTicking = false; }
   };
+  // JARVIS rings you (Sarvam) when a build finishes, an email needs you, or anything important happens — every 3 minutes
+  let alTicking = false;
+  const callAlertTick = async () => {
+    if (alTicking) return;
+    alTicking = true;
+    try {
+      const r = await fetch(`${local}/api/cron/call-alerts`, { headers: { Authorization: `Bearer ${cronSecret}` }, signal: AbortSignal.timeout(60_000) });
+      const j = await r.json().catch(() => ({}));
+      if (j?.data?.called) say(`  [calls] Calling you: ${j.data.called}`);
+      if (j?.data?.error) say(`  [calls] Couldn't call you: ${j.data.error}`);
+    } catch { /* offline — next round */ } finally { alTicking = false; }
+  };
   // JARVIS phone calls, iPhone mode: email the spare iPhone what's due (its Shortcut calls you) — every minute
   let phTicking = false;
   const phoneTick = async () => {
@@ -673,6 +685,7 @@ if (await waitFor(`${local}/login`, 120)) {
   setInterval(robinTick, 5 * 60_000);
   setTimeout(autopilotTick, 75_000);
   setInterval(autopilotTick, 120_000);
+  setTimeout(callAlertTick, 75_000); setInterval(callAlertTick, 180_000);
   // JARVIS phoning you is off by default — the phone check only runs with JARVIS_CALLS=on
   if (/^(1|on|true|yes)$/i.test(String(appEnv.JARVIS_CALLS ?? ""))) { setTimeout(phoneTick, 50_000); setInterval(phoneTick, 60_000); }
   setTimeout(crmTick, 55_000);

@@ -40,6 +40,10 @@ export function e164(raw: string | null | undefined, country = "91"): string | n
   return null;
 }
 
+export async function ownerFirstName(userId: string): Promise<string> {
+  const p = await getDb().profile.findUnique({ where: { userId }, select: { displayName: true } }).catch(() => null);
+  return p?.displayName?.split(/\s+/)[0] || "boss";
+}
 export function ownerPhone(): string | null { return e164(v("JARVIS_OWNER_PHONE") || v("ICOS_MY_PHONE")); }
 
 export function callsConfigured(): { ok: true } | { ok: false; missing: string[] } {
@@ -53,14 +57,14 @@ export function callsConfigured(): { ok: true } | { ok: false; missing: string[]
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 
 /** What the agent says first. Always says it's an AI assistant. Pure (tested). */
-export function opener(kind: "me" | "business", o: { ownerName: string; purpose: string; toName?: string | null }): string {
+export function opener(kind: "me" | "alert" | "business", o: { ownerName: string; purpose: string; toName?: string | null }): string {
   const purpose = o.purpose.trim().replace(/[.!?]+$/, "");
-  if (kind === "me") return `Hi ${o.ownerName}, it's JARVIS. ${purpose ? `I'm calling about ${purpose}.` : "This is your test call — I can hear you."}`;
+  if (kind !== "business") return `Hi ${o.ownerName}, it's JARVIS. ${purpose ? `I'm calling about ${purpose}.` : "This is your test call — I can hear you."}`;
   return `Hi${o.toName ? `, is this ${o.toName}` : ""}? I'm JARVIS, an AI assistant calling on behalf of ${o.ownerName}. ${purpose.charAt(0).toUpperCase()}${purpose.slice(1)}.`;
 }
 
 /** Place a call now. Returns the call record. */
-export async function placeCall(userId: string, i: { kind: "me" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string }) {
+export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string }) {
   const cfg = callsConfigured();
   if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
   const to = e164(i.to);
@@ -101,7 +105,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "business"; to
     throw new CallError(res.status === 401 || res.status === 403 ? "Sarvam refused the call — the voice-agent API key looks wrong." : `Sarvam couldn't place the call: ${String(why).slice(0, 160)}`);
   }
   const placed = await db().agentCall.update({ where: { id: call.id }, data: { attemptId: j.attempt_id, status: "ringing" } });
-  void recordActivity(userId, { category: "communication", agent: "JARVIS", source: "calls", action: i.kind === "me" ? "Called you" : `Called ${i.toName || to}`, result: i.purpose.slice(0, 200), status: "info" });
+  void recordActivity(userId, { category: "communication", agent: "JARVIS", source: "calls", action: i.kind !== "business" ? "Called you" : `Called ${i.toName || to}`, result: i.purpose.slice(0, 200), status: "info" });
   return placed;
 }
 
@@ -125,7 +129,7 @@ export async function recordResult(callId: string, token: string, p: Payload) {
       finishedAt: new Date(),
     },
   });
-  const who = call.kind === "me" ? "you" : call.toName || call.toNumber;
+  const who = call.kind !== "business" ? "you" : call.toName || call.toNumber;
   void recordActivity(call.userId, {
     category: "communication", agent: "JARVIS", source: "calls",
     action: status === "connected" ? `Call with ${who} finished` : `Call to ${who}: ${status.replace("_", " ")}`,

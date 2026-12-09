@@ -67,7 +67,7 @@ export const callResultsTool: ToolDefinition<{ count?: number }> = {
     const calls = await recentCalls(ctx.userId, i.count ?? 5);
     return {
       data: calls.map((c) => ({
-        to: c.kind === "me" ? "you" : c.toName || c.toNumber, purpose: c.purpose, status: c.status, seconds: c.durationSec, failure: c.failure,
+        to: c.kind !== "business" ? "you" : c.toName || c.toNumber, purpose: c.purpose, status: c.status, seconds: c.durationSec, failure: c.failure,
         at: c.createdAt.toISOString(), details: c.variables, transcript: Array.isArray(c.transcript) ? (c.transcript as { role: string; en_text: string }[]).slice(-12) : null,
       })),
       summary: calls.length ? `Last call: ${calls[0].status.replace("_", " ")}.` : "No calls yet.",
