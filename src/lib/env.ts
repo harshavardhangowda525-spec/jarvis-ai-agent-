@@ -87,6 +87,9 @@ export const env = {
   // One switch: every agent (JARVIS, DARWIN, RUBIN, EV, MIKE, ASTON) thinks with
   // Claude on your PC first, and keeps its own list as the backup.
   claudeForAllAgents: ["1", "true", "yes", "on"].includes(read("CLAUDE_FOR_ALL_AGENTS").toLowerCase()),
+  // Claude on your PC as the backup brain: when an agent's first brain (Groq) hits its
+  // limit or fails, Claude answers next. On by default; CLAUDE_FALLBACK=off turns it off.
+  claudeFallback: !["0", "false", "no", "off"].includes(read("CLAUDE_FALLBACK").toLowerCase()),
   // How long to wait for the PC's first token before falling back to the cloud.
   // A 7B model on a CPU must read the whole prompt first (often 1–2 min).
   ollamaTimeoutMs: Math.max(10_000, Number(read("OLLAMA_TIMEOUT_MS")) || 150_000),
@@ -110,8 +113,9 @@ export const env = {
   mikeProvider: read("MIKE_PROVIDER").toLowerCase() || "groq,gemini",
   // RUBIN (sales & CRM) uses JARVIS's AI infrastructure: Groq first, Gemini as backup.
   // RUBIN (formerly ROBIN): RUBIN_* settings, the old ROBIN_* names still work
-  // ASTON (website/app demos + the daily marketing plan): Groq first, Gemini as backup.
-  astonProvider: read("ASTON_PROVIDER").toLowerCase() || "groq,gemini",
+  // ASTON (website/app builds + the daily marketing plan): Claude on your PC builds them
+  // when it's connected, then Groq, then Gemini.
+  astonProvider: read("ASTON_PROVIDER").toLowerCase() || "claude,groq,gemini",
   // FRIDAY (3D modelling): Claude on your PC first when it's connected, then Groq, then Gemini.
   fridayProvider: read("FRIDAY_PROVIDER").toLowerCase() || "claude,groq,gemini",
   robinProvider: (read("RUBIN_PROVIDER") || read("ROBIN_PROVIDER")).toLowerCase() || "groq,gemini",

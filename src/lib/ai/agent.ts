@@ -347,6 +347,19 @@ const PROVIDER_NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini",
 const KEY_HINT: Record<string, string> = { groq: "GROQ_API_KEY (free at console.groq.com)", gemini: "GEMINI_API_KEY (free at aistudio.google.com/apikey)" };
 
 /**
+ * Where Claude on your PC goes in an agent's list. Pure (tested).
+ *   all      → first ("CLAUDE_FOR_ALL_AGENTS=1")
+ *   fallback → right after the first brain, so a Groq limit falls to Claude
+ * Lists that already name claude, or are "auto", are left alone.
+ */
+export function withClaude(own: string[], o: { all: boolean; fallback: boolean }): string[] {
+  if (own.includes("claude") || own.includes("auto")) return own;
+  if (o.all) return ["claude", ...own];
+  if (o.fallback && own.length) return [own[0], "claude", ...own.slice(1)];
+  return own;
+}
+
+/**
  * Which brain(s) each agent runs on (set per agent in env):
  *   JARVIS → JARVIS_PROVIDER, default "groq,gemini" = Groq, Gemini as backup
  *   EV     → EV_PROVIDER,     default "groq,gemini" = Groq, Gemini as backup
@@ -367,7 +380,7 @@ export function agentConfigs(
   const pick = agent === "ev" ? env.evProvider : agent === "darwin" ? env.darwinProvider : agent === "mike" ? env.mikeProvider : agent === "robin" ? env.robinProvider : agent === "aston" ? env.astonProvider : agent === "friday" ? env.fridayProvider : env.jarvisProvider;
   const own = pick.split(/[\s,>]+/).filter(Boolean);
   // CLAUDE_FOR_ALL_AGENTS=1 → Claude on your PC first for every agent; its own list stays as the backup
-  const picks = env.claudeForAllAgents && !own.includes("claude") ? ["claude", ...own] : own;
+  const picks = withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback });
   if (picks.includes("auto")) {
     try { return { configs: getAiConfigs((agent === "jarvis" && preferred) || undefined, brain) }; }
     catch (e) { if (!(e instanceof AiNotConfiguredError)) throw e; return { configs: [], missing: `${AGENT_NAMES[agent]} has no AI key to answer with. Add ${KEY_HINT.groq} or ${KEY_HINT.gemini} to .env.local (or your Vercel environment variables), then restart.` }; }
@@ -382,6 +395,8 @@ export function agentConfigs(
   }
   if (configs.length) return { configs };
   const name = AGENT_NAMES[agent];
+  // Claude only added as the backup brain doesn't belong in the "add a key" message
+  if (!env.claudeForAllAgents && !own.includes("claude")) picks.splice(0, picks.length, ...own);
   const names = picks.map((p) => PROVIDER_NAMES[p] ?? p);
   return {
     configs,

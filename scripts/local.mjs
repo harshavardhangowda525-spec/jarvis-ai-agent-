@@ -401,7 +401,18 @@ if (usesOllama(jarvisPick)) {
 // (edith/claude-bridge.mjs) on 127.0.0.1; the agents fall back to their other brains if it can't answer.
 const CLAUDE_PORT = 11510;
 const agentPicks = ["JARVIS_PROVIDER", "DARWIN_PROVIDER", "RUBIN_PROVIDER", "ROBIN_PROVIDER", "EV_PROVIDER", "MIKE_PROVIDER", "ASTON_PROVIDER"].map((k) => pickOf(appEnv[k], ""));
-const claudeWanted = ["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase()) || agentPicks.some((p) => p.includes("claude"));
+const claudeAsked = ["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase()) || agentPicks.some((p) => p.includes("claude"));
+// Claude Code installed on this PC → it's every agent's backup brain (right after Groq) and ASTON
+// builds websites with it. CLAUDE_FALLBACK=off turns that off.
+const claudeFallback = !["0", "false", "no", "off"].includes(String(appEnv.CLAUDE_FALLBACK ?? "").toLowerCase());
+const claudeInstalled = () => {
+  if (appEnv.CLAUDE_BIN) return true;
+  const w = spawnSync(process.platform === "win32" ? "where claude" : "command -v claude", { shell: true, encoding: "utf8", timeout: 10_000 });
+  if (w.status === 0 && w.stdout.trim()) return true;
+  const la = process.env.LOCALAPPDATA ?? "", ad = process.env.APPDATA ?? "";
+  return [path.join(la, "AnthropicClaude"), path.join(ad, "Claude", "claude-code"), path.join(ad, "npm", "claude.cmd"), path.join(os.homedir(), ".local", "bin", "claude.exe")].some((f) => f && fs.existsSync(f));
+};
+const claudeWanted = claudeAsked || (claudeFallback && claudeInstalled());
 const claudeKeyFile = path.join(EDITH, ".claude-bridge-key");
 let claudeKey = appEnv.CLAUDE_BRIDGE_KEY || edithEnv.CLAUDE_BRIDGE_KEY || (fs.existsSync(claudeKeyFile) ? fs.readFileSync(claudeKeyFile, "utf8").trim() : "");
 let claudeUrl = "";
@@ -412,7 +423,7 @@ if (claudeWanted) {
     say("  Starting the Claude bridge (Claude on this PC, your Claude plan)…");
     start("claude", ["claude-bridge.mjs"], { cwd: EDITH, env: { CLAUDE_BRIDGE_LOCAL_ONLY: "1", CLAUDE_BRIDGE_KEY: claudeKey, CLAUDE_BRIDGE_PORT: String(CLAUDE_PORT), ...(appEnv.CLAUDE_MODEL ? { CLAUDE_MODEL: appEnv.CLAUDE_MODEL } : {}), ...(appEnv.CLAUDE_BIN ? { CLAUDE_BIN: appEnv.CLAUDE_BIN } : {}) } });
   }
-  if (await waitFor(`http://127.0.0.1:${CLAUDE_PORT}/health`, 90)) claudeUrl = `http://127.0.0.1:${CLAUDE_PORT}`;
+  if (await waitFor(`http://127.0.0.1:${CLAUDE_PORT}/health`, claudeAsked ? 90 : 45)) claudeUrl = `http://127.0.0.1:${CLAUDE_PORT}`;
   else say("  ! The Claude bridge didn't start (see the [claude] lines above) — the agents use their other brains.");
 }
 
@@ -492,13 +503,13 @@ if (await waitFor(`${local}/login`, 120)) {
     ? "    Business environment: live YouTube videos are off — add the key with:  npm run set-key -- YOUTUBE_API_KEY your-key"
     : "    Business environment: YouTube key found — official videos and livestreams are on.");
   const only = (pick) => (pick.includes("auto") ? "all providers" : pick.map((p) => (p === "ollama" ? "Ollama" : p === "claude" ? "Claude (this PC)" : p[0].toUpperCase() + p.slice(1))).join(" → "));
-  if (claudeUrl) say(`    Claude on this PC answers first for ${["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase()) ? "every agent" : "the agents whose list starts with claude"} (your Claude plan's limits apply; their other brains take over when it can't).`);
+  if (claudeUrl) say(`    Claude on this PC: ${["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase()) ? "answers first for every agent" : "takes over when Groq hits its limit, and ASTON builds websites with it"} (your Claude plan's limits apply).`);
   const withModel = (pick, m) => only(pick).replace(/^Ollama\b/, `Ollama (${m})`);
   // CLAUDE_FOR_ALL_AGENTS puts Claude in front of every agent's own list (when the bridge is up)
   const claudeAll = !!claudeUrl && ["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase());
-  const eff = (pick) => (claudeAll && !pick.includes("claude") ? ["claude", ...pick] : pick);
+  const eff = (pick) => (pick.includes("claude") || pick.includes("auto") ? pick : claudeAll ? ["claude", ...pick] : claudeUrl && claudeFallback && pick.length ? [pick[0], "claude", ...pick.slice(1)] : pick);
   say(`    Brains: JARVIS ${withModel(eff(jarvisPick), model)} · EV ${only(eff(pickOf(appEnv.EV_PROVIDER, "groq,gemini")))} · DARWIN ${only(eff(pickOf(appEnv.DARWIN_PROVIDER, "groq,gemini")))} · ULTRON ${withModel(ultronPick, ultronModel)}`);
-  if (claudeWanted && !claudeUrl) say("    ! You asked for Claude (CLAUDE_FOR_ALL_AGENTS / claude in a *_PROVIDER), but the Claude bridge isn't running — see the [claude] lines above. The agents are using their other brains.");
+  if (claudeAsked && !claudeUrl) say("    ! You asked for Claude (CLAUDE_FOR_ALL_AGENTS / claude in a *_PROVIDER), but the Claude bridge isn't running — see the [claude] lines above. The agents are using their other brains.");
   const geminiKey = [edithEnv.GEMINI_API_KEY, appEnv.GEMINI_API_KEY].find((v) => v && !isPlaceholder(v));
   if (aiKeys.borrowed.length) say(`    Using ${aiKeys.borrowed.join(", ")} from edith/.env for JARVIS, EV and DARWIN (it isn't in .env.local).`);
   if (!Object.keys(aiKeys.values).some((k) => k.endsWith("_API_KEY"))) say("    ! No AI key found (GROQ_API_KEY / GEMINI_API_KEY) in .env.local or edith/.env — JARVIS, EV and DARWIN can't answer until you add one.\n      Free keys: console.groq.com/keys and aistudio.google.com/apikey — put them in .env.local, then run this again.");

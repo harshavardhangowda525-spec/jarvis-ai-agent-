@@ -42,3 +42,14 @@ describe("lite rendering", () => {
     expect(needsLite(58, 2)).toBe(true);
   });
 });
+
+import { withClaude } from "@/lib/ai/agent";
+describe("Claude on the PC as backup brain", () => {
+  it("goes right after Groq", () => expect(withClaude(["groq", "gemini"], { all: false, fallback: true })).toEqual(["groq", "claude", "gemini"]));
+  it("goes first with CLAUDE_FOR_ALL_AGENTS", () => expect(withClaude(["groq", "gemini"], { all: true, fallback: true })).toEqual(["claude", "groq", "gemini"]));
+  it("off leaves lists alone; existing claude kept where it is", () => {
+    expect(withClaude(["groq", "gemini"], { all: false, fallback: false })).toEqual(["groq", "gemini"]);
+    expect(withClaude(["claude", "groq"], { all: false, fallback: true })).toEqual(["claude", "groq"]);
+    expect(withClaude(["auto"], { all: false, fallback: true })).toEqual(["auto"]);
+  });
+});

@@ -145,8 +145,17 @@ describe("Claude on your PC in JARVIS's brain chain", () => {
   it("works per agent via *_PROVIDER, and explains when only Claude was chosen and it's offline", async () => {
     const { agentConfigs } = await load({ GROQ_API_KEY: "gsk_x", CLAUDE_BRIDGE_KEY: "claude_k", DARWIN_PROVIDER: "claude,groq", ASTON_PROVIDER: "claude" });
     expect(agentConfigs("darwin", live).configs.map((c) => c.provider)).toEqual(["claude", "groq"]);
-    expect(agentConfigs("jarvis", live).configs.map((c) => c.provider)).toEqual(["groq"]);
+    // Claude on the PC is the backup brain right after Groq (CLAUDE_FALLBACK, on by default)
+    expect(agentConfigs("jarvis", live).configs.map((c) => c.provider)).toEqual(["groq", "claude"]);
     expect(agentConfigs("aston", null).missing).toMatch(/npm run claude/);
+  });
+
+  it("CLAUDE_FALLBACK=off keeps Claude out unless an agent names it; ASTON builds with Claude by default", async () => {
+    const off = await load({ GROQ_API_KEY: "gsk_x", CLAUDE_BRIDGE_KEY: "claude_k", CLAUDE_FALLBACK: "off" });
+    expect(off.agentConfigs("jarvis", live).configs.map((c) => c.provider)).toEqual(["groq"]);
+    const on = await load({ GROQ_API_KEY: "gsk_x", GEMINI_API_KEY: "g", CLAUDE_BRIDGE_KEY: "claude_k" });
+    expect(on.agentConfigs("aston", live).configs.map((c) => c.provider)).toEqual(["claude", "groq", "gemini"]);
+    expect(on.agentConfigs("aston", null).configs.map((c) => c.provider)).toEqual(["groq", "gemini"]);
   });
 
   it("uses the fixed local address when JARVIS runs on the PC (npm run local)", async () => {
