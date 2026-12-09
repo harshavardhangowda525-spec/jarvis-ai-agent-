@@ -159,7 +159,7 @@ describe("corner orb: wake up / done for today", () => {
     const f = fakeHands();
     const power: string[] = [];
     const fetchImpl = vi.fn(async (url: string) => url.endsWith("/api/voice/tts") ? new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } }) : new Response("{}", { status: 404 }));
-    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never, power: (a: string) => { power.push(a); } });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never, power: ((a: string) => { power.push(a); }) as never });
     orb.start();
     const hear = async (t: string) => { f.emit("heard", t, ""); for (let i = 0; i < 30 && orb.busy; i++) await tick(); await tick(); };
     await hear("jarvis that's it for today");
