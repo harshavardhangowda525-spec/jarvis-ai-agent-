@@ -102,6 +102,19 @@ export function unknownVariables(details: string | null | undefined): string[] {
   return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
 }
 
+/**
+ * Which Sarvam agent makes this call. Calls to YOU ("call me", alerts) use SARVAM_ME_APP_ID /
+ * SARVAM_ME_APP_VERSION when set (your own "calls me" agent); everything else, and anything
+ * without them, uses SARVAM_APP_ID / SARVAM_APP_VERSION. Pure (tested).
+ */
+export function agentApp(kind: "me" | "alert" | "business", e: NodeJS.ProcessEnv = process.env): { app_id: string; app_version: number } {
+  const g = (k: string) => (e[k] ?? "").trim();
+  const mine = kind !== "business" && g("SARVAM_ME_APP_ID");
+  return mine
+    ? { app_id: g("SARVAM_ME_APP_ID"), app_version: Number(g("SARVAM_ME_APP_VERSION")) || 1 }
+    : { app_id: g("SARVAM_APP_ID"), app_version: Number(g("SARVAM_APP_VERSION")) || 1 };
+}
+
 /** Place a call now. Returns the call record. */
 export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; order?: Order | null }) {
   const cfg = callsConfigured();
@@ -119,8 +132,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
   const base = env.appUrl.startsWith("https://") ? env.appUrl : "";
   const body = {
     app_config: {
-      app_id: v("SARVAM_APP_ID"),
-      app_version: Number(v("SARVAM_APP_VERSION")) || 1,
+      ...agentApp(i.kind),
       connection_config: { connection_id: v("SARVAM_CONNECTION_ID"), agent_phone_number: e164(v("SARVAM_AGENT_PHONE_NUMBER")) ?? v("SARVAM_AGENT_PHONE_NUMBER") },
       // your Sarvam agent can use these in its prompt: {{task}}, {{caller_for}}, {{call_kind}}, {{business_name}}
       agent_variables: {
