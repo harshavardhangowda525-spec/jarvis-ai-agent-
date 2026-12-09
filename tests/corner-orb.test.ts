@@ -198,3 +198,24 @@ describe("corner orb: click-to-talk without Windows speech recognition", () => {
     expect(f.cards.some((c) => c.text === "Two meetings, boss.")).toBe(true);
   });
 });
+
+describe("corner orb: listening with Windows speech recognition on", () => {
+  it("'Jarvis' → listening; a click while listening sends what was said; empty speech-to-text says so", async () => {
+    const f = fakeHands();
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/voice/stt")) return new Response(JSON.stringify({ ok: true, data: { text: "" } }));
+      if (url.endsWith("/api/voice/tts")) return new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } });
+      return new Response("{}", { status: 404 });
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.start();
+    f.emit("speech", "on", "en-US");
+    f.emit("wake");
+    expect(f.cards.at(-1)?.mode).toBe("listening");
+    f.emit("orb-click");
+    expect(f.cmds).toContainEqual(["rec", "stop"]);
+    f.emit("heard", "", "UklGRg==");
+    for (let i = 0; i < 30 && !f.h.play.mock.calls.length; i++) await tick();
+    expect(f.cards.some((c) => /didn't catch that/.test(String(c.text)))).toBe(true);
+  });
+});

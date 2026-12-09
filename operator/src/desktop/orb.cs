@@ -122,7 +122,7 @@ public static class JvOrb {
 #endif
     if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
     if (cmd == "stopplay") { Voice.Stop(); return true; }
-    if (cmd == "rec" && p.Length > 1) { if (p[1] == "start") MicRec.Start(); else MicRec.Stop(); return true; }
+    if (cmd == "rec" && p.Length > 1) { if (p[1] == "start") MicRec.Start(false); else MicRec.Stop(); return true; }
 #if SPEECH
     if (cmd == "speak" && p.Length > 1) { Voice.Speak(string.Join(" ", p, 1, p.Length - 1)); return true; }
 #endif
@@ -353,33 +353,62 @@ public static class JvOrb {
 }
 
 /**
- * Click-to-talk without Windows speech recognition: records the microphone (16 kHz WAV) from a
- * click until the next click (or 10 seconds), then hands it to JARVIS's own speech-to-text.
+ * The orb's recorder: what you say after "Jarvis" / a click is recorded here (16 kHz WAV) and read by
+ * JARVIS's own speech-to-text (far better with Indian English than Windows' dictation).
+ * auto: stops by itself ~1.2 s after you stop talking (it watches the mic level), gives up if you say
+ * nothing for 6 s; at most 10 s. Without Windows speech recognition there's no level: click again to stop.
  */
 public static class MicRec {
   [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
-  static bool on = false;
-  static System.Windows.Forms.Timer limit;
-  public static void Start() {
+  static volatile bool on = false;
+  static bool auto = false, heardVoice = false;
+  static DateTime started, lastLoud;
+  static System.Windows.Forms.Timer tick;
+  public static bool On { get { return on; } }
+  static void Ui(MethodInvoker f) {
+    JvLayered w = JvOrb.OrbWin;
+    if (w != null && w.IsHandleCreated && w.InvokeRequired) w.BeginInvoke(f); else f();
+  }
+  public static void Start(bool autoStop) { Ui(delegate { StartUi(autoStop); }); }
+  public static void Stop() { Ui(delegate { StopUi(true); }); }
+  static double Level() {
+#if SPEECH
+    return Ears.Level;
+#else
+    return 0;
+#endif
+  }
+  static void StartUi(bool autoStop) {
     if (on) return;
     mciSendString("close jvrec", null, 0, IntPtr.Zero);
     if (mciSendString("open new type waveaudio alias jvrec", null, 0, IntPtr.Zero) != 0) { JvOverlay.Emit("rec-done\terror"); return; }
-    mciSendString("set jvrec bitspersample 16 samplespersec 16000 channels 1", null, 0, IntPtr.Zero);
+    mciSendString("set jvrec time format ms bitspersample 16 channels 1 samplespersec 16000 bytespersec 32000 alignment 2", null, 0, IntPtr.Zero);
     if (mciSendString("record jvrec", null, 0, IntPtr.Zero) != 0) { mciSendString("close jvrec", null, 0, IntPtr.Zero); JvOverlay.Emit("rec-done\terror"); return; }
-    on = true;
-    if (limit == null) { limit = new System.Windows.Forms.Timer(); limit.Interval = 10000; limit.Tick += delegate { Stop(); }; }
-    limit.Stop(); limit.Start();
+    on = true; auto = autoStop; heardVoice = false; started = lastLoud = DateTime.Now;
+    if (tick == null) { tick = new System.Windows.Forms.Timer(); tick.Interval = 100; tick.Tick += delegate { Tick(); }; }
+    tick.Start();
   }
-  public static void Stop() {
+  static void Tick() {
+    if (!on) { tick.Stop(); return; }
+    DateTime now = DateTime.Now;
+    double secs = (now - started).TotalSeconds;
+    if (Level() > 0.12) { heardVoice = true; lastLoud = now; }
+    if (secs >= 10) { StopUi(true); return; }
+    if (!auto) return;
+    if (!heardVoice && secs >= 6) { StopUi(false); JvOverlay.Emit("listen-timeout"); return; }
+    if (heardVoice && secs > 1.0 && (now - lastLoud).TotalMilliseconds > 1200) StopUi(true);
+  }
+  static void StopUi(bool send) {
     if (!on) return;
-    on = false; if (limit != null) limit.Stop();
+    on = false; if (tick != null) tick.Stop();
     string file = Path.Combine(Path.GetTempPath(), "jarvis-orb-rec-" + Guid.NewGuid().ToString("N") + ".wav");
     string audio = "";
     try {
       mciSendString("stop jvrec", null, 0, IntPtr.Zero);
-      mciSendString("save jvrec \"" + file + "\"", null, 0, IntPtr.Zero);
+      if (send) mciSendString("save jvrec \"" + file + "\"", null, 0, IntPtr.Zero);
       mciSendString("close jvrec", null, 0, IntPtr.Zero);
-      if (File.Exists(file)) { audio = Convert.ToBase64String(File.ReadAllBytes(file)); File.Delete(file); }
+      if (send && File.Exists(file)) { audio = Convert.ToBase64String(File.ReadAllBytes(file)); }
+      if (File.Exists(file)) File.Delete(file);
     } catch (Exception) { }
     JvOverlay.Emit("rec-done");
     if (audio.Length > 0) JvOverlay.Emit("heard\t\t" + audio);
@@ -473,17 +502,16 @@ public static class Ears {
   }
 
   /** Click on the orb (or "Jarvis" alone): the next sentence is the command. */
+  /** After "Jarvis" / a click: record what you say next; it stops when you stop talking. */
   public static void Listen() {
-    if (eng == null) return;
-    waiting = true;
-    try { gDict.Enabled = true; } catch (Exception) { }
+    if (eng == null || MicRec.On) return;
+    waiting = false;
     JvOverlay.Emit("wake");
-    if (timeout != null) timeout.Dispose();
-    timeout = new System.Threading.Timer(delegate { if (waiting) { waiting = false; try { gDict.Enabled = false; } catch (Exception) { } JvOverlay.Emit("listen-timeout"); } }, null, 9000, Timeout.Infinite);
+    MicRec.Start(true);
   }
 
   static void OnHeard(object s, SpeechRecognizedEventArgs e) {
-    if (Muted) return;
+    if (Muted || MicRec.On) return;
     string g = e.Result.Grammar == null ? "" : e.Result.Grammar.Name;
     float conf = e.Result.Confidence;
     if (g == "open" && conf >= 0.55f) { waiting = false; JvOverlay.Emit("openup"); return; }

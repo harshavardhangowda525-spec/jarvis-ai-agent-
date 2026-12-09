@@ -89,10 +89,12 @@ export class CornerOrb {
       this.h.cmd("stopplay");
       // no Windows speech recognition → record what you say and let JARVIS's own speech-to-text read it
       if (this.speech !== true) { this.recording = !this.recording; this.h.cmd("rec", this.recording ? "start" : "stop"); if (this.recording) this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (click again when you're done)", wave: "1" }); return; }
+      // already listening → a click means "I'm done, go"
+      if (this.state === "listening") { this.h.cmd("rec", "stop"); return; }
       this.h.cmd("listen"); return;
     }
     if (ev === "rec-done") { this.recording = false; return; }
-    if (ev === "wake") { if (this.pending || this.steps.length) return; this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening…", wave: "1" }); this.idleSoon(10_000); return; }
+    if (ev === "wake") { if (this.pending || this.steps.length) return; this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (I'll go when you stop talking)", wave: "1" }); this.idleSoon(12_000); return; }
     if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
     if (ev === "openup" || ev === "orb-open") return this.openUp();
@@ -108,7 +110,7 @@ export class CornerOrb {
       this.set("listening", { mode: "listening", tag: "MIC", text: subtitle(command(sapiText) || "…"), wave: "1" });
       let text = sapiText;
       if (wavB64) { const t = await this.stt(wavB64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; }); if (t) text = t; }
-      if (!String(text).trim() && wavB64 && this.speech !== true) { await this.say("Sorry, I didn't catch that — click me and try again."); return; }
+      if (!String(text).trim() && wavB64) { await this.say("Sorry, I didn't catch that — try again?"); return; }
       const cmd = command(text);
       // waiting for "yes" to "Shall I shut the laptop down?"
       if (this.confirmOff > Date.now()) {
