@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { CornerOrb, isOpenUp, command, subtitle } from "../operator/src/desktop/orb.mjs";
+import { CornerOrb, isOpenUp, command, subtitle, orbLink } from "../operator/src/desktop/orb.mjs";
 
 function fakeHands() {
   const cmds: unknown[][] = [], cards: Record<string, unknown>[] = [];
@@ -117,5 +117,31 @@ describe("corner orb: laptop jobs and approvals", () => {
     expect(await no).toBe(false);
     f.emit("orb-btn", "stop");
     expect(stop).toHaveBeenCalled();
+  });
+});
+
+describe("corner orb: which JARVIS it talks to", () => {
+  it("the one on this laptop when npm run local runs, the online one otherwise", () => {
+    const read = () => ({ url: "https://jarvis.example", token: "jmf_x" });
+    expect(orbLink(read, { JARVIS_LOCAL_URL: "http://localhost:3000/" } as never)).toEqual({ url: "http://localhost:3000", token: "jmf_x", cloud: "https://jarvis.example" });
+    expect(orbLink(read, {} as never)).toEqual({ url: "https://jarvis.example", token: "jmf_x" });
+    expect(orbLink(() => null, { JARVIS_LOCAL_URL: "http://localhost:3000" } as never)).toBeNull();
+  });
+  it("falls back to the online JARVIS when this laptop's isn't answering, and never stays silent", async () => {
+    const f = fakeHands();
+    const urls: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => {
+      urls.push(url);
+      if (url.startsWith("http://localhost")) throw new TypeError("fetch failed");
+      if (url.endsWith("/api/desktop/ask")) return new Response(JSON.stringify({ ok: true, data: { reply: "It's 28 degrees and sunny.", did: [] } }));
+      if (url.endsWith("/api/voice/tts")) return new Response(JSON.stringify({ ok: false, error: "no voice" }), { status: 503 });
+      return new Response("{}", { status: 404 });
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_LOCAL_URL: "http://localhost:3000" } as never });
+    orb.start();
+    f.emit("heard", "jarvis what's the weather", "");
+    for (let i = 0; i < 30 && !f.cmds.some((c) => c[0] === "speak"); i++) await tick();
+    expect(urls).toContain("https://jarvis.example/api/desktop/ask");
+    expect(f.cmds).toContainEqual(["speak", "It's 28 degrees and sunny."]);
   });
 });

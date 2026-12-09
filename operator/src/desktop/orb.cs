@@ -16,6 +16,7 @@ using System.Threading;
 using System.Windows.Forms;
 #if SPEECH
 using System.Speech.Recognition;
+using System.Speech.Synthesis;
 #endif
 
 /** A borderless window drawn with real per-pixel transparency (soft glow over the desktop). */
@@ -111,7 +112,7 @@ public static class JvOrb {
   /** Commands from the JARVIS helper (UI thread). */
   public static bool Handle(string cmd, string[] p) {
     if (cmd == "orb-on") { Start(); return true; }
-    if (!On) return cmd.StartsWith("orb") || cmd == "card" || cmd == "listen" || cmd == "mute" || cmd == "play" || cmd == "stopplay";
+    if (!On) return cmd.StartsWith("orb") || cmd == "card" || cmd == "listen" || cmd == "mute" || cmd == "play" || cmd == "stopplay" || cmd == "speak";
     if (cmd == "orb" && p.Length > 1) { state = p[1]; colT = StateColor(state); sizeT = StateSize(state); if (state == "openup") flyT = 0.001; return true; }
     if (cmd == "orb-off") { OrbWin.Hide(); CardWin.Hide(); return true; }
     if (cmd == "card" && p.Length > 1) { SetCard(string.Join("\t", p, 1, p.Length - 1)); return true; }
@@ -121,6 +122,9 @@ public static class JvOrb {
 #endif
     if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
     if (cmd == "stopplay") { Voice.Stop(); return true; }
+#if SPEECH
+    if (cmd == "speak" && p.Length > 1) { Voice.Speak(string.Join(" ", p, 1, p.Length - 1)); return true; }
+#endif
     return cmd == "listen" || cmd == "mute";
   }
 
@@ -375,6 +379,19 @@ public static class Voice {
     th.IsBackground = true; th.Start();
   }
   public static void Stop() { try { mciSendString("stop jvvoice", null, 0, IntPtr.Zero); } catch (Exception) { } }
+#if SPEECH
+  /** Backup voice: Windows' own speech, when JARVIS's voice couldn't be fetched. */
+  public static void Speak(string text) {
+    Thread th = new Thread(delegate () {
+      lock (gate) {
+        Ears.Muted = true;
+        try { using (SpeechSynthesizer s = new SpeechSynthesizer()) { s.Rate = 1; s.SetOutputToDefaultAudioDevice(); s.Speak(text); } } catch (Exception) { }
+        Thread.Sleep(250); Ears.Muted = false;
+      }
+    });
+    th.IsBackground = true; th.Start();
+  }
+#endif
 }
 
 #if SPEECH

@@ -24,10 +24,20 @@ export const greeting = (env = process.env) => String(env.ORB_GREETING || "").tr
 /** A spoken answer, short enough for a subtitle. Pure (tested). */
 export const subtitle = (t, max = 240) => { const s = String(t || "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 
+/**
+ * Where the orb talks to: the JARVIS running on THIS laptop when there is one (npm run local sets
+ * JARVIS_LOCAL_URL) — its voice (Michael) and keys live here — else the online JARVIS. Pure (tested).
+ */
+export const orbLink = (read, env = process.env) => {
+  const l = read();
+  const local = String(env.JARVIS_LOCAL_URL || "").replace(/\/+$/, "");
+  return l && local ? { ...l, url: local, cloud: l.url } : l;
+};
+
 export class CornerOrb {
   constructor({ handsImpl = null, fetchImpl = fetch, link = readLink, platform = process.platform, open = null, tmp = os.tmpdir(), env = process.env } = {}) {
     this.h = handsImpl ?? sharedHands();
-    this.fetch = fetchImpl; this.link = link; this.platform = platform; this.tmp = tmp; this.env = env;
+    this.fetch = fetchImpl; this.link = () => orbLink(link, env); this.platform = platform; this.tmp = tmp; this.env = env;
     this.openImpl = open;
     this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
     this.speech = null; this.onStop = () => {}; this.active = false;
@@ -89,10 +99,13 @@ export class CornerOrb {
   /** Speak (JARVIS's voice from the server, played on the laptop) with the subtitle beside the orb. */
   async say(text, steps = []) {
     this.set("speaking", { mode: "speaking", tag: "VOICE", text: subtitle(text), steps, wave: "1" });
+    let spoke = false;
     try {
       const file = await this.tts(subtitle(text, 600));
-      if (file) { await this.h.play(file); fs.rm(file, { force: true }, () => {}); }
-    } catch (e) { log.warn(`[orb] voice: ${e.message}`); }
+      if (file) { await this.h.play(file); spoke = true; fs.rm(file, { force: true }, () => {}); }
+    } catch (e) { log.warn(`[orb] voice: ${e.message} — using Windows' voice`); }
+    // never silent: Windows' own voice reads it out if JARVIS's voice couldn't
+    if (!spoke) this.h.cmd("speak", subtitle(text, 600).replace(/[\t\r\n]+/g, " "));
     if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(4500); }
   }
 
@@ -106,7 +119,7 @@ export class CornerOrb {
       // the greeting is made once and reused, so the orb answers straight away
       if (!this.greetFile || !fs.existsSync(this.greetFile)) this.greetFile = await this.tts(text);
       if (this.greetFile) await this.h.play(this.greetFile);
-    } catch (e) { log.warn(`[orb] voice: ${e.message}`); }
+    } catch (e) { log.warn(`[orb] voice: ${e.message}`); this.h.cmd("speak", text); await new Promise((r) => setTimeout(r, 2200)); }
     // listen only after it finished talking, so it doesn't hear itself
     this.h.cmd("listen");
   }
@@ -165,10 +178,15 @@ export class CornerOrb {
   setInCall(on) { this.h.cmd("mute", on ? "1" : "0"); }
 
   // ---- the server ----
+  /** This laptop's JARVIS first; the online one if it isn't answering (still starting, stopped). */
+  async go(l, p, init) {
+    try { return await this.fetch(`${l.url}${p}`, init); }
+    catch (e) { if (!l.cloud || e?.name === "TimeoutError") throw e; return this.fetch(`${l.cloud}${p}`, init); }
+  }
   async api(p, body) {
     const l = this.link();
     if (!l) throw new Error("this laptop isn't connected to JARVIS");
-    const r = await this.fetch(`${l.url}${p}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+    const r = await this.go(l, p, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j?.ok) throw new Error(j?.error || `JARVIS answered ${r.status}`);
     return j.data;
@@ -177,13 +195,13 @@ export class CornerOrb {
     const l = this.link(); if (!l) return null;
     const form = new FormData();
     form.append("audio", new Blob([Buffer.from(b64, "base64")], { type: "audio/wav" }), "orb.wav");
-    const r = await this.fetch(`${l.url}/api/voice/stt`, { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(30_000) });
+    const r = await this.go(l, "/api/voice/stt", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(30_000) });
     const j = await r.json().catch(() => null);
     return r.ok && j?.ok ? String(j.data?.text || "").trim() || null : null;
   }
   async tts(text) {
     const l = this.link(); if (!l) return null;
-    const r = await this.fetch(`${l.url}/api/voice/tts`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: AbortSignal.timeout(45_000) });
+    const r = await this.go(l, "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: AbortSignal.timeout(45_000) });
     if (!r.ok) { const j = await r.json().catch(() => null); throw new Error(j?.error || `voice ${r.status}`); }
     const ext = /wav/i.test(r.headers.get("content-type") || "") ? "wav" : "mp3";
     const file = path.join(this.tmp, `jarvis-orb-${process.pid}-${++this.n}.${ext}`);

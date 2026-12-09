@@ -456,7 +456,7 @@ else if (ultronFirst && !new RegExp(`^${ultronFirst}\\b`, "i").test(String(runni
       // Playwright drives your installed Google Chrome, so no extra browser download
       spawnSync("npm install --no-audit --no-fund", { cwd: OPERATOR, stdio: "inherit", shell: true, env: { ...process.env, PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1" } });
     }
-    if (fs.existsSync(path.join(OPERATOR, "node_modules", "playwright", "package.json"))) start("operator", ["run.mjs"], { cwd: OPERATOR, env: {} });
+    if (fs.existsSync(path.join(OPERATOR, "node_modules", "playwright", "package.json"))) start("operator", ["run.mjs"], { cwd: OPERATOR, env: { JARVIS_LOCAL_URL: `http://localhost:${PORT}` } });
     else say("  ! The JARVIS Operator couldn't be installed — Google Maps lead search needs it (see the output above).");
   }
 }
