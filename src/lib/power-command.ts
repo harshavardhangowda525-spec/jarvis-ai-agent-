@@ -14,10 +14,13 @@ const CANCEL_RE = /\b(cancel|abort|stop|halt|don'?t)\b.{0,20}\b(shut\s*down|shut
 /** Default wait before powering off — always long enough to say "cancel shutdown". */
 export const DEFAULT_SHUTDOWN_DELAY = 30;
 
+/** "That's it for today", "turn yourself off" — the user's way of saying shut the laptop down. */
+const DONE_RE = /\b(that'?s (it|all) for (today|the day|tonight)|(i'?m|we'?re) done for (today|the day|tonight)|call it a day|turn (yourself|urself) off|turn off (yourself|urself)|shut (yourself|urself) (down|off)|shut down (yourself|urself)|switch (yourself|urself) off)\b/i;
+
 export function parsePowerIntent(text: string): PowerIntent | null {
   const s = text.trim();
   if (CANCEL_RE.test(s)) return { kind: "cancel" };
-  if (!SHUTDOWN_RE.test(s)) return null;
+  if (!SHUTDOWN_RE.test(s) && !DONE_RE.test(s)) return null;
   const m = s.match(/\b(?:in|after)\s+(\d{1,3})\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/i);
   let delaySec = DEFAULT_SHUTDOWN_DELAY;
   if (m) {

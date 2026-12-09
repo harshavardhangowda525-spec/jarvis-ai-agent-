@@ -419,7 +419,7 @@ public static class Ears {
       if (pick == null) { JvOverlay.Emit("speech\toff\tWindows has no English speech recognizer installed (Settings > Time & Language > Speech)"); return; }
       eng = new SpeechRecognitionEngine(pick);
       eng.SetInputToDefaultAudioDevice();
-      gOpen = new Grammar(new GrammarBuilder(new Choices("jarvis open up", "jarvis open the dashboard", "jarvis show the dashboard", "hey jarvis open up", "open up jarvis")));
+      gOpen = new Grammar(new GrammarBuilder(new Choices("jarvis open up", "jarvis open the dashboard", "jarvis show the dashboard", "hey jarvis open up", "open up jarvis", "jarvis wake up", "hey jarvis wake up", "wake up jarvis", "jarvis wake up daddy's home", "jarvis wake up i'm home")));
       gOpen.Name = "open";
       gWake = new Grammar(new GrammarBuilder(new Choices("jarvis", "hey jarvis", "okay jarvis"))); gWake.Name = "wake";
       GrammarBuilder cb = new GrammarBuilder(new Choices("jarvis", "hey jarvis")); cb.AppendWildcard();

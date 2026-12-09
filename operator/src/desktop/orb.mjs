@@ -16,7 +16,19 @@ import { hands as sharedHands } from "./worker.mjs";
  */
 
 /** "Jarvis open up" and friends. Pure (tested). */
-export const isOpenUp = (t) => /\b(open\s*(it\s*)?up|open (the |your )?(dashboard|console|command cent(er|re))|show (me )?(the |your )?dashboard)\b/i.test(t);
+export const isOpenUp = (t) => /\b(open\s*(it\s*)?up|open (the |your )?(dashboard|console|command cent(er|re))|show (me )?(the |your )?dashboard)\b/i.test(t)
+  || /^\s*((hey|okay|ok)\s+)?(jarvis[\s,.!]*)?wake\s*up([\s,.!]*jarvis)?([\s,.!\u2014\u2013-]*(daddy'?s|dad'?s|i'?m|im|boss'?s?)\s+home)?[\s.!]*$/i.test(t);
+/** "That's it for today" / "turn yourself off" / "shut down the laptop" → shut the laptop down. Pure (tested). */
+export const isDoneForToday = (t) => /\b(that'?s (it|all) for (today|the day|tonight)|(i'?m|we'?re) done for (today|the day|tonight)|call it a day|turn (yourself|urself) off|turn off (yourself|urself)|shut (yourself|urself) (down|off)|shut down (yourself|urself)|switch (yourself|urself) off|(shut|turn|switch|power) (it )?(down|off) (the |my |this )?(laptop|computer|pc|system)|(shut|turn|switch|power) (the |my |this )?(laptop|computer|pc|system) (down|off))\b/i.test(t);
+export const isCancelShutdown = (t) => /\b(cancel|stop|abort|don'?t)\b.{0,20}\b(shut\s*down|shutdown|turning off|power off)\b/i.test(t);
+/** A spoken yes / no. null = neither. Pure (tested). */
+export const yesNo = (t) => {
+  const s = String(t || "").toLowerCase().replace(/[.!?,]+/g, " ").replace(/\s+/g, " ").trim();
+  if (/^(yes|yeah|yep|yup|sure|ok(ay)?|do it|go ahead|please do|shut it down|turn it off|yes please)\b/.test(s)) return true;
+  if (/^(no|nope|nah|cancel|don'?t|do not|stop|wait|never ?mind|not yet)\b/.test(s)) return false;
+  return null;
+};
+export const SHUTDOWN_DELAY_SEC = 30;
 /** What you said, without the wake word. Pure (tested). */
 export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?(jarvis|orb)\b[\s,.!:-]*/i, "").trim();
 /** What the orb says when you call it ("Orb"). ORB_GREETING overrides it. */
@@ -35,7 +47,8 @@ export const orbLink = (read, env = process.env) => {
 };
 
 export class CornerOrb {
-  constructor({ handsImpl = null, fetchImpl = fetch, link = readLink, platform = process.platform, open = null, tmp = os.tmpdir(), env = process.env } = {}) {
+  constructor({ handsImpl = null, fetchImpl = fetch, link = readLink, platform = process.platform, open = null, tmp = os.tmpdir(), env = process.env, power = null } = {}) {
+    this.powerImpl = power; this.confirmOff = 0;
     this.h = handsImpl ?? sharedHands();
     this.fetch = fetchImpl; this.link = () => orbLink(link, env); this.platform = platform; this.tmp = tmp; this.env = env;
     this.openImpl = open;
@@ -85,6 +98,19 @@ export class CornerOrb {
       let text = sapiText;
       if (wavB64) { const t = await this.stt(wavB64).catch(() => null); if (t) text = t; }
       const cmd = command(text);
+      // waiting for "yes" to "Shall I shut the laptop down?"
+      if (this.confirmOff > Date.now()) {
+        const yn = yesNo(cmd);
+        if (yn !== null) { this.confirmOff = 0; if (yn) await this.shutdown(); else await this.say("No problem, boss. I'll stay on."); return; }
+        this.confirmOff = 0;
+      }
+      if (isCancelShutdown(cmd)) { this.power("cancel"); await this.say("Shutdown cancelled. I'm staying on."); return; }
+      if (isDoneForToday(cmd)) {
+        await this.say("Done for today, boss? Say yes and I'll shut the laptop down.");
+        this.confirmOff = Date.now() + 20_000;
+        this.h.cmd("listen");
+        return;
+      }
       if (!cmd || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
       if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(); return; }
       this.set("thinking", { mode: "thinking", tag: "BRAIN", title: subtitle(cmd, 160), wave: "0" });
@@ -122,6 +148,18 @@ export class CornerOrb {
     } catch (e) { log.warn(`[orb] voice: ${e.message}`); this.h.cmd("speak", text); await new Promise((r) => setTimeout(r, 2200)); }
     // listen only after it finished talking, so it doesn't hear itself
     this.h.cmd("listen");
+  }
+
+  /** Shut the laptop down (Windows' own shutdown, with a 30 s grace so "cancel shutdown" still works). */
+  async shutdown() {
+    await this.say(`Alright boss, great work today. Shutting down in ${SHUTDOWN_DELAY_SEC} seconds — say "Jarvis, cancel shutdown" if you need me.`);
+    this.power("shutdown");
+  }
+  power(action) {
+    if (this.powerImpl) return this.powerImpl(action);
+    if (this.platform !== "win32") return;
+    const args = action === "cancel" ? ["/a"] : ["/s", "/t", String(SHUTDOWN_DELAY_SEC), "/c", "JARVIS: shutting down. Run shutdown /a to cancel."];
+    try { spawn("shutdown.exe", args, { detached: true, stdio: "ignore", windowsHide: true }).unref(); } catch (e) { log.warn(`[orb] shutdown: ${e.message}`); }
   }
 
   /** "Jarvis, open up": the orb flies to the centre and the dashboard opens full-size. */

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { CornerOrb, isOpenUp, command, subtitle, orbLink } from "../operator/src/desktop/orb.mjs";
+import { CornerOrb, isOpenUp, command, subtitle, orbLink, isDoneForToday } from "../operator/src/desktop/orb.mjs";
 
 function fakeHands() {
   const cmds: unknown[][] = [], cards: Record<string, unknown>[] = [];
@@ -143,5 +143,34 @@ describe("corner orb: which JARVIS it talks to", () => {
     for (let i = 0; i < 30 && !f.cmds.some((c) => c[0] === "speak"); i++) await tick();
     expect(urls).toContain("https://jarvis.example/api/desktop/ask");
     expect(f.cmds).toContainEqual(["speak", "It's 28 degrees and sunny."]);
+  });
+});
+
+describe("corner orb: wake up / done for today", () => {
+  it("'Jarvis, wake up' opens the dashboard; only as the whole command", () => {
+    for (const t of ["Jarvis wake up", "wake up", "hey jarvis, wake up", "Jarvis, wake up — daddy's home"]) expect(isOpenUp(t), t).toBe(true);
+    expect(isOpenUp("remind me to wake up at 7")).toBe(false);
+  });
+  it("knows when you're done for the day, not other things", () => {
+    for (const t of ["that's it for today", "Jarvis, that's it for today. Turn off yourself", "turn yourself off", "shut down my laptop", "I'm done for the day"]) expect(isDoneForToday(t), t).toBe(true);
+    for (const t of ["turn off the lights", "shut down EV", "that's it"]) expect(isDoneForToday(t), t).toBe(false);
+  });
+  it("asks first, shuts down only on yes, and 'cancel shutdown' undoes it", async () => {
+    const f = fakeHands();
+    const power: string[] = [];
+    const fetchImpl = vi.fn(async (url: string) => url.endsWith("/api/voice/tts") ? new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } }) : new Response("{}", { status: 404 }));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never, power: (a: string) => { power.push(a); } });
+    orb.start();
+    const hear = async (t: string) => { f.emit("heard", t, ""); for (let i = 0; i < 30 && orb.busy; i++) await tick(); await tick(); };
+    await hear("jarvis that's it for today");
+    expect(power).toEqual([]);
+    expect(f.cmds).toContainEqual(["listen"]);
+    await hear("no");
+    expect(power).toEqual([]);
+    await hear("jarvis turn yourself off");
+    await hear("yes");
+    expect(power).toEqual(["shutdown"]);
+    await hear("jarvis cancel shutdown");
+    expect(power).toEqual(["shutdown", "cancel"]);
   });
 });
