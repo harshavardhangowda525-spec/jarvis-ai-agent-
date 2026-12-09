@@ -2,7 +2,7 @@
  * For AI plans with a small per-minute allowance (Groq's free tier): send only the tools that fit this
  * message — a core set, plus groups the message (or the recent conversation) is about. Pure (tested).
  */
-const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "computer_task", "call_me", "call_person", "save_contact", "personal_calls", "delegate_task", "task_status"];
+const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "computer_task", "call_me", "call_business", "call_results", "save_contact", "delegate_task", "task_status"];
 const GROUPS: [RegExp, string[]][] = [
   [/\b(leads?|crm|prospects?|google maps|gyms?|salons?|caf[eé]s?|clinics?|restaurants?|call (my |the |today'?s )?(leads|clients|list)|calling hours|follow.?ups?)\b/i, ["crm_find_leads", "crm_leads", "crm_update", "crm_add", "crm_plan_calls"]],
   [/\b(portal|projects?|clients?|invoices?|owes?|owed|payments?|milestones?|proposals?|client messages?)\b/i, ["portal_overview", "portal_project", "portal_reply"]],

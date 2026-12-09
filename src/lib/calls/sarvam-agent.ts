@@ -1,0 +1,141 @@
+import "server-only";
+import { createHash, randomBytes } from "node:crypto";
+import { getDb } from "@/lib/db";
+import { env } from "@/lib/env";
+import { recordActivity } from "@/lib/activity/record";
+
+/**
+ * Real phone calls through Sarvam's voice agent (Samvaad): JARVIS's own phone
+ * number rings you ("Jarvis, call me") or a business you asked it to call
+ * ("call the nearest café and order a cappuccino").
+ *
+ * Settings (.env.local):
+ *   SARVAM_AGENT_API_KEY (or a SARVAM_API_KEY that starts with sk_samvaad), SARVAM_ORG_ID, SARVAM_WORKSPACE_ID,
+ *   SARVAM_APP_ID, SARVAM_APP_VERSION, SARVAM_CONNECTION_ID, SARVAM_AGENT_PHONE_NUMBER,
+ *   JARVIS_OWNER_PHONE (your number; ICOS_MY_PHONE also works).
+ * Sarvam reports the result of each call to /api/webhooks/sarvam-call with a one-time code.
+ */
+const db = () => getDb();
+const API = "https://apps.sarvam.ai/api/outbounds/v1";
+export class CallError extends Error {}
+
+const v = (k: string) => (process.env[k] ?? "").trim();
+export function agentKey(): string {
+  const own = v("SARVAM_AGENT_API_KEY");
+  if (own) return own;
+  const main = v("SARVAM_API_KEY");
+  return main.startsWith("sk_samvaad") ? main : "";
+}
+
+/** +91XXXXXXXXXX from anything a person types ("+91<63604 71652>", "063604-71652", "6360471652"). Pure (tested). */
+export function e164(raw: string | null | undefined, country = "91"): string | null {
+  const s = String(raw ?? "").trim();
+  if (!s) return null;
+  let d = s.replace(/[^\d]/g, "");
+  if (s.trim().startsWith("+")) return d.length >= 8 && d.length <= 15 ? `+${d}` : null;
+  if (d.startsWith("00")) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  if (d.length === 10) return `+${country}${d}`;
+  if (d.length >= 11 && d.length <= 15) return `+${d}`;
+  return null;
+}
+
+export function ownerPhone(): string | null { return e164(v("JARVIS_OWNER_PHONE") || v("ICOS_MY_PHONE")); }
+
+export function callsConfigured(): { ok: true } | { ok: false; missing: string[] } {
+  const missing = [
+    !agentKey() && "SARVAM_AGENT_API_KEY",
+    ...["SARVAM_ORG_ID", "SARVAM_WORKSPACE_ID", "SARVAM_APP_ID", "SARVAM_APP_VERSION", "SARVAM_CONNECTION_ID", "SARVAM_AGENT_PHONE_NUMBER"].filter((k) => !v(k)),
+  ].filter(Boolean) as string[];
+  return missing.length ? { ok: false, missing } : { ok: true };
+}
+
+const hash = (t: string) => createHash("sha256").update(t).digest("hex");
+
+/** What the agent says first. Always says it's an AI assistant. Pure (tested). */
+export function opener(kind: "me" | "business", o: { ownerName: string; purpose: string; toName?: string | null }): string {
+  const purpose = o.purpose.trim().replace(/[.!?]+$/, "");
+  if (kind === "me") return `Hi ${o.ownerName}, it's JARVIS. ${purpose ? `I'm calling about ${purpose}.` : "This is your test call — I can hear you."}`;
+  return `Hi${o.toName ? `, is this ${o.toName}` : ""}? I'm JARVIS, an AI assistant calling on behalf of ${o.ownerName}. ${purpose.charAt(0).toUpperCase()}${purpose.slice(1)}.`;
+}
+
+/** Place a call now. Returns the call record. */
+export async function placeCall(userId: string, i: { kind: "me" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string }) {
+  const cfg = callsConfigured();
+  if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
+  const to = e164(i.to);
+  if (!to) throw new CallError("That doesn't look like a phone number.");
+  if (i.kind === "business") {
+    // never more than 5 business calls an hour (a safety net against loops)
+    const recent = await db().agentCall.count({ where: { userId, kind: "business", createdAt: { gte: new Date(Date.now() - 3600_000) } } });
+    if (recent >= 5) throw new CallError("I've already made 5 calls in the last hour — let's wait a bit before the next one.");
+  }
+  const token = randomBytes(24).toString("base64url");
+  const call = await db().agentCall.create({ data: { userId, kind: i.kind, toNumber: to, toName: i.toName ?? null, purpose: i.purpose.slice(0, 500), tokenHash: hash(token) } });
+  const base = env.appUrl.startsWith("https://") ? env.appUrl : "";
+  const body = {
+    app_config: {
+      app_id: v("SARVAM_APP_ID"),
+      app_version: Number(v("SARVAM_APP_VERSION")) || 1,
+      connection_config: { connection_id: v("SARVAM_CONNECTION_ID"), agent_phone_number: e164(v("SARVAM_AGENT_PHONE_NUMBER")) ?? v("SARVAM_AGENT_PHONE_NUMBER") },
+      // your Sarvam agent can use these in its prompt: {{task}}, {{caller_for}}, {{call_kind}}, {{business_name}}
+      agent_variables: { task: i.purpose, caller_for: i.ownerName, call_kind: i.kind, business_name: i.toName ?? "" },
+      app_overrides: { initial_bot_message: opener(i.kind, i), ...(i.language ? { initial_language_name: i.language } : {}) },
+    },
+    user_config: { user_phone_number: to },
+    ...(base ? { webhook_config: { url: `${base}/api/webhooks/sarvam-call?c=${call.id}&t=${token}`, metadata: { call_id: call.id } } } : {}),
+  };
+  let res: Response;
+  try {
+    res = await fetch(`${API}/orgs/${encodeURIComponent(v("SARVAM_ORG_ID"))}/workspaces/${encodeURIComponent(v("SARVAM_WORKSPACE_ID"))}/outbounds`, {
+      method: "POST", headers: { "X-API-Key": agentKey(), "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
+    });
+  } catch {
+    await db().agentCall.update({ where: { id: call.id }, data: { status: "failed", failure: "Sarvam was unreachable.", finishedAt: new Date() } });
+    throw new CallError("I couldn't reach Sarvam to place the call — check the internet connection.");
+  }
+  const j = (await res.json().catch(() => ({}))) as { attempt_id?: string; error?: { message?: string; data?: { details?: string } }; detail?: unknown };
+  if (!res.ok || !j.attempt_id) {
+    const why = j.error?.data?.details || j.error?.message || `HTTP ${res.status}`;
+    await db().agentCall.update({ where: { id: call.id }, data: { status: "failed", failure: String(why).slice(0, 300), finishedAt: new Date() } });
+    throw new CallError(res.status === 401 || res.status === 403 ? "Sarvam refused the call — the voice-agent API key looks wrong." : `Sarvam couldn't place the call: ${String(why).slice(0, 160)}`);
+  }
+  const placed = await db().agentCall.update({ where: { id: call.id }, data: { attemptId: j.attempt_id, status: "ringing" } });
+  void recordActivity(userId, { category: "communication", agent: "JARVIS", source: "calls", action: i.kind === "me" ? "Called you" : `Called ${i.toName || to}`, result: i.purpose.slice(0, 200), status: "info" });
+  return placed;
+}
+
+type Payload = {
+  attempt_id?: string; status?: string; duration?: number | null; failure_reason?: string | null;
+  final_agent_variables?: Record<string, unknown> | null; interaction_transcript?: { role: string; en_text: string }[] | null;
+};
+
+/** Sarvam's result for one call. Only accepted with that call's one-time code. */
+export async function recordResult(callId: string, token: string, p: Payload) {
+  const call = await db().agentCall.findUnique({ where: { id: callId } });
+  if (!call || call.tokenHash !== hash(token)) return false;
+  if (call.attemptId && p.attempt_id && call.attemptId !== p.attempt_id) return false;
+  const status = ["connected", "no_answer", "busy", "failed"].includes(String(p.status)) ? String(p.status) : "failed";
+  await db().agentCall.update({
+    where: { id: call.id },
+    data: {
+      status, durationSec: typeof p.duration === "number" ? p.duration : null, failure: p.failure_reason ? String(p.failure_reason).slice(0, 300) : null,
+      transcript: Array.isArray(p.interaction_transcript) ? p.interaction_transcript.slice(0, 200).map((t) => ({ role: String(t.role), en_text: String(t.en_text).slice(0, 1000) })) : undefined,
+      variables: p.final_agent_variables && typeof p.final_agent_variables === "object" ? (p.final_agent_variables as object) : undefined,
+      finishedAt: new Date(),
+    },
+  });
+  const who = call.kind === "me" ? "you" : call.toName || call.toNumber;
+  void recordActivity(call.userId, {
+    category: "communication", agent: "JARVIS", source: "calls",
+    action: status === "connected" ? `Call with ${who} finished` : `Call to ${who}: ${status.replace("_", " ")}`,
+    result: status === "connected" ? `${Math.round(p.duration ?? 0)}s — ${call.purpose.slice(0, 150)}` : p.failure_reason ?? null,
+    status: status === "connected" ? "success" : "failed",
+  });
+  return true;
+}
+
+/** The last few calls, newest first (for "how did the call go?"). */
+export async function recentCalls(userId: string, take = 5) {
+  return db().agentCall.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take });
+}

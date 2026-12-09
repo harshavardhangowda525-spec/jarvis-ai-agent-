@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { parseBrowserSearch, parseOpenApp } from "@/lib/local-apps";
-// @ts-expect-error plain .mjs module
 import { userAlias, browserBookmarks } from "../edith/src/apps.mjs";
 import fs from "node:fs";
 import os from "node:os";
@@ -20,10 +19,10 @@ describe("instant browser search", () => {
 describe("my CRM = Business Analyzer", () => {
   it("'open my CRM' is an app request, and the laptop maps it", () => {
     expect(parseOpenApp("Jarvis, pull up my CRM")).toEqual(["CRM"]);
-    expect(userAlias("CRM", {})).toBe("Business Analyzer");
-    expect(userAlias("books", { ULTRON_APP_ALIASES: "books=Tally; crm=HubSpot" })).toBe("Tally");
-    expect(userAlias("crm", { ULTRON_APP_ALIASES: "crm=HubSpot" })).toBe("HubSpot");
-    expect(userAlias("spotify", {})).toBeNull();
+    expect(userAlias("CRM", {} as NodeJS.ProcessEnv)).toBe("Business Analyzer");
+    expect(userAlias("books", { ULTRON_APP_ALIASES: "books=Tally; crm=HubSpot" } as unknown as NodeJS.ProcessEnv)).toBe("Tally");
+    expect(userAlias("crm", { ULTRON_APP_ALIASES: "crm=HubSpot" } as unknown as NodeJS.ProcessEnv)).toBe("HubSpot");
+    expect(userAlias("spotify", {} as NodeJS.ProcessEnv)).toBeNull();
   });
   it("finds Chrome / Edge shortcuts (bookmarks)", () => {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), "bm-"));

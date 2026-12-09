@@ -69,6 +69,7 @@ model User {
   prospectCalls       ProspectCall[]
   callSettings        CallSettings?
   ownerCalls          OwnerCall[]
+  agentCalls          AgentCall[]
   desktopTasks        DesktopTask[]
   contacts            Contact[]
   personalCalls       PersonalCall[]
@@ -2069,4 +2070,34 @@ model RazorpayEvent {
 
   @@unique([userId, entityId, event])
   @@index([userId, at])
+}
+
+/// A real phone call JARVIS places through Sarvam's voice agent (to you, or to a business you asked it to call).
+model AgentCall {
+  id          String    @id @default(cuid())
+  userId      String
+  /// "me" (JARVIS calls you) | "business" (a restaurant, shop… you asked it to call)
+  kind        String
+  toNumber    String
+  toName      String?
+  /// what the call is for, in your words ("order one cappuccino for pickup")
+  purpose     String
+  /// Sarvam's id for this attempt
+  attemptId   String?   @unique
+  /// one-time code in the result address, so only Sarvam's result for THIS call is accepted
+  tokenHash   String    @unique
+  /// placing | ringing | connected | no_answer | busy | failed
+  status      String    @default("placing")
+  durationSec Float?
+  failure     String?
+  /// [{ role: "agent" | "user", en_text }]
+  transcript  Json?
+  /// what Sarvam's agent filled in during the call
+  variables   Json?
+  createdAt   DateTime  @default(now())
+  finishedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
