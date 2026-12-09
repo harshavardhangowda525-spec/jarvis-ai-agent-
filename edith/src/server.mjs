@@ -18,7 +18,8 @@ import { Audit } from "./audit.mjs";
 import { killAll } from "./tools/terminal.mjs";
 import { capabilityCheck } from "./capabilities.mjs";
 import { doPower } from "./power.mjs";
-import { openApp, openUrl, listApps, appsEnabled } from "./apps.mjs";
+import { openApp, openUrl, listApps, appsEnabled, warmApps } from "./apps.mjs";
+warmApps(); // the installed-app list is ready before the first "open …"
 import { browserEnabled, handleBrowserSocket } from "./browser.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -218,7 +219,7 @@ export function startServer({ port, ws }) {
         req.on("end", async () => {
           let body = {};
           try { body = JSON.parse(raw || "{}"); } catch { return send(400, { ok: false, message: "Bad request." }); }
-          const r = await openUrl(body.url);
+          const r = await openUrl(body.url, body.browser);
           emit({ kind: "activity", label: `Links: ${r.ok ? `opened ${new URL(r.url).host}` : r.message}` });
           send(r.ok ? 200 : 409, r);
         });

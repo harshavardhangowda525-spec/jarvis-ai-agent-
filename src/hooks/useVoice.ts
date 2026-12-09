@@ -116,6 +116,9 @@ const SPEECH_START_WHILE_SPEAKING = 0.14; // higher bar for barge-in
 const SILENCE_HANG_MS = 1600;
 /** Browser speech recognition: wait this long after the last words before acting (it finalizes on every short pause). */
 const FINISH_PAUSE_MS = 1500;
+/** "open Spotify", "pull up my CRM", "pause the music" — quick commands go after a short pause. */
+const QUICK_COMMAND = /^(?:(?:hey|ok|okay)\s+)?(?:jarvis[,!.\s]+)?(?:please\s+)?(?:open|launch|start|pull up|bring up|close|play|pause|resume|stop|mute|unmute|next|skip)\b.{0,40}$/i;
+const QUICK_PAUSE_MS = 350;
 const MIN_UTTERANCE_MS = 260; // a quick "hi" is real speech
 // Never stay deaf: a reply that isn't actually playing, or a transcription that
 // never comes back, hands the mic back after this long.
@@ -386,7 +389,7 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
               setStatusBoth("listening");
             }
           }, 2500);
-        }, FINISH_PAUSE_MS);
+        }, QUICK_COMMAND.test(pendingSpeechRef.current) ? QUICK_PAUSE_MS : FINISH_PAUSE_MS);
       };
       r.onerror = (e: any) => {
         const err = e?.error;

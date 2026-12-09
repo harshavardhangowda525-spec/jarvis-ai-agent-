@@ -22,7 +22,7 @@ export async function openLocalApp(name: string): Promise<OpenAppResult> {
 }
 
 /** Words that name JARVIS's own screens/agents — never a desktop app. */
-const JARVIS_THINGS = /^(ev|darwin|ultron|edith|jarvis|humanoid( view)?|gesture( mode| control)?|today'?s content|the briefing|briefing|dashboard|tasks?|notes?|memory|memories|operator|settings|console|crm|daily report|report)$/;
+const JARVIS_THINGS = /^(ev|darwin|ultron|edith|jarvis|humanoid( view)?|gesture( mode| control)?|today'?s content|the briefing|briefing|dashboard|tasks?|notes?|memory|memories|operator|settings|console|daily report|report)$/;
 
 /**
  * "open spotify", "launch VS Code", "start whatsapp and spotify", "open the calculator app"
@@ -93,8 +93,26 @@ export function planOpen(names: string[], o: { installed: string[] | null; ultro
   });
 }
 
-/** Open a web link in this PC's default browser via ULTRON (when the page's own tab was blocked). */
-export async function openUrlOnPc(url: string): Promise<boolean> {
-  const r = await ultronCall("/open-url", { body: { url }, timeoutMs: 10_000 });
+/** Open a web link on this PC via ULTRON — in Chrome / Edge when named, else the default browser. */
+export async function openUrlOnPc(url: string, browser?: "chrome" | "edge"): Promise<boolean> {
+  const r = await ultronCall("/open-url", { body: { url, ...(browser ? { browser } : {}) }, timeoutMs: 10_000 });
   return r.ok;
+}
+
+/**
+ * "open Chrome and search for running shoes", "search Edge for pizza near me",
+ * "Jarvis, google the weather in Goa" → what to search and where. Null otherwise. Pure (tested).
+ */
+export function parseBrowserSearch(text: string): { browser?: "chrome" | "edge"; query: string } | null {
+  const s = text.trim().replace(/^(?:(?:hey|ok|okay)\s+)?jarvis[,!.\s]+/i, "").replace(/^please\s+/i, "").replace(/[.!?]+$/, "").trim();
+  const b = (w?: string) => (w ? (/edge/i.test(w) ? "edge" as const : "chrome" as const) : undefined);
+  let m = s.match(/^(?:open(?:\s+up)?|launch|go to|pull up)\s+(?:google\s+)?(chrome|edge|microsoft edge|google chrome|the browser|my browser)\s+(?:and\s+)?(?:search|google|look up)\s+(?:for\s+|about\s+)?(.{2,200})$/i);
+  if (m) return { browser: /browser/i.test(m[1]) ? undefined : b(m[1]), query: m[2].trim() };
+  m = s.match(/^(?:search|google|look up)\s+(?:on\s+|in\s+)?(chrome|edge|google chrome|microsoft edge)\s+(?:for\s+|about\s+)?(.{2,200})$/i);
+  if (m) return { browser: b(m[1]), query: m[2].trim() };
+  m = s.match(/^(?:search|google|look up)\s+(?:for\s+|about\s+)?(.{2,200}?)\s+(?:on|in)\s+(chrome|edge|google chrome|microsoft edge)$/i);
+  if (m) return { browser: b(m[2]), query: m[1].trim() };
+  m = s.match(/^google\s+(.{2,200})$/i);
+  if (m) return { query: m[1].trim() };
+  return null;
 }

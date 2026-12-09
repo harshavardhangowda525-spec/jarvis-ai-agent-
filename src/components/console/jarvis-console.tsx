@@ -21,7 +21,7 @@ import { CoreStage, type CoreJob } from "@/components/core/core-stage";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
 import { inIndia, parseOpenLinkRef, parseOpenSite, pickLink, type SiteTarget } from "@/lib/open-site";
-import { installedAppNames, openLocalApp, openUrlOnPc, parseOpenApp, planOpen, refreshInstalledApps, ultronKnown } from "@/lib/local-apps";
+import { installedAppNames, openLocalApp, openUrlOnPc, parseBrowserSearch, parseOpenApp, planOpen, refreshInstalledApps, ultronKnown } from "@/lib/local-apps";
 import { parseMemoryCommand } from "@/lib/memory/intent";
 import { isSystemAnalysis } from "@/lib/system/intent";
 import { SystemAnalysis, spokenResult } from "./system-scan/system-analysis";
@@ -617,7 +617,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       if (/\b(go to sleep|jarvis[,\s]*sleep|sleep now|power down|good ?night|stand ?by)\b/.test(low)) { sleep(); return; }
 
       // ===== "open CRM", "show my leads" → JARVIS's CRM =====
-      if (/^(?:(?:hey |ok |okay )?jarvis[,!.\s]+)?(?:please\s+)?(?:open|show|launch|bring up|pull up|go to)\s+(?:the\s+|my\s+)?(?:darwin'?s?\s+)?crm[.!\s]*$|^(?:(?:hey |ok |okay )?jarvis[,!.\s]+)?(?:open|show)\s+(?:me\s+)?my\s+leads[.!\s]*$/i.test(t)) {
+      if (/^(?:(?:hey |ok |okay )?jarvis[,!.\s]+)?(?:please\s+)?(?:open|show|launch|bring up|pull up|go to)\s+(?:the\s+)?(?:darwin'?s?\s+|jarvis'?s?\s+|lead\s+)crm[.!\s]*$|^(?:(?:hey |ok |okay )?jarvis[,!.\s]+)?(?:open|show)\s+(?:me\s+)?my\s+leads[.!\s]*$/i.test(t)) {
         logActivity({ category: "agent", agent: "JARVIS", action: "Opened the CRM", importance: 1 });
         sayRef.current("Opening the CRM.");
         router.push("/dashboard/crm");
@@ -827,7 +827,18 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       }
       // JARVIS's helper on the laptop is online: opening apps and doing things on the
       // screen go to laptop control (it opens the app in front, with the working frame)
-      if (laptopLive.current && (parseOpenApp(t) || LAPTOP_ACTION.test(t))) { agent.send(t); return; }
+      // "open Chrome and search for running shoes" / "search Edge for …" → the search opens straight away (no AI round trip)
+      const bs = parseBrowserSearch(t);
+      if (bs) {
+        const url = `https://www.google.com/search?q=${encodeURIComponent(bs.query)}`;
+        agent.appendLocalExchange(t, `Searching ${bs.query}.`);
+        sayRef.current(`Searching ${bs.query}.`);
+        void openUrlOnPc(url, bs.browser).then((ok) => { if (!ok) window.open(url, "_blank", "noopener"); });
+        return;
+      }
+      // Plain "open Spotify" / "pull up my CRM" is instant: the laptop runtime launches the app directly.
+      // Only real on-screen work ("in Excel, add a column…", "type …") goes to laptop control.
+      if (laptopLive.current && !parseOpenApp(t) && LAPTOP_ACTION.test(t)) { agent.send(t); return; }
       const apps = parseOpenApp(t);
       if (apps) {
         const strong = !/^\s*(?:(?:hey |ok |okay )?jarvis[,!.\s]+)?(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:start|run)\b/i.test(t);

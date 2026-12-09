@@ -555,3 +555,29 @@ body {
 }
 .jarvis-lead-in { animation: jarvis-lead-in 0.8s cubic-bezier(0.2, 0.9, 0.25, 1.15) both; }
 @media (prefers-reduced-motion: reduce) { .jarvis-lead-in { animation: none; } }
+
+/* Lite rendering (src/lib/perf.ts): on slower laptops the costliest effects go,
+   the layout and the orb stay. Blur behind panels → solid glass; glow filters off;
+   endless decorative CSS loops pause (one-off entrances and spinners keep running). */
+html[data-perf="lite"] *,
+html[data-perf="lite"] *::before,
+html[data-perf="lite"] *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+html[data-perf="lite"] .jarvis-os *:not(canvas):not(.animate-spin):not([data-keep-motion]) {
+  filter: none !important;
+}
+html[data-perf="lite"] .jarvis-os *:not(.animate-spin):not(.animate-pulse):not([data-keep-motion]),
+html[data-perf="lite"] .jarvis-os *::before,
+html[data-perf="lite"] .jarvis-os *::after {
+  animation-iteration-count: 1 !important;
+}
+html[data-perf="lite"] .jarvis-os *,
+html[data-perf="lite"] .jarvis-os *::before,
+html[data-perf="lite"] .jarvis-os *::after {
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+/* the animated hexagon background is the single biggest painter — lite keeps the plain gradient */
+html[data-perf="lite"] .jarvis-os canvas.absolute.inset-0 { display: none !important; }

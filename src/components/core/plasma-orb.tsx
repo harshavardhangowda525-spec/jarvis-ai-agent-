@@ -1,5 +1,6 @@
 "use client";
 
+import { isLite, skipFrame } from "@/lib/perf";
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import type { OrbState } from "@/components/orb";
@@ -154,7 +155,7 @@ export function PlasmaOrb({ size, state, getLevel }: { size: number; state: OrbS
     const target = new THREE.Color();
     const tick = () => {
       raf = requestAnimationFrame(tick);
-      if (document.hidden) return;
+      if (document.hidden || (isLite() && skipFrame(tick))) return;
       const t = (performance.now() - t0) / 1000;
       const raw = Math.min(1, Math.max(0, levelRef.current() * 2.2));
       level += (raw - level) * 0.18;

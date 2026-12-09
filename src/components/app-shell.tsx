@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { initPerfMode } from "@/lib/perf";
 import {
   LayoutDashboard,
   ListChecks,
@@ -79,6 +80,8 @@ export function AppShell({
 
   // RUBIN's reminder emails: while JARVIS is open anywhere, check every 2 minutes
   // (each follow-up/demo is emailed once; the server decides what's due)
+  // smooth on any laptop: decide lite / full rendering once
+  useEffect(() => { initPerfMode(); }, []);
   useEffect(() => {
     const check = () => { void fetch("/api/robin/reminders", { method: "POST" }).catch(() => {}); };
     const first = setTimeout(check, 20_000);

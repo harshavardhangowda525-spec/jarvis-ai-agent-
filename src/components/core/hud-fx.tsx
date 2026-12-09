@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
+import { skipFrame, watchSize } from "@/lib/perf";
 
 /** Living background: a hexagon lattice with energy pulses running through it, drifting dust and a radar sweep. */
 export function HexField() {
@@ -11,7 +12,7 @@ export function HexField() {
     let w = 0, h = 0, raf = 0;
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const R = 26;
-    let cells: { x: number; y: number; d: number }[] = [];
+    let cells: { x: number; y: number; d: number; path: Path2D }[] = [];
     const dust = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), v: 0.00008 + Math.random() * 0.00025, r: Math.random() * 1.4 + 0.3 }));
     const pulses: { t0: number; x: number; y: number }[] = [];
     const fit = () => {
@@ -20,19 +21,17 @@ export function HexField() {
       const dx = R * Math.sqrt(3), dy = R * 1.5;
       for (let row = -1; row * dy < h + R; row++) for (let col = -1; col * dx < w + R; col++) {
         const x = col * dx + (row % 2 ? dx / 2 : 0), y = row * dy;
-        cells.push({ x, y, d: Math.hypot(x - w / 2, y - h * 0.44) });
+        const path = new Path2D();
+        for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; path[i ? "lineTo" : "moveTo"](x + (R - 2) * Math.cos(a), y + (R - 2) * Math.sin(a)); }
+        path.closePath();
+        cells.push({ x, y, d: Math.hypot(x - w / 2, y - h * 0.44), path });
       }
     };
     fit(); window.addEventListener("resize", fit);
-    const hex = (x: number, y: number, r: number) => {
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) { const a = Math.PI / 3 * i + Math.PI / 6; ctx[i ? "lineTo" : "moveTo"](x + r * Math.cos(a), y + r * Math.sin(a)); }
-      ctx.closePath();
-    };
     const t0 = performance.now();
     const draw = () => {
       raf = requestAnimationFrame(draw);
-      if (document.hidden) return;
+      if (document.hidden || skipFrame(draw)) return;
       const t = (performance.now() - t0) / 1000;
       ctx.clearRect(0, 0, w, h);
       if (Math.random() < 0.02) pulses.push({ t0: t, x: w / 2, y: h * 0.44 });
@@ -44,8 +43,7 @@ export function HexField() {
         for (const p of pulses) { const front = (t - p.t0) * 260; const k = Math.max(0, 1 - Math.abs(c.d - front) / 40); a += k * 0.22 * fade; }
         a += 0.04 * fade * Math.max(0, Math.sin(t * 0.8 + c.x * 0.013 + c.y * 0.021) - 0.85) * 6;
         if (a < 0.01) continue;
-        hex(c.x, c.y, R - 2);
-        ctx.strokeStyle = `rgba(103,232,249,${a.toFixed(3)})`; ctx.lineWidth = 1; ctx.stroke();
+        ctx.strokeStyle = `rgba(103,232,249,${a.toFixed(3)})`; ctx.lineWidth = 1; ctx.stroke(c.path);
       }
       // radar sweep from the orb
       const ang = t * 0.6;
@@ -120,10 +118,11 @@ export function Spectrum({ getLevel, bars = 32, className }: { getLevel: () => n
   const lvl = useRef(getLevel); lvl.current = getLevel;
   useEffect(() => {
     const cv = ref.current; if (!cv) return; const ctx = cv.getContext("2d"); if (!ctx) return;
-    let raf = 0; const vals = new Array(bars).fill(0);
+    let raf = 0; const vals = new Array(bars).fill(0); const size = watchSize(cv);
     const draw = () => {
-      raf = requestAnimationFrame(draw); if (document.hidden) return;
-      const w = cv.width = cv.clientWidth, h = cv.height = cv.clientHeight, t = performance.now() / 1000;
+      raf = requestAnimationFrame(draw); if (document.hidden || skipFrame(draw)) return;
+      const w = size.w, h = size.h, t = performance.now() / 1000;
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
       const L = Math.min(1, lvl.current() * 2.4);
       ctx.clearRect(0, 0, w, h);
       const bw = w / bars;
@@ -135,7 +134,7 @@ export function Spectrum({ getLevel, bars = 32, className }: { getLevel: () => n
         ctx.fillRect(i * bw + 1, (h - bh) / 2, bw - 2, bh);
       }
     };
-    draw(); return () => cancelAnimationFrame(raf);
+    draw(); return () => { cancelAnimationFrame(raf); size.stop(); };
   }, [bars]);
   return <canvas ref={ref} className={className} aria-hidden />;
 }
@@ -155,7 +154,7 @@ export function DataStream({ lines = 9 }: { lines?: number }) {
       if (document.hidden) return;
       const row = document.createElement("div"); row.textContent = word(); row.className = "core-stream-row";
       el.appendChild(row); while (el.childNodes.length > lines) el.removeChild(el.firstChild!);
-    }, 420);
+    }, 900);
     return () => clearInterval(t);
   }, [lines]);
   return <div ref={ref} className="font-mono text-[9.5px] leading-[15px] text-cyan-200/45" aria-hidden />;
@@ -166,17 +165,19 @@ export function Spark({ className }: { className?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const cv = ref.current; if (!cv) return; const ctx = cv.getContext("2d"); if (!ctx) return;
-    const pts: number[] = Array.from({ length: 60 }, () => 0.5); let raf = 0, last = 0, v = 0.5;
+    const pts: number[] = Array.from({ length: 60 }, () => 0.5); let raf = 0, last = 0, v = 0.5; const size = watchSize(cv);
     const draw = (now: number) => {
-      raf = requestAnimationFrame(draw); if (document.hidden) return;
+      raf = requestAnimationFrame(draw); if (document.hidden || skipFrame(draw)) return;
       if (now - last > 90) { last = now; v = Math.min(0.95, Math.max(0.08, v + (Math.random() - 0.5) * 0.18)); pts.push(v); pts.shift(); }
-      const w = cv.width = cv.clientWidth, h = cv.height = cv.clientHeight; ctx.clearRect(0, 0, w, h);
+      const w = size.w, h = size.h;
+      if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+      ctx.clearRect(0, 0, w, h);
       const grad = ctx.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, "rgba(103,232,249,.35)"); grad.addColorStop(1, "rgba(103,232,249,0)");
       ctx.beginPath(); pts.forEach((p, i) => { const x = (i / (pts.length - 1)) * w, y = h - p * h; i ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
       ctx.strokeStyle = "rgba(165,243,252,.85)"; ctx.lineWidth = 1.2; ctx.stroke();
       ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath(); ctx.fillStyle = grad; ctx.fill();
     };
-    raf = requestAnimationFrame(draw); return () => cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(draw); return () => { cancelAnimationFrame(raf); size.stop(); };
   }, []);
   return <canvas ref={ref} className={className} aria-hidden />;
 }
@@ -217,10 +218,10 @@ export function AgentNet({ busy, agents, className }: { busy: number; agents: st
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     let raf = 0;
     const packets: { a: number; b: number; t: number; v: number }[] = [];
-    const t0 = performance.now();
+    const t0 = performance.now(); const size = watchSize(cv);
     const draw = () => {
-      raf = requestAnimationFrame(draw); if (document.hidden) return;
-      const w = cv.clientWidth, h = cv.clientHeight;
+      raf = requestAnimationFrame(draw); if (document.hidden || skipFrame(draw)) return;
+      const w = size.w, h = size.h;
       if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
       const t = (performance.now() - t0) / 1000, cx = w / 2, cy = h / 2, R = Math.min(w, h) * 0.38;
@@ -275,7 +276,7 @@ export function Radar({ blips, live, size = 92 }: { blips: number; live: boolean
     const pts = Array.from({ length: 12 }, () => ({ a: Math.random() * Math.PI * 2, r: 0.25 + Math.random() * 0.65 }));
     let raf = 0; const t0 = performance.now(); const c = size / 2, R = size / 2 - 3;
     const draw = () => {
-      raf = requestAnimationFrame(draw); if (document.hidden) return;
+      raf = requestAnimationFrame(draw); if (document.hidden || skipFrame(draw)) return;
       const t = (performance.now() - t0) / 1000, sweep = (t * (st.current.live ? 3.2 : 1.4)) % (Math.PI * 2);
       ctx.clearRect(0, 0, size, size);
       ctx.strokeStyle = "rgba(103,232,249,.25)"; ctx.lineWidth = 1;

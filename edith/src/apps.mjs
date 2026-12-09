@@ -124,16 +124,34 @@ function linuxApps() {
 
 let cache = { at: 0, apps: [] };
 const TTL = 10 * 60_000;
+let reading = null;
 
-/** Installed apps (cached 10 min; `fresh` re-reads — e.g. after a miss). */
-export async function listApps({ fresh = false } = {}) {
-  if (!fresh && cache.apps.length && Date.now() - cache.at < TTL) return cache.apps;
-  const apps = process.platform === "win32" ? await windowsApps() : process.platform === "darwin" ? macApps() : linuxApps();
-  const seen = new Set();
-  const uniq = apps.filter((a) => { const k = normalizeName(a.name); if (!k || seen.has(k)) return false; seen.add(k); return true; });
-  cache = { at: Date.now(), apps: uniq };
-  return uniq;
+async function readApps() {
+  reading ??= (async () => {
+    const apps = process.platform === "win32" ? await windowsApps() : process.platform === "darwin" ? macApps() : linuxApps();
+    const seen = new Set();
+    const uniq = apps.filter((a) => { const k = normalizeName(a.name); if (!k || seen.has(k)) return false; seen.add(k); return true; });
+    cache = { at: Date.now(), apps: uniq };
+    return uniq;
+  })().finally(() => { reading = null; });
+  return reading;
 }
+
+/**
+ * Installed apps. Opening an app never waits for the (slow) Start-menu scan
+ * once a list exists: an older list is used at once and refreshed in the
+ * background. `fresh` waits for a new read (e.g. after a miss).
+ */
+export async function listApps({ fresh = false } = {}) {
+  if (!fresh && cache.apps.length) {
+    if (Date.now() - cache.at > TTL) void readApps().catch(() => {});
+    return cache.apps;
+  }
+  return readApps();
+}
+
+/** Read the app list now (at start-up), so the first "open …" is instant. */
+export function warmApps() { if (appsEnabled()) void readApps().catch(() => {}); }
 
 /* ---------------- launching ---------------- */
 
@@ -145,22 +163,75 @@ function launch(app) {
       // explorer.exe exits with code 1 even when the app launched — only a spawn error is a failure
       const child = spawn(app.launch.file, app.launch.args, { detached: true, stdio: "ignore", windowsHide: false });
       child.on("error", (e) => finish({ ok: false, error: e.message }));
+      child.on("spawn", () => finish({ ok: true }));
       child.unref();
       setTimeout(() => finish({ ok: true }), 400);
     } catch (e) { finish({ ok: false, error: e.message }); }
   });
 }
 
+/**
+ * Your own names for things: "crm" → "Business Analyzer" by default.
+ * ULTRON_APP_ALIASES="crm=Business Analyzer; books=Tally" adds or changes them. Pure (tested).
+ */
+export function userAlias(name, env = process.env) {
+  const map = { crm: "Business Analyzer", "my crm": "Business Analyzer", "the crm": "Business Analyzer" };
+  for (const pair of String(env.ULTRON_APP_ALIASES || "").split(/[;\n]/)) {
+    const [k, v] = pair.split("=").map((x) => x?.trim());
+    if (k && v) map[k.toLowerCase()] = v;
+  }
+  return map[String(name || "").trim().toLowerCase()] ?? null;
+}
+
+/** Bookmarks in Chrome and Edge (all profiles): [{ name, url, browser }]. */
+export function browserBookmarks(home = os.homedir(), local = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local")) {
+  const roots = process.platform === "win32"
+    ? [["chrome", path.join(local, "Google", "Chrome", "User Data")], ["edge", path.join(local, "Microsoft", "Edge", "User Data")]]
+    : process.platform === "darwin"
+      ? [["chrome", path.join(home, "Library", "Application Support", "Google", "Chrome")], ["edge", path.join(home, "Library", "Application Support", "Microsoft Edge")]]
+      : [["chrome", path.join(home, ".config", "google-chrome")], ["edge", path.join(home, ".config", "microsoft-edge")]];
+  const out = [];
+  const walk = (n, browser) => {
+    if (!n || typeof n !== "object") return;
+    if (n.type === "url" && n.name && n.url) out.push({ name: String(n.name), url: String(n.url), browser });
+    for (const c of n.children ?? []) walk(c, browser);
+  };
+  for (const [browser, root] of roots) {
+    let profiles = [];
+    try { profiles = fs.readdirSync(root).filter((d) => d === "Default" || /^Profile \d+$/.test(d)); } catch { continue; }
+    for (const p of profiles) {
+      try { const j = JSON.parse(fs.readFileSync(path.join(root, p, "Bookmarks"), "utf8")); for (const r of Object.values(j.roots ?? {})) walk(r, browser); } catch { /* no bookmarks */ }
+    }
+  }
+  return out;
+}
+
+/** Open a link in a specific browser (Chrome / Edge); falls back to the default browser. */
+async function openInBrowser(url, browser) {
+  if (process.platform === "win32") {
+    const r = await launch({ launch: { file: "cmd.exe", args: ["/c", "start", "", browser === "edge" ? "msedge" : "chrome", url] } });
+    if (r.ok) return r;
+  }
+  return launch({ launch: process.platform === "win32" ? { file: "rundll32.exe", args: ["url.dll,FileProtocolHandler", url] } : process.platform === "darwin" ? { file: "open", args: [url] } : { file: "xdg-open", args: [url] } });
+}
+
 /** Open an installed app by (spoken) name. Resolves { ok, message, app?, suggestions? }. */
 export async function openApp(name) {
   if (!appsEnabled()) return { ok: false, message: "Opening apps is turned off on this computer (ULTRON_APPS=off)." };
-  const q = String(name || "").trim().slice(0, 80);
+  const q = (userAlias(name) ?? String(name || "").trim()).slice(0, 80);
   if (!q) return { ok: false, message: "Which app should I open?" };
   let apps = await listApps();
   let hit = findApp(q, apps);
   // just installed? re-read the list — but not on every miss (reading the Start menu takes seconds on Windows)
   if (!hit.app && Date.now() - cache.at > 2 * 60_000) { apps = await listApps({ fresh: true }); hit = findApp(q, apps); }
   if (!hit.app) {
+    // a Chrome / Edge shortcut (bookmark) by that name — e.g. "Business Analyzer"
+    const marks = browserBookmarks().map((b) => ({ ...b, s: matchScore(q, b.name) })).filter((b) => b.s >= 62 && safeWebUrl(b.url)).sort((a, b) => b.s - a.s);
+    if (marks.length) {
+      const m = marks[0];
+      const r = await openInBrowser(safeWebUrl(m.url), m.browser);
+      if (r.ok) { log.info(`Opened the ${m.browser} shortcut "${m.name}" (asked for "${name}").`); return { ok: true, message: `Opening ${m.name}.`, app: m.name }; }
+    }
     return { ok: false, notFound: true, message: `I couldn't find "${q}" installed on this computer.`, suggestions: hit.suggestions };
   }
   const r = await launch(hit.app);
@@ -188,10 +259,14 @@ export function safeWebUrl(raw) {
  * page from opening it itself — e.g. a voice command, which isn't a click.
  * No shell: the URL is one argument to the system's own URL opener.
  */
-export async function openUrl(raw) {
+export async function openUrl(raw, browser) {
   if (!appsEnabled()) return { ok: false, message: "Opening things on this computer is turned off (ULTRON_APPS=off)." };
   const url = safeWebUrl(raw);
   if (!url) return { ok: false, message: "That isn't a web address I can open." };
+  if (browser === "chrome" || browser === "edge") {
+    const r = await openInBrowser(url, browser);
+    if (r.ok) { log.info(`Opened ${new URL(url).host} in ${browser}.`); return { ok: true, message: `Opening it in ${browser === "edge" ? "Edge" : "Chrome"}.`, url }; }
+  }
   const launchCmd = process.platform === "win32" ? { file: "rundll32.exe", args: ["url.dll,FileProtocolHandler", url] }
     : process.platform === "darwin" ? { file: "open", args: [url] }
     : { file: "xdg-open", args: [url] };
