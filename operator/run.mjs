@@ -63,7 +63,8 @@ const calls = new CallsWindow();
     return r;
   };
 }
-if (process.env.OPERATOR_CALLS !== "off") calls.start();
+// Phone Link calling is OFF unless you turn it on (OPERATOR_CALLS=on or JARVIS_CALLS=on in operator\.env)
+if (/^(1|on|true|yes)$/i.test(process.env.OPERATOR_CALLS ?? process.env.JARVIS_CALLS ?? "")) calls.start();
 // JARVIS on your laptop: opening apps and working on the screen (no orb)
 const desktop = new DesktopWorker({ orb });
 orb.onStop = () => desktop.stop();

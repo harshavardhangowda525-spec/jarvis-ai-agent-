@@ -7,7 +7,7 @@ import { ttsSchema } from "@/lib/validation";
 import { env } from "@/lib/env";
 import { fail, handleError, rateLimit } from "@/lib/api";
 import { robinVoiceFor } from "@/lib/robin/voice";
-import { localTts, localVoiceAvailable, scriptLang } from "@/lib/voice/local-tts";
+import { kokoroAvailable, localTts, localVoiceAvailable, scriptLang } from "@/lib/voice/local-tts";
 import { sarvamAvailable, sarvamTts } from "@/lib/voice/sarvam";
 
 // short lines repeat a lot (fillers, "Hello? Can you hear me?") — keep the last few ready
@@ -32,6 +32,16 @@ export async function POST(req: NextRequest) {
     const provider = getVoiceProvider();
     const l = lang ?? scriptLang(text);
 
+    // JARVIS speaking English on this PC: the American voice you picked (Kokoro "Michael"), kept loaded in memory
+    if (l === "en" && (!agent || agent === "jarvis") && kokoroAvailable()) {
+      const key = `kokoro|${text}`;
+      let wav = cache.get(key);
+      if (!wav) {
+        try { wav = await localTts(text, "en"); if (text.length <= 80) remember(key, wav); }
+        catch (e) { console.warn("[tts] American voice failed, using the backup voice:", (e as Error).message); }
+      }
+      if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": "jarvis-american" } });
+    }
     // Sarvam (SARVAM_API_KEY): JARVIS's own voice first — and every agent's when ElevenLabs isn't set up.
     // If Sarvam fails, the voices below take over, so JARVIS never goes silent.
     if (sarvamAvailable() && (!agent || agent === "jarvis" || !provider.isConfigured() || process.env.JARVIS_VOICE === "sarvam")) {

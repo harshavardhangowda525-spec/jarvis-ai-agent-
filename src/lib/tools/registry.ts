@@ -43,8 +43,8 @@ import { darwinFollowUpTool } from "./darwin/followup";
 import { darwinOutreachTool } from "./darwin/outreach";
 import { darwinMessageTool } from "./darwin/message";
 import { darwinMapTool } from "./darwin/map";
-import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, crmPlanCallsTool, computerTaskTool } from "./crm";
-import { callPersonTool, saveContactTool, personalCallsTool } from "./personal";
+import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool } from "./crm";
+import { saveContactTool } from "./personal";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
@@ -109,12 +109,9 @@ const ALL_TOOLS: ToolDefinition[] = [
   crmLeadsTool as ToolDefinition,
   crmUpdateTool as ToolDefinition,
   crmAddTool as ToolDefinition,
-  crmPlanCallsTool as ToolDefinition,
   computerTaskTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,
-  callPersonTool as ToolDefinition,
   saveContactTool as ToolDefinition,
-  personalCallsTool as ToolDefinition,
   portalOverviewTool as ToolDefinition,
   portalProjectTool as ToolDefinition,
   portalReplyTool as ToolDefinition,

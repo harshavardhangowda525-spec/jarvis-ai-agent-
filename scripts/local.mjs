@@ -519,6 +519,10 @@ if (await waitFor(`${local}/login`, 120)) {
       if (r.ok && j?.data?.newNotices) say(`  [nios] ${j.data.newNotices} new NIOS notice${j.data.newNotices === 1 ? "" : "s"}${j.data.emailed ? " — emailed to you" : ""}. Open JARVIS to see ${j.data.newNotices === 1 ? "it" : "them"}.`);
     } catch { /* offline — next round */ }
   };
+  // load JARVIS's American voice now, so the first spoken reply is quick
+  fetch(`${local}/api/cron/voice-warm`, { headers: { Authorization: `Bearer ${cronSecret}` }, signal: AbortSignal.timeout(300_000) })
+    .then((r) => r.json()).then((j) => { if (j?.data?.warmed) say(`  [voice] JARVIS's American voice (Michael) is loaded — ${Math.round(j.data.ms / 100) / 10}s.`); })
+    .catch(() => {});
   setTimeout(niosCheck, 60_000);
   setInterval(niosCheck, 15 * 60_000);
   // Daily summaries: store yesterday's structured summary (idempotent — safe to repeat).

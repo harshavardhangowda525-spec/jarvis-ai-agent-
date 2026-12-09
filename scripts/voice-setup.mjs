@@ -18,6 +18,8 @@ export const VOICE_FILES = [
   "hi/hi_IN/priyamvada/medium/hi_IN-priyamvada-medium",
 ];
 export const TRANSFORMERS_VERSION = "3.8.1";
+/** JARVIS's American English voice engine (Kokoro). */
+export const KOKORO_VERSION = "1.2.1";
 
 /** Can this Piper build read the voice? (newer voices use multi-letter sounds it rejects: "is not a single codepoint"). Pure (tested). */
 export function voiceFits(configJson) {
@@ -54,8 +56,8 @@ async function download(url, file, say) {
 export async function ensureVoice(root, say = console.log) {
   const dir = path.join(root, "tools", "voice");
   const exe = path.join(dir, "piper", process.platform === "win32" ? "piper.exe" : "piper");
-  const ready = { piper: fs.existsSync(exe), voices: 0, kannada: fs.existsSync(path.join(dir, "node_modules", "@huggingface", "transformers", "package.json")) };
-  const need = !ready.piper || VOICE_FILES.some((v) => !fs.existsSync(path.join(dir, "models", `${path.basename(v)}.onnx`))) || !ready.kannada;
+  const ready = { piper: fs.existsSync(exe), voices: 0, kannada: fs.existsSync(path.join(dir, "node_modules", "@huggingface", "transformers", "package.json")), american: fs.existsSync(path.join(dir, "node_modules", "kokoro-js", "package.json")) };
+  const need = !ready.piper || VOICE_FILES.some((v) => !fs.existsSync(path.join(dir, "models", `${path.basename(v)}.onnx`))) || !ready.kannada || !ready.american;
   if (!need) return { ...ready, voices: VOICE_FILES.length };
   say("  Setting up JARVIS's own voice (free, on this PC — one time, about 150 MB)…");
 
@@ -88,15 +90,17 @@ export async function ensureVoice(root, say = console.log) {
     if (ok) ready.voices++;
   }
   // 3. Kannada: transformers.js in its own folder (kept out of JARVIS's main packages)
-  if (!ready.kannada) {
+  // ...and the American English voice (Kokoro) beside it
+  if (!ready.kannada || !ready.american) {
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "jarvis-voice", private: true, dependencies: { "@huggingface/transformers": TRANSFORMERS_VERSION } }, null, 2));
+    fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "jarvis-voice", private: true, dependencies: { "@huggingface/transformers": TRANSFORMERS_VERSION, "kokoro-js": KOKORO_VERSION } }, null, 2));
     const r = spawnSync("npm install --no-audit --no-fund --omit=dev", { cwd: dir, stdio: "inherit", shell: true });
     ready.kannada = r.status === 0;
-    if (!ready.kannada) say("  ! The Kannada voice couldn't be installed — English and Hindi still work.");
+    ready.american = r.status === 0 && fs.existsSync(path.join(dir, "node_modules", "kokoro-js", "package.json"));
+    if (!ready.kannada) say("  ! The Kannada / American voices couldn't be installed — the backup voices still work.");
   }
   say(ready.piper && ready.voices === VOICE_FILES.length
-    ? `  JARVIS's own voice is ready (English, Hindi${ready.kannada ? ", Kannada" : ""}).`
+    ? `  JARVIS's own voice is ready (${ready.american ? "American English (Michael)" : "English"}, Hindi${ready.kannada ? ", Kannada" : ""}).`
     : "  ! JARVIS's own voice isn't fully set up — see the messages above. It tries again next time.");
   return ready;
 }

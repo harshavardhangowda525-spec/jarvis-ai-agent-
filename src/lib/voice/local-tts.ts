@@ -24,6 +24,9 @@ export const VOICE_DIR = process.env.JARVIS_VOICE_DIR || path.join(process.cwd()
 /** The Piper voices `npm run local` fetches (scripts/voice-setup.mjs keeps the same list). */
 export const PIPER_VOICES: Record<"en" | "hi", string> = { en: "en_GB-alan-medium", hi: "hi_IN-priyamvada-medium" };
 export const KANNADA_MODEL = "onnx-community/mms-tts-kan-ONNX";
+/** JARVIS's American English voice (Kokoro, free, on this PC). JARVIS_EN_VOICE picks another, e.g. af_heart; "piper" = the old British voice. */
+export const KOKORO_MODEL = "onnx-community/Kokoro-82M-v1.0-ONNX";
+export const kokoroVoice = () => (process.env.JARVIS_EN_VOICE || "am_michael").trim();
 // installed into tools/voice by npm run local, not part of JARVIS's own packages — kept out of the bundler's sight
 const TRANSFORMERS = ["@huggingface", "transformers"].join("/");
 
@@ -39,11 +42,17 @@ export function scriptLang(text: string): VoiceLang {
   return "en";
 }
 
+/** Is the American voice (kokoro-js in tools/voice) installed and chosen? */
+export function kokoroAvailable() {
+  if (/^piper$/i.test(kokoroVoice())) return false;
+  try { createRequire(path.join(VOICE_DIR, "package.json")).resolve("kokoro-js"); return true; } catch { return false; }
+}
+
 export function localVoiceStatus() {
   const piper = fs.existsSync(piperExe());
   let kannada = false;
   try { createRequire(path.join(VOICE_DIR, "package.json")).resolve(TRANSFORMERS); kannada = true; } catch { /* not installed */ }
-  return { piper, en: piper && fs.existsSync(modelPath("en")), hi: piper && fs.existsSync(modelPath("hi")), kn: kannada };
+  return { piper, en: kokoroAvailable() || (piper && fs.existsSync(modelPath("en"))), hi: piper && fs.existsSync(modelPath("hi")), kn: kannada };
 }
 export const localVoiceAvailable = (lang: VoiceLang = "en") => localVoiceStatus()[lang];
 
@@ -178,6 +187,25 @@ async function kannadaVoice() {
   try { return await kannada; } catch (e) { kannada = null; throw e; }
 }
 
+type Kokoro = { generate: (t: string, o: { voice: string; speed?: number }) => Promise<{ audio: Float32Array; sampling_rate: number }> };
+let kokoro: Promise<Kokoro> | null = null;
+/** Load the American voice once and keep it in memory (the first load downloads the model, ~90 MB). */
+export async function kokoroModel(): Promise<Kokoro> {
+  kokoro ??= (async () => {
+    const req = createRequire(path.join(VOICE_DIR, "package.json"));
+    const tf = (await import(/* webpackIgnore: true */ pathToFileURL(req.resolve(TRANSFORMERS)).href)) as { env: { cacheDir: string } };
+    tf.env.cacheDir = path.join(VOICE_DIR, "hf-cache");
+    const k = (await import(/* webpackIgnore: true */ pathToFileURL(req.resolve("kokoro-js")).href)) as { KokoroTTS: { from_pretrained: (m: string, o: Record<string, unknown>) => Promise<Kokoro> } };
+    return k.KokoroTTS.from_pretrained(KOKORO_MODEL, { dtype: "q8", device: "cpu" });
+  })();
+  try { return await kokoro; } catch (e) { kokoro = null; throw e; }
+}
+async function kokoroTts(text: string): Promise<Buffer> {
+  const speed = Math.min(1.4, Math.max(0.7, Number(process.env.JARVIS_VOICE_SPEED) || 1.0));
+  const out = await (await kokoroModel()).generate(text, { voice: kokoroVoice(), speed });
+  return louder(wavFromFloat32(out.audio, out.sampling_rate));
+}
+
 /** Speak a line in JARVIS's own voice → WAV. Throws if the voice isn't installed. */
 export async function localTts(text: string, lang?: VoiceLang): Promise<Buffer> {
   const t = cleanForSpeech(text);
@@ -187,6 +215,9 @@ export async function localTts(text: string, lang?: VoiceLang): Promise<Buffer> 
     if (!localVoiceAvailable("kn")) throw new Error("JARVIS's Kannada voice isn't installed yet — run npm run local once (it downloads it).");
     const out = await (await kannadaVoice())(t);
     return louder(wavFromFloat32(out.audio, out.sampling_rate));
+  }
+  if (l === "en" && kokoroAvailable()) {
+    try { return await kokoroTts(t); } catch (e) { console.warn("[voice] American voice failed, using the backup:", (e as Error).message); }
   }
   const voice: "en" | "hi" = l === "hi" && localVoiceAvailable("hi") ? "hi" : "en";
   if (!localVoiceAvailable(voice)) throw new Error("JARVIS's own voice isn't installed yet — run npm run local once (it downloads it).");
