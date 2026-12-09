@@ -112,7 +112,7 @@ public static class JvOrb {
   /** Commands from the JARVIS helper (UI thread). */
   public static bool Handle(string cmd, string[] p) {
     if (cmd == "orb-on") { Start(); return true; }
-    if (!On) return cmd.StartsWith("orb") || cmd == "card" || cmd == "listen" || cmd == "mute" || cmd == "play" || cmd == "stopplay" || cmd == "speak";
+    if (!On) return cmd.StartsWith("orb") || cmd == "card" || cmd == "listen" || cmd == "mute" || cmd == "play" || cmd == "stopplay" || cmd == "speak" || cmd == "rec";
     if (cmd == "orb" && p.Length > 1) { state = p[1]; colT = StateColor(state); sizeT = StateSize(state); if (state == "openup") flyT = 0.001; return true; }
     if (cmd == "orb-off") { OrbWin.Hide(); CardWin.Hide(); return true; }
     if (cmd == "card" && p.Length > 1) { SetCard(string.Join("\t", p, 1, p.Length - 1)); return true; }
@@ -122,6 +122,7 @@ public static class JvOrb {
 #endif
     if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
     if (cmd == "stopplay") { Voice.Stop(); return true; }
+    if (cmd == "rec" && p.Length > 1) { if (p[1] == "start") MicRec.Start(); else MicRec.Stop(); return true; }
 #if SPEECH
     if (cmd == "speak" && p.Length > 1) { Voice.Speak(string.Join(" ", p, 1, p.Length - 1)); return true; }
 #endif
@@ -348,6 +349,40 @@ public static class JvOrb {
     if (d < h) return new PointF(w, d); d -= h;
     if (d < w) return new PointF(w - d, h); d -= w;
     return new PointF(0, Math.Max(0, h - d));
+  }
+}
+
+/**
+ * Click-to-talk without Windows speech recognition: records the microphone (16 kHz WAV) from a
+ * click until the next click (or 10 seconds), then hands it to JARVIS's own speech-to-text.
+ */
+public static class MicRec {
+  [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
+  static bool on = false;
+  static System.Windows.Forms.Timer limit;
+  public static void Start() {
+    if (on) return;
+    mciSendString("close jvrec", null, 0, IntPtr.Zero);
+    if (mciSendString("open new type waveaudio alias jvrec", null, 0, IntPtr.Zero) != 0) { JvOverlay.Emit("rec-done\terror"); return; }
+    mciSendString("set jvrec bitspersample 16 samplespersec 16000 channels 1", null, 0, IntPtr.Zero);
+    if (mciSendString("record jvrec", null, 0, IntPtr.Zero) != 0) { mciSendString("close jvrec", null, 0, IntPtr.Zero); JvOverlay.Emit("rec-done\terror"); return; }
+    on = true;
+    if (limit == null) { limit = new System.Windows.Forms.Timer(); limit.Interval = 10000; limit.Tick += delegate { Stop(); }; }
+    limit.Stop(); limit.Start();
+  }
+  public static void Stop() {
+    if (!on) return;
+    on = false; if (limit != null) limit.Stop();
+    string file = Path.Combine(Path.GetTempPath(), "jarvis-orb-rec-" + Guid.NewGuid().ToString("N") + ".wav");
+    string audio = "";
+    try {
+      mciSendString("stop jvrec", null, 0, IntPtr.Zero);
+      mciSendString("save jvrec \"" + file + "\"", null, 0, IntPtr.Zero);
+      mciSendString("close jvrec", null, 0, IntPtr.Zero);
+      if (File.Exists(file)) { audio = Convert.ToBase64String(File.ReadAllBytes(file)); File.Delete(file); }
+    } catch (Exception) { }
+    JvOverlay.Emit("rec-done");
+    if (audio.Length > 0) JvOverlay.Emit("heard\t\t" + audio);
   }
 }
 

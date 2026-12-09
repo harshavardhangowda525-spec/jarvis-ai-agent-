@@ -174,3 +174,27 @@ describe("corner orb: wake up / done for today", () => {
     expect(power).toEqual(["shutdown", "cancel"]);
   });
 });
+
+describe("corner orb: click-to-talk without Windows speech recognition", () => {
+  it("click starts recording, click again stops; JARVIS's speech-to-text reads it and JARVIS answers", async () => {
+    const f = fakeHands();
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/voice/stt")) return new Response(JSON.stringify({ ok: true, data: { text: "what's on my calendar today" } }));
+      if (url.endsWith("/api/desktop/ask")) return new Response(JSON.stringify({ ok: true, data: { reply: "Two meetings, boss.", did: [] } }));
+      if (url.endsWith("/api/voice/tts")) return new Response(new Uint8Array([1]), { headers: { "content-type": "audio/mpeg" } });
+      return new Response("{}", { status: 404 });
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.start();
+    f.emit("speech", "off", "Windows has no English speech recognizer installed");
+    expect(f.cards.at(-1)?.text).toMatch(/Click me and talk/);
+    f.emit("orb-click");
+    expect(f.cmds).toContainEqual(["rec", "start"]);
+    f.emit("orb-click");
+    expect(f.cmds).toContainEqual(["rec", "stop"]);
+    f.emit("rec-done");
+    f.emit("heard", "", "UklGRg==");
+    for (let i = 0; i < 30 && !f.h.play.mock.calls.length; i++) await tick();
+    expect(f.cards.some((c) => c.text === "Two meetings, boss.")).toBe(true);
+  });
+});

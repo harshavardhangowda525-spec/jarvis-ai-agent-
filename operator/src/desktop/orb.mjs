@@ -77,10 +77,21 @@ export class CornerOrb {
   async event(ev, a) {
     if (ev === "speech") {
       this.speech = a[0] === "on";
-      if (!this.speech) { log.warn(`[orb] voice recognition is off: ${a[1] || "unknown"} — click the orb to type instead isn't available yet`); this.set("idle", { mode: "speaking", tag: "SETUP", text: `I can't hear yet: ${a[1] || "Windows speech recognition is missing"}.` }); this.idleSoon(12_000); }
+      if (!this.speech) {
+        log.warn(`[orb] Windows speech recognition is off (${a[1] || "unknown"}) — "Jarvis…" by voice needs it; clicking the orb still works (JARVIS's own speech-to-text).`);
+        this.set("idle", { mode: "speaking", tag: "SETUP", text: `Click me and talk — I'll hear you. (For hands-free "Jarvis", Windows needs its English speech pack: ${a[1] || "speech recognition is missing"}.)` });
+        this.idleSoon(15_000);
+      }
       return;
     }
-    if (ev === "orb-click") { if (this.pending) return; this.h.cmd("stopplay"); this.h.cmd("listen"); return; }
+    if (ev === "orb-click") {
+      if (this.pending) return;
+      this.h.cmd("stopplay");
+      // no Windows speech recognition → record what you say and let JARVIS's own speech-to-text read it
+      if (this.speech !== true) { this.recording = !this.recording; this.h.cmd("rec", this.recording ? "start" : "stop"); if (this.recording) this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (click again when you're done)", wave: "1" }); return; }
+      this.h.cmd("listen"); return;
+    }
+    if (ev === "rec-done") { this.recording = false; return; }
     if (ev === "wake") { if (this.pending || this.steps.length) return; this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening…", wave: "1" }); this.idleSoon(10_000); return; }
     if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
@@ -96,7 +107,8 @@ export class CornerOrb {
     try {
       this.set("listening", { mode: "listening", tag: "MIC", text: subtitle(command(sapiText) || "…"), wave: "1" });
       let text = sapiText;
-      if (wavB64) { const t = await this.stt(wavB64).catch(() => null); if (t) text = t; }
+      if (wavB64) { const t = await this.stt(wavB64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; }); if (t) text = t; }
+      if (!String(text).trim() && wavB64 && this.speech !== true) { await this.say("Sorry, I didn't catch that — click me and try again."); return; }
       const cmd = command(text);
       // waiting for "yes" to "Shall I shut the laptop down?"
       if (this.confirmOff > Date.now()) {
