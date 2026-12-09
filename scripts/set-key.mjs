@@ -46,4 +46,16 @@ if (name === "YOUTUBE_API_KEY") {
     console.log(`Couldn't reach YouTube to check the key (${e.message}) — it is saved anyway.`);
   }
 }
+if (name === "LAPTOP_MAC" && value.replace(/[^0-9a-f]/gi, "").length !== 12) {
+  console.log("✗ That doesn't look like a MAC address — on the laptop run: getmac /v  (use the Wi-Fi adapter's Physical Address, e.g. AA-BB-CC-DD-EE-FF).");
+}
+if (name === "RAZORPAY_KEY_ID" || name === "RAZORPAY_KEY_SECRET") {
+  const saved = Object.fromEntries(fs.readFileSync(file, "utf8").split(/\r?\n/).map((l) => l.match(/^\s*(RAZORPAY_KEY_ID|RAZORPAY_KEY_SECRET)\s*=\s*"?([^"]*)"?/)).filter(Boolean).map((m) => [m[1], m[2]]));
+  if (saved.RAZORPAY_KEY_ID && saved.RAZORPAY_KEY_SECRET) {
+    try {
+      const r = await fetch("https://api.razorpay.com/v1/payments?count=1", { headers: { Authorization: `Basic ${Buffer.from(`${saved.RAZORPAY_KEY_ID}:${saved.RAZORPAY_KEY_SECRET}`).toString("base64")}` }, signal: AbortSignal.timeout(15000) });
+      console.log(r.ok ? `✓ Razorpay accepted the keys (${saved.RAZORPAY_KEY_ID.startsWith("rzp_live_") ? "LIVE" : "test"} mode).` : `✗ Razorpay refused the keys (HTTP ${r.status}) — copy both again from Razorpay → API Keys.`);
+    } catch (e) { console.log(`Couldn't reach Razorpay to check the keys (${e.message}) — they are saved anyway.`); }
+  } else console.log(`Now add ${saved.RAZORPAY_KEY_ID ? "RAZORPAY_KEY_SECRET" : "RAZORPAY_KEY_ID"} too.`);
+}
 console.log("Restart JARVIS (Ctrl+C, then npm run local) so it picks the setting up.");

@@ -8,6 +8,7 @@ import { darwinMessageTool } from "@/lib/tools/darwin/message";
 import { emailChannelReady } from "@/lib/darwin/email";
 import { applyAction, currentPackage, dailyConfig } from "@/lib/ev/daily/pipeline";
 import { localClock } from "@/lib/ev/daily/schedule";
+import { decideItem as decideAutopilot } from "@/lib/autopilot/service";
 
 /**
  * The Approval & Activity Center: everything that is waiting for YOU, gathered
@@ -18,7 +19,7 @@ import { localClock } from "@/lib/ev/daily/schedule";
  */
 
 const db = () => getDb();
-export type ItemKind = "job" | "darwin_message" | "ev_daily" | "proposal" | "failed_job" | "review";
+export type ItemKind = "job" | "darwin_message" | "ev_daily" | "proposal" | "failed_job" | "review" | "autopilot";
 export type Decision = "approve" | "reject" | "revise" | "retry" | "reviewed";
 
 export interface CenterItem {
@@ -37,13 +38,14 @@ const lastApprovalText = (p: unknown) => {
 
 export async function listCenter(userId: string) {
   const now = new Date();
-  const [waiting, drafts, proposals, failed, review, decisions] = await Promise.all([
+  const [waiting, drafts, proposals, failed, review, decisions, held] = await Promise.all([
     db().agentJob.findMany({ where: { userId, status: "waiting_approval" }, orderBy: { updatedAt: "desc" } }),
     db().darwinMessage.findMany({ where: { userId, status: "approval_required" }, orderBy: { createdAt: "desc" }, take: 30, include: { lead: { select: { businessName: true, email: true, instagram: true } } } }),
     db().proposal.findMany({ where: { userId, status: "pending" }, orderBy: { createdAt: "desc" } }),
     db().agentJob.findMany({ where: { userId, status: "failed", finishedAt: { gte: new Date(now.getTime() - 7 * 86_400_000) }, announcedAt: null }, orderBy: { finishedAt: "desc" }, take: 20 }),
     db().agentJob.findMany({ where: { userId, status: "completed", announcedAt: null }, orderBy: { finishedAt: "desc" }, take: 20 }),
     db().approvalDecision.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 30 }),
+    db().autopilotItem.findMany({ where: { userId, status: { in: ["pending", "failed"] } }, orderBy: { createdAt: "desc" }, take: 30 }).catch(() => []),
   ]);
   const items: CenterItem[] = [];
   for (const j of waiting) items.push({
@@ -80,6 +82,19 @@ export async function listCenter(userId: string) {
       createdAt: p.updatedAt.toISOString(), actions: ["approve", "reject"],
     });
   } catch { /* EV daily isn't set up — nothing to approve */ }
+  for (const h of held) {
+    const pay = h.channel === "payout";
+    items.push({
+      kind: "autopilot", id: h.id, agent: "jarvis",
+      title: pay ? `Payout ₹${(h.amount ?? 0).toLocaleString("en-IN")} to ${h.counterpart}` : `${h.channel === "email" ? "Email reply" : "Instagram reply"} to ${h.counterpart}`,
+      proposes: pay ? h.incoming : `${h.reason ?? "Held for you"}.${h.error ? ` (Last try: ${h.error})` : ""}`,
+      effect: pay ? "Approve pays it through RazorpayX now." : `Approve sends this reply ${h.channel === "email" ? "from your Gmail" : "as an Instagram DM"}.`,
+      permission: pay ? "Paying anyone always needs your OK." : "External message — sent only when you press Approve.",
+      preview: pay ? [{ label: "Reason", text: h.incoming }] : [...(h.subject ? [{ label: "Subject", text: h.subject }] : []), { label: "They wrote", text: h.incoming.slice(0, 1200) }, { label: "Reply", text: h.reply ?? "(no draft yet — revise to write one)" }],
+      links: [{ url: pay ? "/dashboard/payments" : "/dashboard/conversations", label: pay ? "Payments" : "Conversations" }],
+      createdAt: h.createdAt.toISOString(), actions: ["approve", "revise", "reject"],
+    });
+  }
   for (const pr of proposals) items.push({
     kind: "proposal", id: pr.id, agent: pr.agent, title: pr.title,
     proposes: pr.detail, effect: `Approve creates a task for ${JOB_AGENT_NAME[pr.agent as JobAgent] ?? pr.agent}; it then runs like any task (and stops again before anything external).`,
@@ -154,6 +169,10 @@ export async function decide(userId: string, i: { kind: ItemKind; id: string; de
         detail = r.message;
         break;
       }
+      case "autopilot":
+        if (i.decision !== "approve" && i.decision !== "reject" && i.decision !== "revise") throw new Error("Not an option for this item.");
+        detail = await decideAutopilot(userId, i.id, i.decision, note);
+        break;
       case "proposal": {
         const p = await db().proposal.findFirst({ where: { id: i.id, userId } });
         if (!p || p.status !== "pending") throw new Error("That proposal was already decided.");

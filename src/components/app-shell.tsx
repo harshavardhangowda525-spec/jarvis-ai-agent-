@@ -22,6 +22,9 @@ import { useMutedWake } from "@/hooks/useMutedWake";
 // The OMEGA workspaces (top bar on desktop, bottom bar on phones).
 const TABS = [
   { href: "/dashboard", label: "Home" },
+  { href: "/dashboard/business", label: "Business" },
+  { href: "/dashboard/conversations", label: "Conversations" },
+  { href: "/dashboard/payments", label: "Payments" },
   { href: "/dashboard/intel", label: "Business Intelligence" },
   { href: "/dashboard/nexus", label: "Agent Command Nexus" },
   { href: "/dashboard/activity", label: "Activity Center" },
@@ -52,7 +55,9 @@ html[data-home-view="omega"] .jarvis-os{height:100dvh}
 .om-bar-user{display:flex;align-items:center;gap:6px;margin-left:4px;padding:3px 8px 3px 3px;border:1px solid rgba(120,200,255,.16);border-radius:999px;color:#8fa9c4}
 .om-bar-user button{display:flex;padding:3px;border-radius:6px;transition:color .2s}.om-bar-user button:hover{color:#e8f3ff}
 .om-bar-avatar{display:flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#5fe1ff,#4f5fd8 60%,#2a1e6e);color:#fff;font:600 12px Barlow,sans-serif;box-shadow:0 0 12px rgba(95,225,255,.35)}
+@media (max-width:1560px){.om-bar-tabs a{padding:0 10px;letter-spacing:.15em}}
 @media (max-width:1100px){.om-bar-tabs a{padding:0 9px;letter-spacing:.14em;font-size:10.5px}}
+@media (max-width:1280px){.om-bar-tabs a{padding:0 7px;letter-spacing:.08em;font-size:10px}}
 @media (max-width:860px){.om-bar-tabs{display:none}.om-bar{height:52px}}
 `;
 

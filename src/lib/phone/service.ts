@@ -20,6 +20,8 @@ import { localClock } from "@/lib/ev/daily/schedule";
  */
 
 const db = () => getDb();
+/** JARVIS phoning you is OFF unless JARVIS_CALLS=on is set (.env.local). Off = no calls of any kind. */
+export const callsOn = () => /^(1|on|true|yes)$/i.test(String(process.env.JARVIS_CALLS ?? "").trim());
 export const CALL_GAP_MS = 2 * 60_000;
 export const POLL_SECONDS = 15;
 /** A batch the phone took but never confirmed goes back in the queue after this. */
@@ -143,6 +145,7 @@ export async function queueTest(userId: string) {
 
 /** "JARVIS, call me" — a call you asked for: it goes out at once (no 2-minute gap, not held by quiet hours). */
 export async function queueCallMe(userId: string, reason?: string | null) {
+  if (!callsOn()) throw new PhoneError("JARVIS calls are switched off (set JARVIS_CALLS=on in .env.local to turn them back on).");
   await queueTest(userId);
   if (reason?.trim()) {
     const e = await db().phoneEvent.findFirst({ where: { userId, kind: "test", status: "queued" }, orderBy: { createdAt: "desc" } });
@@ -203,6 +206,7 @@ export async function deviceNext(token: string, device: string | null, now = new
 
 /** What's due for one call now (grouped, spaced, quiet hours respected) — claimed so it's never sent twice. */
 export async function claimBatch(link: PhoneLink, now: Date) {
+  if (!callsOn()) return null;
   // batches the phone took but never confirmed (it lost power mid-call): back in the queue, or give up
   const stale = new Date(now.getTime() - CLAIM_TIMEOUT_MS);
   await db().phoneEvent.updateMany({ where: { userId: link.userId, status: "sending", sentAt: { lt: stale }, attempts: { gte: MAX_ATTEMPTS } }, data: { status: "failed", error: "The phone never confirmed the call." } });

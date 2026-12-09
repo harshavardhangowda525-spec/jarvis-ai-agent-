@@ -43,7 +43,7 @@ import { darwinFollowUpTool } from "./darwin/followup";
 import { darwinOutreachTool } from "./darwin/outreach";
 import { darwinMessageTool } from "./darwin/message";
 import { darwinMapTool } from "./darwin/map";
-import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, crmPlanCallsTool, callMeTool, computerTaskTool } from "./crm";
+import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, crmPlanCallsTool, computerTaskTool } from "./crm";
 import { callPersonTool, saveContactTool, personalCallsTool } from "./personal";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
 import { niosTool } from "./nios";
@@ -51,6 +51,7 @@ import { tradingReviewTool } from "./trading";
 import { businessIntelTool } from "./intel";
 import { mikeAnalyzeTool, mikeScanTool, mikeBacktestTool, mikeJournalTool, mikeAlertTool, mikeMarketSummaryTool, mikeChartTool } from "./mike";
 import { activityTool } from "./activity";
+import { razorpaySummaryTool, razorpayPaymentLinkTool, razorpayPayoutRequestTool, welcomeHomeTool } from "./business";
 import {
   robinLeadsTool, robinLeadTool, robinUpdateStageTool, robinSetPriorityTool, robinScheduleFollowUpTool, robinFollowUpsTool, robinCompleteFollowUpTool, robinNoteTool,
   robinLogInteractionTool, robinScheduleDemoTool, robinQuotationTool, robinAnalyticsTool, robinBriefingTool, robinReportTool,
@@ -109,7 +110,6 @@ const ALL_TOOLS: ToolDefinition[] = [
   crmUpdateTool as ToolDefinition,
   crmAddTool as ToolDefinition,
   crmPlanCallsTool as ToolDefinition,
-  callMeTool as ToolDefinition,
   computerTaskTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,
   callPersonTool as ToolDefinition,
@@ -129,6 +129,10 @@ const ALL_TOOLS: ToolDefinition[] = [
   mikeChartTool as ToolDefinition,
   tradingReviewTool as ToolDefinition,
   businessIntelTool as ToolDefinition,
+  razorpaySummaryTool as ToolDefinition,
+  razorpayPaymentLinkTool as ToolDefinition,
+  razorpayPayoutRequestTool as ToolDefinition,
+  welcomeHomeTool as ToolDefinition,
   // RUBIN (sales & CRM): its own tools only while Rubin is active; JARVIS can ask Rubin / open Rubin
   ...[robinLeadsTool, robinLeadTool, robinUpdateStageTool, robinSetPriorityTool, robinScheduleFollowUpTool, robinFollowUpsTool, robinCompleteFollowUpTool, robinNoteTool,
     robinLogInteractionTool, robinScheduleDemoTool, robinQuotationTool, robinAnalyticsTool, robinBriefingTool, robinReportTool,

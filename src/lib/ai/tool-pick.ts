@@ -10,6 +10,8 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(news|business (environment|intel)|intel|opportunit(y|ies)|briefing)\b/i, ["business_intel"]],
   [/\b(websites?|demos?|aston|landing page|site)\b/i, ["aston_demo", "website_project"]],
   [/\b(3d|friday|blender|model of)\b/i, ["friday_model"]],
+  [/\b(razorpay|payments?|paid|money|revenue|earn(ed|ings)?|made today|owes?|owed|payment links?|payouts?|pay (the |my )?(vendor|freelancer|supplier)|upi)\b/i, ["razorpay_summary", "razorpay_payment_link", "razorpay_payout_request"]],
+  [/\b(yesterday|catch me up|daddy'?s home|i'?m home|welcome home|what happened|report)\b/i, ["welcome_home_report"]],
   [/\b(nios|exams?|notices?|admission)\b/i, ["nios"]],
   [/\b(marketing plan|daily plan|today'?s plan|posts? plan)\b/i, ["daily_plan"]],
   [/\b(activity|what (did|have) you (do|done)|history|log)\b/i, ["activity"]],

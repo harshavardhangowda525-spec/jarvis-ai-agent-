@@ -7,6 +7,7 @@ import { useAgent } from "@/hooks/useAgent";
 import { useVoice, type SpeechStream } from "@/hooks/useVoice";
 import { Icon, Orb } from "./ui";
 import { getRunOn, rememberCloudTask } from "./store";
+import { isWakeCommand, wakeLaptop } from "@/lib/wake/client";
 
 const BARS = 13;
 
@@ -32,7 +33,18 @@ export function CallScreen() {
     onCloudTask: (t) => rememberCloudTask({ id: t.id, liveUrl: t.liveUrl, goal: lastAsk.current || "Cloud PC task", at: Date.now() }),
     onError: (msg) => { if (!voiceRef.current.muted) voiceRef.current.speak(msg); },
   });
-  sendRef.current = (t: string) => { const q = t.trim(); if (!q) return; lastAsk.current = q; void agent.send(q, { runOn: getRunOn() }); };
+  sendRef.current = (t: string) => {
+    const q = t.trim(); if (!q) return; lastAsk.current = q;
+    // "Jarvis, wake up — daddy's home": this phone wakes the laptop, then JARVIS reports yesterday
+    if (isWakeCommand(q)) {
+      void wakeLaptop().then((w) => {
+        if (!voiceRef.current.muted) voiceRef.current.speak(w.message);
+        void agent.send(`${q} — welcome me home: tell me what happened yesterday (welcome_home_report).`, { runOn: getRunOn() });
+      });
+      return;
+    }
+    void agent.send(q, { runOn: getRunOn() });
+  };
 
   // call timer
   useEffect(() => {

@@ -2005,3 +2005,68 @@ model PersonalCall {
 
   @@index([userId, status, createdAt])
 }
+
+/// Business autopilot: your on/off rules for JARVIS replying to email and Instagram DMs.
+model AutopilotSettings {
+  id        String   @id @default(cuid())
+  userId    String   @unique
+  /// { enabled, email, instagram, leads, meetings } — money & contracts always ask you
+  rules     Json
+  /// Gmail: only messages newer than this are considered
+  emailSince DateTime?
+  updatedAt DateTime @updatedAt
+  createdAt DateTime @default(now())
+}
+
+/// One thing the business autopilot handled or is holding for you: an email or
+/// Instagram DM reply (sent by itself, or a draft waiting for your OK) or a payout request.
+model AutopilotItem {
+  id           String    @id @default(cuid())
+  userId       String
+  /// email | instagram | payout
+  channel      String
+  /// auto_sent | pending | sent | rejected | failed | ignored
+  status       String
+  /// Gmail message id / Instagram message id / payout request id — never handled twice
+  sourceId     String
+  /// Gmail thread id / Instagram sender id (IGSID)
+  threadRef    String?
+  counterpart  String
+  subject      String?
+  incoming     String    @db.Text
+  reply        String?   @db.Text
+  /// why it was held for you (money, contract, booking…) or how it was classified
+  reason       String?
+  amount       Float?
+  meta         Json?
+  error        String?   @db.Text
+  decidedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@unique([userId, channel, sourceId])
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+/// Razorpay payments as they arrive (webhook), so the dashboard and the
+/// welcome-home report work even when the Razorpay API isn't reachable.
+model RazorpayEvent {
+  id          String   @id @default(cuid())
+  userId      String
+  /// Razorpay entity id (pay_… / plink_… / payout_…)
+  entityId    String
+  event       String
+  amount      Float
+  currency    String   @default("INR")
+  status      String
+  method      String?
+  contact     String?
+  email       String?
+  description String?
+  at          DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, entityId, event])
+  @@index([userId, at])
+}

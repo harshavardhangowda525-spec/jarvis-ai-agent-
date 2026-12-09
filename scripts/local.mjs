@@ -582,6 +582,20 @@ if (await waitFor(`${local}/login`, 120)) {
       for (const x of j?.data?.results ?? []) if (x.skipped === "gmail" && !rbWarned) { rbWarned = true; say("  [robin] A follow-up is coming up, but Gmail isn't connected — connect Google in JARVIS Settings for reminder emails."); break; }
     } catch { /* offline — next round */ } finally { rbTicking = false; }
   };
+  // Business autopilot: answer routine emails / draft the rest for your OK — every 2 minutes
+  let apTicking = false;
+  const autopilotTick = async () => {
+    if (apTicking) return;
+    apTicking = true;
+    try {
+      const r = await fetch(`${local}/api/cron/autopilot`, { headers: { Authorization: `Bearer ${cronSecret}` }, signal: AbortSignal.timeout(130_000) });
+      const j = await r.json().catch(() => ({}));
+      for (const x of j?.data?.results ?? []) {
+        if (x.autoSent) say(`  [autopilot] Replied to ${x.autoSent} email${x.autoSent === 1 ? "" : "s"} by itself.`);
+        if (x.drafted) say(`  [autopilot] ${x.drafted} email repl${x.drafted === 1 ? "y is" : "ies are"} waiting for your OK (Conversations).`);
+      }
+    } catch { /* offline — next round */ } finally { apTicking = false; }
+  };
   // JARVIS phone calls, iPhone mode: email the spare iPhone what's due (its Shortcut calls you) — every minute
   let phTicking = false;
   const phoneTick = async () => {
@@ -652,13 +666,15 @@ if (await waitFor(`${local}/login`, 120)) {
   setTimeout(jobsTick, 30_000);
   setInterval(jobsTick, 60_000);
   setTimeout(robinTick, 45_000);
-  setInterval(robinTick, 60_000);
-  setTimeout(phoneTick, 50_000);
-  setInterval(phoneTick, 60_000);
+  setInterval(robinTick, 5 * 60_000);
+  setTimeout(autopilotTick, 75_000);
+  setInterval(autopilotTick, 120_000);
+  // JARVIS phoning you is off by default — the phone check only runs with JARVIS_CALLS=on
+  if (/^(1|on|true|yes)$/i.test(String(appEnv.JARVIS_CALLS ?? ""))) { setTimeout(phoneTick, 50_000); setInterval(phoneTick, 60_000); }
   setTimeout(crmTick, 55_000);
-  setInterval(crmTick, 60_000);
+  setInterval(crmTick, 10 * 60_000);
   setTimeout(mikeTick, 90_000);
-  setInterval(mikeTick, 5 * 60_000);
+  setInterval(mikeTick, 15 * 60_000);
   setTimeout(evDaily, 120_000);
   setInterval(evDaily, 5 * 60_000);
   if (!process.argv.includes("--no-open")) {

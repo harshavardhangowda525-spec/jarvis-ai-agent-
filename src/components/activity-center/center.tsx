@@ -20,7 +20,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "nume
 
 function Card({ it, onDecide, busy }: { it: CenterItem; onDecide: (it: CenterItem, d: Decision, note?: string) => void; busy: boolean }) {
   const [mode, setMode] = useState<null | "revise" | "reject">(null);
-  const [note, setNote] = useState(it.kind === "darwin_message" ? it.preview?.find((p) => p.label === "Message")?.text ?? "" : "");
+  const [note, setNote] = useState(it.kind === "darwin_message" ? it.preview?.find((p) => p.label === "Message")?.text ?? "" : it.kind === "autopilot" ? (it.preview?.find((p) => p.label === "Reply")?.text ?? "").replace(/^\(no draft.*\)$/, "") : "");
   const a = agentOf(it.agent);
   return (
     <article className="ac-card om-glass om-fade-in" style={{ ["--ac" as string]: a?.color ?? "#5fe1ff" }}>
@@ -39,8 +39,8 @@ function Card({ it, onDecide, busy }: { it: CenterItem; onDecide: (it: CenterIte
       </dl>
       {it.preview?.length ? <div className="ac-preview">{it.preview.map((p, i) => <div key={i}><span>{p.label}</span><pre>{p.text}</pre></div>)}</div> : null}
       {mode && (
-        <textarea className="om-input ac-note" value={note} onChange={(e) => setNote(e.target.value)} rows={mode === "revise" && it.kind === "darwin_message" ? 6 : 3}
-          placeholder={mode === "revise" ? (it.kind === "darwin_message" ? "The message as it should be sent" : "What should change?") : "Why (optional — guides the next version)"} aria-label="Note" />
+        <textarea className="om-input ac-note" value={note} onChange={(e) => setNote(e.target.value)} rows={mode === "revise" && (it.kind === "darwin_message" || it.kind === "autopilot") ? 6 : 3}
+          placeholder={mode === "revise" ? (it.kind === "darwin_message" || it.kind === "autopilot" ? "The message as it should be sent" : "What should change?") : "Why (optional — guides the next version)"} aria-label="Note" />
       )}
       <div className="ac-actions">
         {(it.links ?? []).map((l) => <Link key={l.url} className="om-btn sm" href={l.url}>{l.label}</Link>)}
@@ -48,7 +48,7 @@ function Card({ it, onDecide, busy }: { it: CenterItem; onDecide: (it: CenterIte
         {mode ? (
           <>
             <button className="om-btn sm" onClick={() => setMode(null)} disabled={busy}>Back</button>
-            <button className={`om-btn sm ${mode === "reject" ? "bad" : "good"}`} disabled={busy || (mode === "revise" && note.trim().length < 3)} onClick={() => onDecide(it, mode, note)}>{mode === "reject" ? "Confirm reject" : it.kind === "darwin_message" ? "Save revision" : "Approve with changes"}</button>
+            <button className={`om-btn sm ${mode === "reject" ? "bad" : "good"}`} disabled={busy || (mode === "revise" && note.trim().length < 3)} onClick={() => onDecide(it, mode, note)}>{mode === "reject" ? "Confirm reject" : it.kind === "darwin_message" || it.kind === "autopilot" ? "Save revision" : "Approve with changes"}</button>
           </>
         ) : it.actions.map((d) => (
           <button key={d} className={`om-btn sm ${d === "approve" ? "good primary" : d === "reject" ? "bad" : ""}`} disabled={busy}

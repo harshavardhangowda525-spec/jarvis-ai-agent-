@@ -27,7 +27,8 @@
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate && node scripts/copy-vision-assets.mjs",
-    "set-key": "node scripts/set-key.mjs"
+    "set-key": "node scripts/set-key.mjs",
+    "wake": "node scripts/wake.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",

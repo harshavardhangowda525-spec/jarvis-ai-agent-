@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useAgent, type ChatMessage } from "@/hooks/useAgent";
 import { Icon, Orb } from "./ui";
+import { isWakeCommand, wakeLaptop } from "@/lib/wake/client";
 import { getConversation, getRunOn, rememberCloudTask, setConversation as saveConversation, setRunOn as saveRunOn, type RunOn } from "./store";
 
 const RUN_ON: { v: RunOn; label: string }[] = [{ v: "auto", label: "Auto" }, { v: "cloud", label: "Cloud PC" }, { v: "laptop", label: "My laptop" }];
@@ -12,6 +13,7 @@ const RUN_ON: { v: RunOn; label: string }[] = [{ v: "auto", label: "Auto" }, { v
 export function ChatScreen({ initial = "" }: { initial?: string }) {
   const [text, setText] = useState(initial);
   const [runOn, setRunOnState] = useState<RunOn>("auto");
+  const [wakeNote, setWakeNote] = useState<string | null>(null);
   const lastAsk = useRef("");
   const scroller = useRef<HTMLDivElement>(null);
   const agent = useAgent({
@@ -40,6 +42,14 @@ export function ChatScreen({ initial = "" }: { initial?: string }) {
     if (!t || streaming) return;
     lastAsk.current = t;
     setText("");
+    if (isWakeCommand(t)) {
+      setWakeNote("Waking your laptop…");
+      void wakeLaptop().then((w) => {
+        setWakeNote(w.message);
+        void send(`${t} — welcome me home: tell me what happened yesterday (welcome_home_report).`, { runOn });
+      });
+      return;
+    }
     void send(t, { runOn });
   };
   const pickRunOn = (v: RunOn) => { setRunOnState(v); saveRunOn(v); };
@@ -53,7 +63,7 @@ export function ChatScreen({ initial = "" }: { initial?: string }) {
         <Orb size={38} mood={streaming ? "think" : "idle"} />
         <span style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
           <h1 className="m-h" style={{ fontWeight: 800, fontSize: 17, letterSpacing: ".06em" }}>JARVIS</h1>
-          <span style={{ fontSize: 12, color: "var(--m-dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{working ?? "online"}</span>
+          <span style={{ fontSize: 12, color: "var(--m-dim)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{working ?? wakeNote ?? "online"}</span>
         </span>
         <button type="button" onClick={newChat} aria-label="New chat" className="m-icon-btn"><Icon name="plus" size={19} /></button>
         <Link href="/m/call" aria-label="Call JARVIS" className="m-icon-btn"><Icon name="mic" size={19} /></Link>

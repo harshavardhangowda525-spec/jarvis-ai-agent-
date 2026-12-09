@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const schema = z.object({
-  kind: z.enum(["job", "darwin_message", "ev_daily", "proposal", "failed_job", "review"]),
+  kind: z.enum(["job", "darwin_message", "ev_daily", "proposal", "failed_job", "review", "autopilot"]),
   id: z.string().min(1).max(60),
   decision: z.enum(["approve", "reject", "revise", "retry", "reviewed"]),
   note: z.string().max(6000).optional(),

@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -30,6 +31,9 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.InetAddress;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -81,6 +85,7 @@ public class MainActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, true); // the cloud PC's live view is an iframe
 
+        web.addJavascriptInterface(new JarvisNative(), "JarvisNative");
         web.setWebViewClient(new JarvisClient());
         web.setWebChromeClient(new JarvisChrome());
         web.setDownloadListener((url, ua, cd, mime, len) -> openOutside(Uri.parse(url)));
@@ -89,6 +94,35 @@ public class MainActivity extends Activity {
             web.restoreState(savedInstanceState);
         } else {
             web.loadUrl(startUrl());
+        }
+    }
+
+    /**
+     * "Jarvis, wake up — daddy's home": the page asks the phone to send the
+     * Wake-on-LAN magic packet on the home Wi-Fi (a server can't reach a
+     * sleeping laptop). Only ever sends that one UDP broadcast.
+     */
+    private static final class JarvisNative {
+        @JavascriptInterface
+        public String wakeLan(String mac, String broadcast) {
+            String hex = mac == null ? "" : mac.replaceAll("[^0-9A-Fa-f]", "");
+            if (hex.length() != 12) return "bad MAC address";
+            byte[] m = new byte[6];
+            for (int i = 0; i < 6; i++) m[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+            byte[] packet = new byte[102];
+            for (int i = 0; i < 6; i++) packet[i] = (byte) 0xff;
+            for (int i = 0; i < 16; i++) System.arraycopy(m, 0, packet, 6 + i * 6, 6);
+            String addr = broadcast != null && broadcast.matches("^[0-9.]{7,15}$") ? broadcast : "255.255.255.255";
+            try (DatagramSocket socket = new DatagramSocket()) {
+                socket.setBroadcast(true);
+                InetAddress target = InetAddress.getByName(addr);
+                for (int port : new int[] {9, 7}) {
+                    for (int k = 0; k < 3; k++) socket.send(new DatagramPacket(packet, packet.length, target, port));
+                }
+                return "ok";
+            } catch (Exception e) {
+                return e.getMessage() == null ? "send failed" : e.getMessage();
+            }
         }
     }
 
