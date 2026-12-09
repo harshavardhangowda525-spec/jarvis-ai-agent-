@@ -96,6 +96,12 @@ export function orderScript(o: { ownerName: string; toName?: string | null; orde
   ].join("\n");
 }
 
+/** Names from Sarvam's "Agent variables '{'task', 'x'}' not found" error. Pure (tested). */
+export function unknownVariables(details: string | null | undefined): string[] {
+  const m = /Agent variables '\{(.+?)\}' not found/i.exec(String(details ?? ""));
+  return m ? [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]) : [];
+}
+
 /** Place a call now. Returns the call record. */
 export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; order?: Order | null }) {
   const cfg = callsConfigured();
@@ -127,16 +133,26 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
     user_config: { user_phone_number: to },
     ...(base ? { webhook_config: { url: `${base}/api/webhooks/sarvam-call?c=${call.id}&t=${token}`, metadata: { call_id: call.id } } } : {}),
   };
+  const url = `${API}/orgs/${encodeURIComponent(v("SARVAM_ORG_ID"))}/workspaces/${encodeURIComponent(v("SARVAM_WORKSPACE_ID"))}/outbounds`;
+  const send = () => fetch(url, { method: "POST", headers: { "X-API-Key": agentKey(), "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
   let res: Response;
+  let j: { attempt_id?: string; error?: { message?: string; data?: { details?: string } }; detail?: unknown } = {};
   try {
-    res = await fetch(`${API}/orgs/${encodeURIComponent(v("SARVAM_ORG_ID"))}/workspaces/${encodeURIComponent(v("SARVAM_WORKSPACE_ID"))}/outbounds`, {
-      method: "POST", headers: { "X-API-Key": agentKey(), "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
-    });
+    res = await send();
+    j = (await res.json().catch(() => ({}))) as typeof j;
+    // Sarvam refuses variables your agent doesn't define — drop exactly those and try once more
+    const unknown = res.status === 422 ? unknownVariables(j.error?.data?.details) : [];
+    if (unknown.length) {
+      const vars = body.app_config.agent_variables as Record<string, unknown>;
+      for (const k of unknown) delete vars[k];
+      if (!Object.keys(vars).length) delete (body.app_config as { agent_variables?: unknown }).agent_variables;
+      res = await send();
+      j = (await res.json().catch(() => ({}))) as typeof j;
+    }
   } catch {
     await db().agentCall.update({ where: { id: call.id }, data: { status: "failed", failure: "Sarvam was unreachable.", finishedAt: new Date() } });
     throw new CallError("I couldn't reach Sarvam to place the call — check the internet connection.");
   }
-  const j = (await res.json().catch(() => ({}))) as { attempt_id?: string; error?: { message?: string; data?: { details?: string } }; detail?: unknown };
   if (!res.ok || !j.attempt_id) {
     const why = j.error?.data?.details || j.error?.message || `HTTP ${res.status}`;
     await db().agentCall.update({ where: { id: call.id }, data: { status: "failed", failure: String(why).slice(0, 300), finishedAt: new Date() } });

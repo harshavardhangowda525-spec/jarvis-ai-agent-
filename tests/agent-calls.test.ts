@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeAll } from "vitest";
 vi.mock("server-only", () => ({}));
-import { e164, opener, callsConfigured, orderOpener, orderScript, spokenNumber } from "@/lib/calls/sarvam-agent";
+import { e164, opener, callsConfigured, orderOpener, orderScript, spokenNumber, unknownVariables } from "@/lib/calls/sarvam-agent";
 
 describe("phone numbers", () => {
   it("cleans what people type", () => {
@@ -54,4 +54,11 @@ describe("ordering script", () => {
     expect(orderScript({ ownerName: "Harsha", order, payTo: null })).toMatch(/tell me your UPI ID/);
   });
   it("reads numbers digit by digit", () => expect(spokenNumber("+916360471652")).toBe("6 3 6 0 4, 7 1 6 5 2"));
+});
+
+describe("Sarvam variables the agent doesn't have", () => {
+  it("reads the names out of Sarvam's error", () => {
+    expect(unknownVariables("Agent variables '{'task', 'order_item', 'call_kind'}' not found in agent variables of app 'Jarvis-x'")).toEqual(["task", "order_item", "call_kind"]);
+    expect(unknownVariables("something else")).toEqual([]);
+  });
 });
