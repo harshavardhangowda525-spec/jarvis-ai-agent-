@@ -18,7 +18,9 @@ import { hands as sharedHands } from "./worker.mjs";
 /** "Jarvis open up" and friends. Pure (tested). */
 export const isOpenUp = (t) => /\b(open\s*(it\s*)?up|open (the |your )?(dashboard|console|command cent(er|re))|show (me )?(the |your )?dashboard)\b/i.test(t);
 /** What you said, without the wake word. Pure (tested). */
-export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?jarvis\b[\s,.!:-]*/i, "").trim();
+export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?(jarvis|orb)\b[\s,.!:-]*/i, "").trim();
+/** What the orb says when you call it ("Orb"). ORB_GREETING overrides it. */
+export const greeting = (env = process.env) => String(env.ORB_GREETING || "").trim() || "Yes boss, what can I do for you?";
 /** A spoken answer, short enough for a subtitle. Pure (tested). */
 export const subtitle = (t, max = 240) => { const s = String(t || "").replace(/[*_`#>]+/g, "").replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
 
@@ -37,7 +39,7 @@ export class CornerOrb {
     this.h.cmd("orb-on");
     this.active = true;
     this.set("idle");
-    log.info("[orb] JARVIS is in the corner — say \"Jarvis …\" or click the orb. \"Jarvis, open up\" opens the dashboard.");
+    log.info("[orb] JARVIS is in the corner — say \"Jarvis …\" or \"Orb\", or click the orb. \"Jarvis, open up\" opens the dashboard.");
     return true;
   }
 
@@ -57,6 +59,7 @@ export class CornerOrb {
     }
     if (ev === "orb-click") { if (this.pending) return; this.h.cmd("stopplay"); this.h.cmd("listen"); return; }
     if (ev === "wake") { if (this.pending || this.steps.length) return; this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening…", wave: "1" }); this.idleSoon(10_000); return; }
+    if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
     if (ev === "openup" || ev === "orb-open") return this.openUp();
     if (ev === "orb-btn") return this.button(a[0]);
@@ -91,6 +94,21 @@ export class CornerOrb {
       if (file) { await this.h.play(file); fs.rm(file, { force: true }, () => {}); }
     } catch (e) { log.warn(`[orb] voice: ${e.message}`); }
     if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(4500); }
+  }
+
+  /** "Orb": the orb comes up, asks what you need (out loud), then listens for your command. */
+  async summon() {
+    if (this.pending || this.steps.length || this.busy) return;
+    this.h.cmd("stopplay");
+    const text = greeting(this.env);
+    this.set("speaking", { mode: "speaking", tag: "VOICE", text, wave: "1" });
+    try {
+      // the greeting is made once and reused, so the orb answers straight away
+      if (!this.greetFile || !fs.existsSync(this.greetFile)) this.greetFile = await this.tts(text);
+      if (this.greetFile) await this.h.play(this.greetFile);
+    } catch (e) { log.warn(`[orb] voice: ${e.message}`); }
+    // listen only after it finished talking, so it doesn't hear itself
+    this.h.cmd("listen");
   }
 
   /** "Jarvis, open up": the orb flies to the centre and the dashboard opens full-size. */

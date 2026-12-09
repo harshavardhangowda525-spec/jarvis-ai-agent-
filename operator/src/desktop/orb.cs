@@ -386,7 +386,7 @@ public static class Voice {
  */
 public static class Ears {
   static SpeechRecognitionEngine eng;
-  static Grammar gOpen, gWake, gCmd, gDict;
+  static Grammar gOpen, gWake, gCmd, gDict, gSummon;
   static System.Threading.Timer timeout;
   public static volatile bool Muted = false;
   public static double Level = 0;
@@ -408,7 +408,11 @@ public static class Ears {
       GrammarBuilder cb = new GrammarBuilder(new Choices("jarvis", "hey jarvis")); cb.AppendWildcard();
       gCmd = new Grammar(cb); gCmd.Name = "cmd";
       gDict = new DictationGrammar(); gDict.Name = "dict"; gDict.Enabled = false;
-      eng.LoadGrammar(gOpen); eng.LoadGrammar(gWake); eng.LoadGrammar(gCmd); eng.LoadGrammar(gDict);
+      // "Orb": the orb comes up, asks what you need, then listens. "Orb, <anything>" works like "Jarvis, <anything>".
+      gSummon = new Grammar(new GrammarBuilder(new Choices("orb", "hey orb", "okay orb", "jarvis orb", "orb come up", "come up orb"))); gSummon.Name = "summon";
+      GrammarBuilder ob = new GrammarBuilder(new Choices("orb", "hey orb")); ob.AppendWildcard();
+      Grammar gOrbCmd = new Grammar(ob); gOrbCmd.Name = "cmd";
+      eng.LoadGrammar(gOpen); eng.LoadGrammar(gWake); eng.LoadGrammar(gCmd); eng.LoadGrammar(gDict); eng.LoadGrammar(gSummon); eng.LoadGrammar(gOrbCmd);
       eng.SpeechRecognized += OnHeard;
       eng.AudioLevelUpdated += delegate (object s, AudioLevelUpdatedEventArgs e) { Level = Math.Min(1.0, e.AudioLevel / 60.0); };
       eng.RecognizeAsync(RecognizeMode.Multiple);
@@ -432,6 +436,7 @@ public static class Ears {
     float conf = e.Result.Confidence;
     if (g == "open" && conf >= 0.55f) { waiting = false; JvOverlay.Emit("openup"); return; }
     if (g == "wake" && conf >= 0.6f) { Listen(); return; }
+    if (g == "summon" && conf >= 0.7f && !waiting) { JvOverlay.Emit("summon"); return; }
     if (g == "cmd" && conf >= 0.5f && e.Result.Words.Count > 1) { Send(e.Result); return; }
     if (g == "dict" && waiting) { waiting = false; try { gDict.Enabled = false; } catch (Exception) { } Send(e.Result); }
   }

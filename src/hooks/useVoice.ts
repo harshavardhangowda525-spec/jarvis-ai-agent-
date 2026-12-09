@@ -92,7 +92,7 @@ interface UseVoiceOptions {
 // voice, `female` biases the fallback search.
 const BROWSER_VOICE: Record<VoiceProfile, { rate: number; pitch: number; match: RegExp; female: boolean }> = {
   // Calm, authoritative British male.
-  jarvis: { rate: 1.0, pitch: 0.9, match: /daniel|arthur|google uk english male|ryan|george/i, female: false },
+  jarvis: { rate: 1.12, pitch: 0.9, match: /daniel|arthur|google uk english male|ryan|george/i, female: false },
   // Bright, energetic — a lively female voice for the marketing agent.
   ev: { rate: 1.08, pitch: 1.12, match: /aria|jenny|samantha|google us english|libby|sonia|zira/i, female: true },
   // Warm, friendly male — like a sharp buddy. Natural pace, a touch lower than

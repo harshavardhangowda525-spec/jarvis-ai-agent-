@@ -28,6 +28,29 @@ describe("corner orb: words", () => {
   });
 });
 
+describe("corner orb: \"Orb\"", () => {
+  it("comes up, asks what you need out loud, then listens — and reuses the greeting", async () => {
+    const f = fakeHands();
+    let tts = 0;
+    const fetchImpl = vi.fn(async (url: string) => {
+      if (url.endsWith("/api/voice/tts")) { tts++; return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } }); }
+      return new Response("{}", { status: 404 });
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.start();
+    f.emit("summon");
+    for (let i = 0; i < 20 && !f.cmds.some((c) => c[0] === "listen"); i++) await tick();
+    expect(f.cards.some((c) => c.mode === "speaking" && c.text === "Yes boss, what can I do for you?")).toBe(true);
+    expect(f.h.play).toHaveBeenCalledTimes(1);
+    const playAt = f.cmds.findIndex((c) => c[0] === "listen");
+    expect(playAt).toBeGreaterThan(-1);
+    f.emit("summon");
+    for (let i = 0; i < 20 && f.h.play.mock.calls.length < 2; i++) await tick();
+    expect(tts).toBe(1);
+    expect(command("Orb, open Spotify")).toBe("open Spotify");
+  });
+});
+
 describe("corner orb: talking to JARVIS", () => {
   it("hears, asks JARVIS (laptop key), shows the subtitle and speaks the answer", async () => {
     const f = fakeHands();

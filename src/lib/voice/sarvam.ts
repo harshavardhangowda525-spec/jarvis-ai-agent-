@@ -39,7 +39,8 @@ async function ttsOnce(text: string, lang: "en" | "hi" | "kn" | undefined, fetch
   const body: Record<string, unknown> = { text, target_language_code: sarvamLang(lang) };
   const model = process.env.SARVAM_TTS_MODEL?.trim();
   const speaker = process.env.SARVAM_SPEAKER?.trim();
-  const pace = Number(process.env.SARVAM_PACE);
+  // a brisk default pace; SARVAM_PACE (0.5–2) overrides it
+  const pace = Number(process.env.SARVAM_PACE) || 1.15;
   if (model) body.model = model;
   if (speaker) body.speaker = speaker;
   if (pace >= 0.5 && pace <= 2) body.pace = pace;
