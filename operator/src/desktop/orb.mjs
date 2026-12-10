@@ -94,7 +94,8 @@ export class CornerOrb {
       this.speech = a[0] === "on";
       if (!this.speech) {
         log.warn(`[orb] Windows speech recognition is off (${a[1] || "unknown"}) — "Jarvis…" by voice needs it; clicking the orb still works (JARVIS's own speech-to-text).`);
-        this.set("idle", { mode: "speaking", tag: "SETUP", text: `Click me and talk — I'll hear you. (For hands-free "Jarvis", Windows needs its English speech pack: ${a[1] || "speech recognition is missing"}.)` });
+        const why = a[1] === "no-recognizer" ? "double-click fix-voice.cmd in the JARVIS folder once (it adds Windows' English speech pack), then restart me" : `Windows speech recognition failed: ${a[1] || "unknown"}`;
+        this.set("idle", { mode: "speaking", tag: "SETUP", text: `To hear "Jarvis" hands-free all the time, ${why}. Till then, click me and talk.` });
         this.idleSoon(15_000);
       }
       return;

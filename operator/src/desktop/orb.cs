@@ -567,7 +567,7 @@ public static class Ears {
         if (ri.Culture.Name == "en-IN" || ri.Culture.Name == "en-US") { pick = ri; break; }
         if (pick == null && ri.Culture.TwoLetterISOLanguageName == "en") pick = ri;
       }
-      if (pick == null) { JvOverlay.Emit("speech\toff\tWindows has no English speech recognizer installed (Settings > Time & Language > Speech)"); return; }
+      if (pick == null) { JvOverlay.Emit("speech\toff\tno-recognizer"); return; }
       eng = new SpeechRecognitionEngine(pick);
       eng.SetInputToDefaultAudioDevice();
       gOpen = new Grammar(new GrammarBuilder(new Choices("jarvis open up", "jarvis open the dashboard", "jarvis show the dashboard", "hey jarvis open up", "open up jarvis", "jarvis wake up", "hey jarvis wake up", "wake up jarvis", "jarvis wake up daddy's home", "jarvis wake up i'm home")));
