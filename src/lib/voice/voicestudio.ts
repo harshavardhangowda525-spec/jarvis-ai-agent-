@@ -1,0 +1,43 @@
+import "server-only";
+
+/**
+ * VoiceStudio (github.com/debpalash/VoiceStudio, its own app on this laptop) as JARVIS's voice.
+ * It's not copied in — it runs beside JARVIS and JARVIS asks its local, OpenAI-style speech API
+ * for each line. The voice is one you clone or design in VoiceStudio (VOICESTUDIO_VOICE = its name or id).
+ *   VOICESTUDIO_URL=http://localhost:3900   VOICESTUDIO_VOICE=Jarvis   (VOICESTUDIO_MODEL, VOICESTUDIO_API_KEY optional)
+ */
+export function voiceStudioConfig(env: Record<string, string | undefined> = process.env) {
+  const voice = env.VOICESTUDIO_VOICE?.trim();
+  if (!voice) return null;
+  return {
+    url: (env.VOICESTUDIO_URL?.trim() || "http://localhost:3900").replace(/\/+$/, ""),
+    voice, model: env.VOICESTUDIO_MODEL?.trim() || "omnivoice", key: env.VOICESTUDIO_API_KEY?.trim() || "",
+  };
+}
+export const voiceStudioAvailable = () => !!voiceStudioConfig();
+
+/** The request VoiceStudio wants for one line (WAV back). Pure (tested). */
+export function voiceStudioRequest(c: NonNullable<ReturnType<typeof voiceStudioConfig>>, text: string) {
+  return {
+    url: `${c.url}/v1/audio/speech`,
+    init: {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(c.key ? { Authorization: `Bearer ${c.key}` } : {}) },
+      body: JSON.stringify({ model: c.model, voice: c.voice, input: text, response_format: "wav" }),
+    } satisfies RequestInit,
+  };
+}
+
+export async function voiceStudioTts(text: string): Promise<Buffer> {
+  const c = voiceStudioConfig();
+  if (!c) throw new Error("VoiceStudio isn't set up (VOICESTUDIO_VOICE).");
+  const r = voiceStudioRequest(c, text);
+  let res: Response;
+  try { res = await fetch(r.url, { ...r.init, signal: AbortSignal.timeout(Number(process.env.VOICESTUDIO_TIMEOUT_MS) || 30_000) }); }
+  catch (e) { throw new Error(`VoiceStudio isn't answering at ${c.url} — is the app open? (${(e as Error).message})`); }
+  if (!res.ok) {
+    const j = await res.json().catch(() => null) as { error?: { message?: string } } | null;
+    throw new Error(`VoiceStudio said ${res.status}: ${j?.error?.message ?? "error"}`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}

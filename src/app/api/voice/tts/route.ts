@@ -9,6 +9,7 @@ import { fail, handleError, rateLimit } from "@/lib/api";
 import { robinVoiceFor } from "@/lib/robin/voice";
 import { kokoroAvailable, localTts, localVoiceAvailable, scriptLang } from "@/lib/voice/local-tts";
 import { sarvamAvailable, sarvamTts } from "@/lib/voice/sarvam";
+import { voiceStudioAvailable, voiceStudioTts } from "@/lib/voice/voicestudio";
 
 // short lines repeat a lot (fillers, "Hello? Can you hear me?") — keep the last few ready
 const cache = new Map<string, Buffer>();
@@ -32,6 +33,17 @@ export async function POST(req: NextRequest) {
     const provider = getVoiceProvider();
     const l = lang ?? scriptLang(text);
 
+    // JARVIS's voice from VoiceStudio (its own app on this laptop, the voice you cloned/designed there).
+    // If it's closed or slow, the voices below take over, so JARVIS never goes silent.
+    if ((!agent || agent === "jarvis") && voiceStudioAvailable()) {
+      const key = `voicestudio|${text}`;
+      let wav = cache.get(key);
+      if (!wav) {
+        try { wav = await voiceStudioTts(text); if (text.length <= 80) remember(key, wav); }
+        catch (e) { console.warn("[tts] VoiceStudio:", (e as Error).message, "— using the backup voice"); }
+      }
+      if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": "voicestudio" } });
+    }
     // JARVIS speaking English on this PC: the American voice you picked (Kokoro "Michael"), kept loaded in memory
     if (l === "en" && (!agent || agent === "jarvis") && kokoroAvailable()) {
       const key = `kokoro|${text}`;
