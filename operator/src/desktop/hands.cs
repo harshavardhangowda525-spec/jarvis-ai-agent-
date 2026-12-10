@@ -101,10 +101,15 @@ public static class JvOverlay {
   static JvPill pill; static JvGlass[] edges; static double target = 0, level = 0; static int tick = 0; static bool framesOnly = false;
   static readonly object outLock = new object();
 
+  static string Flat(Exception ex) { if (ex == null) return "unknown"; string st = ex.StackTrace ?? ""; int nl = st.IndexOf('\n'); return (ex.GetType().Name + ": " + ex.Message + " @ " + (nl > 0 ? st.Substring(0, nl) : st)).Replace("\t", " ").Replace("\r", " ").Replace("\n", " "); }
   public static void Emit(string line) { lock (outLock) { Console.Out.WriteLine(line); Console.Out.Flush(); } }
 
   public static void Run() {
     try { SetProcessDPIAware(); } catch (Exception) { }
+    // an error drawing the orb / a card is reported to JARVIS's window and skipped — never a Windows error box that closes everything
+    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+    Application.ThreadException += delegate (object s, ThreadExceptionEventArgs e) { Emit("error\t" + Flat(e.Exception)); };
+    AppDomain.CurrentDomain.UnhandledException += delegate (object s, UnhandledExceptionEventArgs e) { Emit("error\t" + Flat(e.ExceptionObject as Exception)); };
     Application.EnableVisualStyles();
     pill = new JvPill();
     pill.Stop.Click += delegate { Emit("stop"); };

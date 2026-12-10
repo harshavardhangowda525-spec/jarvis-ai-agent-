@@ -76,6 +76,7 @@ public static class JvOrb {
   static List<KeyValuePair<RectangleF, string>> hits = new List<KeyValuePair<RectangleF, string>>();
   static bool cWave = false;
   static int cardX, cardY, cardW = 360, cardH = 10;
+  const int CARD_MAX = 900;
 
   static Color StateColor(string s) {
     if (s == "listening") return Color.FromArgb(52, 211, 153);
@@ -192,9 +193,11 @@ public static class JvOrb {
     cardAlpha += (ca - cardAlpha) * 0.2;
     if (cardAlpha < 0.02) { if (CardWin.Visible) CardWin.Hide(); return; }
     if (!CardWin.Visible) CardWin.Show();
-    using (Bitmap bmp = new Bitmap(cardW, 600, PixelFormat.Format32bppArgb)) {
+    using (Bitmap bmp = new Bitmap(cardW, CARD_MAX, PixelFormat.Format32bppArgb)) {
       using (Graphics gr = Graphics.FromImage(bmp)) { gr.SmoothingMode = SmoothingMode.AntiAlias; gr.TextRenderingHint = TextRenderingHint.ClearTypeGridFit; cardH = DrawCard(gr, t); }
-      using (Bitmap cut = bmp.Clone(new Rectangle(0, 0, cardW, Math.Max(20, cardH)), PixelFormat.Format32bppArgb)) {
+      // never cut outside the canvas (a tall pop-up used to crash the orb here)
+      cardH = Math.Max(20, Math.Min(CARD_MAX, cardH));
+      using (Bitmap cut = bmp.Clone(new Rectangle(0, 0, cardW, cardH), PixelFormat.Format32bppArgb)) {
         if (cardAlpha < 0.98) FadeBitmap(cut, cardAlpha);
         cardX = (int)(cx - size / 2 - 26 - cardW); cardY = (int)(cy + size / 2 + 12 - cardH);
         CardWin.Push(cut, cardX + (int)((1 - cardAlpha) * 18), cardY);
@@ -276,7 +279,7 @@ public static class JvOrb {
     using (Font fH = new Font("Segoe UI", 7.2f, FontStyle.Bold)) using (Font fT = new Font("Segoe UI Light", 11f)) using (Font fS = new Font("Segoe UI", 9f)) using (Font fM = new Font("Segoe UI", 8f)) using (Font fB = new Font("Segoe UI", 8.5f, FontStyle.Bold)) {
       float h = 14 + 18;
       if (cMeta != "") h += g.MeasureString(cMeta, fM, (int)inner).Height + 4;
-      if (cTitle != "") h += g.MeasureString(cTitle, fS, (int)inner).Height + 6;
+      if (cTitle != "") using (Font fP0 = new Font("Segoe UI Semibold", pop ? 11f : 9f)) h += g.MeasureString(cTitle, pop ? fP0 : fS, (int)inner).Height + 6;
       foreach (string[] r in cRows) h += g.MeasureString(r[1], fS, (int)(inner - 78)).Height + 5;
       if (cRows.Count > 0) h += 6;
       foreach (string it in cItems) h += g.MeasureString(it, fS, (int)(inner - 18)).Height + 4;

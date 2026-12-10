@@ -99,7 +99,7 @@ export function createOverlay({ onStop = () => {}, platform = process.platform, 
       }
     });
     p.stderr.on("data", (d) => log.warn(`[hands] ${String(d).trim().slice(0, 200)}`));
-    p.on("exit", () => { p = null; for (const r of waiting.values()) r(false); waiting.clear(); for (const r of shots.values()) r({ ok: false, error: "the overlay closed" }); shots.clear(); for (const r of ops.values()) r({ ok: false, error: "JARVIS's hands closed" }); ops.clear(); });
+    p.on("exit", (code) => { p = null; for (const f of listeners) { try { f("helper-exit", [String(code ?? "")]); } catch { /* fine */ } } for (const r of waiting.values()) r(false); waiting.clear(); for (const r of shots.values()) r({ ok: false, error: "the overlay closed" }); shots.clear(); for (const r of ops.values()) r({ ok: false, error: "JARVIS's hands closed" }); ops.clear(); });
     return p;
   };
   const send = (...parts) => { const q = start(); if (q) q.stdin.write(overlayLine(...parts)); };

@@ -82,6 +82,22 @@ export function AppShell({
   // (each follow-up/demo is emailed once; the server decides what's due)
   // smooth on any laptop: decide lite / full rendering once
   useEffect(() => { initPerfMode(); }, []);
+  // tell the laptop's orb the dashboard is open and on screen, so it stops listening (the dashboard has its own mic)
+  useEffect(() => {
+    const send = (action: "beat" | "away") => {
+      const body = JSON.stringify({ action });
+      if (action === "away" && navigator.sendBeacon) { navigator.sendBeacon("/api/desktop/presence", new Blob([body], { type: "application/json" })); return; }
+      void fetch("/api/desktop/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
+    };
+    const tick = () => send(document.visibilityState === "visible" ? "beat" : "away");
+    tick();
+    const id = setInterval(tick, 10_000);
+    const onVis = () => tick();
+    const onHide = () => send("away");
+    document.addEventListener("visibilitychange", onVis);
+    window.addEventListener("pagehide", onHide);
+    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("pagehide", onHide); send("away"); };
+  }, []);
   useEffect(() => {
     const check = () => { void fetch("/api/robin/reminders", { method: "POST" }).catch(() => {}); };
     const first = setTimeout(check, 20_000);

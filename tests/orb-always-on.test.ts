@@ -201,3 +201,42 @@ describe("orb: only your voice", () => {
     expect(orb.enrolling).toBeNull();
   });
 });
+
+describe("orb: quiet while the dashboard is open", () => {
+  it("dashboard presence expires", async () => {
+    const { dashboardBeat, dashboardOpen, dashboardAway } = await import("../src/lib/desktop/presence");
+    dashboardBeat("u1", 1000);
+    expect(dashboardOpen("u1", 5000)).toBe(true);
+    expect(dashboardOpen("u1", 40_000)).toBe(false);
+    dashboardBeat("u1"); dashboardAway("u1");
+    expect(dashboardOpen("u1")).toBe(false);
+  });
+
+  it("mutes while the dashboard is up, listens again when it's gone, and keeps calls muted", async () => {
+    const f = fakeHands();
+    let open = true;
+    const fetchImpl = vi.fn(async (u: string) => u.endsWith("/api/desktop/presence") ? ok({ dashboard: open }) : ok({}));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.start();
+    await orb.presence();
+    expect(f.cmds.at(-1)).toEqual(["mute", "1"]);
+    open = false;
+    await orb.presence();
+    expect(f.cmds.at(-1)).toEqual(["mute", "0"]);
+    orb.setInCall(true);
+    open = false; await orb.presence();
+    expect(f.cmds.at(-1)).toEqual(["mute", "1"]);
+  });
+
+  it("brings the orb window back if it closes", () => {
+    const f = fakeHands();
+    vi.useFakeTimers();
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: vi.fn() as never, link, platform: "win32", env: {} as never });
+    orb.start();
+    f.cmds.length = 0;
+    f.emit("helper-exit", "1");
+    vi.advanceTimersByTime(1500);
+    vi.useRealTimers();
+    expect(f.cmds).toContainEqual(["orb-on"]);
+  });
+});

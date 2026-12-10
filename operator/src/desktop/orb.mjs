@@ -81,7 +81,7 @@ export class CornerOrb {
     this.openImpl = open;
     this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
     this.speech = null; this.onStop = () => {}; this.active = false; this.openCompass = null;
-    this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = []; this.enrolling = null;
+    this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = []; this.enrolling = null; this.quiet = false; this.inCall = false;
   }
 
   start() {
@@ -95,6 +95,7 @@ export class CornerOrb {
     // what it hears goes into JARVIS's memory every 45 s; Google Meet calls open by themselves when it's time
     this.timers.push(setInterval(() => { void this.flushHeard().catch((e) => log.warn(`[orb] memory: ${e.message}`)); }, 45_000).unref?.() ?? 0);
     this.timers.push(setInterval(() => { void this.meetWatch().catch(() => {}); }, 60_000).unref?.() ?? 0);
+    this.timers.push(setInterval(() => { void this.presence().catch(() => {}); }, 4000).unref?.() ?? 0);
     log.info(this.asleep
       ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."
       : "[orb] JARVIS is in the corner — say \"Jarvis …\" or \"Orb\", or click the orb. \"Jarvis, open up\" opens the dashboard.");
@@ -110,6 +111,15 @@ export class CornerOrb {
   idleSoon(ms = 5000) { clearTimeout(this.idleTimer); this.idleTimer = setTimeout(() => { if (!this.pending && !this.steps.length) this.set("idle"); }, ms); }
 
   async event(ev, a) {
+    if (ev === "error") { if (this.lastErr !== a[0]) { this.lastErr = a[0]; log.warn(`[orb] skipped an error in the orb window: ${subtitle(a[0], 300)}`); } return; }
+    // the orb's window closed (crash / killed): bring it back (at most every 5 s), in the same state
+    if (ev === "helper-exit") {
+      if (!this.active || Date.now() - (this.lastRestart ?? 0) < 5000) return;
+      this.lastRestart = Date.now();
+      log.warn(`[orb] the orb window closed (${a[0] || "?"}) — starting it again`);
+      setTimeout(() => { this.h.cmd("orb-on", ...(this.asleep ? ["hidden"] : [])); if (this.quiet) this.h.cmd("mute", "1"); }, 1000).unref?.();
+      return;
+    }
     if (ev === "ambient") { this.hear(a[0]); return; }
     if (ev === "vad") { void this.vad(a[0]).catch((e) => log.warn(`[orb] ${e.message}`)); return; }
     if (ev === "ears") { log.info("[orb] the mic went quiet — listening again"); return; }
@@ -353,7 +363,18 @@ export class CornerOrb {
   }
 
   /** During a phone call the orb stops listening (it would hear the call). */
-  setInCall(on) { this.h.cmd("mute", on ? "1" : "0"); }
+  setInCall(on) { this.inCall = !!on; this.applyMute(); }
+  /** Quiet during a phone call, and while the JARVIS dashboard is open on screen (it has its own mic). */
+  applyMute() { this.h.cmd("mute", this.inCall || this.quiet ? "1" : "0"); }
+  async presence() {
+    if (!this.link() || this.env.ORB_QUIET_WITH_DASHBOARD === "off") return;
+    const r = await this.api("/api/desktop/presence", { action: "check" });
+    const quiet = !!r?.dashboard;
+    if (quiet === !!this.quiet) return;
+    this.quiet = quiet;
+    log.info(quiet ? "[orb] the JARVIS dashboard is open — the orb stops listening" : "[orb] the dashboard is closed — the orb is listening again");
+    this.applyMute();
+  }
 
   // ---- the server ----
   /** This laptop's JARVIS first; the online one if it isn't answering (still starting, stopped). */
