@@ -74,9 +74,9 @@ export function cleanForSpeech(text: string): string {
 
 /**
  * How JARVIS speaks on Piper: a touch slower and less "breathy" than Piper's default, which is
- * clearer down a phone line (WhatsApp squeezes the sound). PIPER_LENGTH_SCALE (e.g. 0.85 faster, 1.06 slower) overrides the pace.
+ * clearer down a phone line (WhatsApp squeezes the sound). PIPER_LENGTH_SCALE (default 0.67 ≈ 1.5× speed; higher = slower) overrides the pace.
  */
-export const PIPER_STYLE = ["--length_scale", process.env.PIPER_LENGTH_SCALE || "0.92", "--noise_scale", "0.5", "--noise_w", "0.6", "--sentence_silence", "0.12"];
+export const PIPER_STYLE = ["--length_scale", process.env.PIPER_LENGTH_SCALE || "0.67", "--noise_scale", "0.5", "--noise_w", "0.6", "--sentence_silence", "0.12"];
 
 /**
  * Even loudness: raise a quiet 16-bit PCM WAV so its loudest moment sits just under full scale (at most ×4),
@@ -201,7 +201,8 @@ export async function kokoroModel(): Promise<Kokoro> {
   try { return await kokoro; } catch (e) { kokoro = null; throw e; }
 }
 async function kokoroTts(text: string): Promise<Buffer> {
-  const speed = Math.min(1.4, Math.max(0.7, Number(process.env.JARVIS_VOICE_SPEED) || 1.15));
+  // 1.5× by default: quick but every word still clear; JARVIS_VOICE_SPEED (0.7–2) changes it
+  const speed = Math.min(2, Math.max(0.7, Number(process.env.JARVIS_VOICE_SPEED) || 1.5));
   const out = await (await kokoroModel()).generate(text, { voice: kokoroVoice(), speed });
   return louder(wavFromFloat32(out.audio, out.sampling_rate));
 }
