@@ -1,4 +1,5 @@
 import "server-only";
+import { popupFor, type Popup } from "@/lib/desktop/popups";
 import { operatorPromptFor } from "@/lib/ai/operator";
 import { recordActivity } from "@/lib/activity/record";
 import { describeToolEvent } from "@/lib/activity/tool-events";
@@ -39,7 +40,7 @@ import { todayPlanSummary } from "@/lib/plans/engine";
 export type AgentEvent =
   | { type: "activity"; label: string }
   | { type: "text"; delta: string }
-  | { type: "tool"; name: string; status: "ok" | "error"; summary: string }
+  | { type: "tool"; name: string; status: "ok" | "error"; summary: string; popup?: Popup | null }
   | { type: "navigate"; path: string }
   | { type: "open"; url: string; label: string }
   /** Open installed desktop apps on the user's computer (done by the browser via ULTRON). */
@@ -537,11 +538,14 @@ async function* runOneTool(
         ? { type: "email", id: emailId, phase: "sent", gmailId }
         : { type: "email", id: emailId, phase: "failed", error: result.summary ?? "The email wasn't sent." };
     }
+    let popup: Popup | null = null;
+    try { popup = popupFor(tool.name, rawInput, result.data, s.ctx.timezone); } catch { popup = null; }
     yield {
       type: "tool",
       name: tool.name,
       status: "ok",
       summary: result.summary ?? `${tool.name} completed.`,
+      ...(popup ? { popup } : {}),
     };
     await logTool(userId, tool.name, rawInput, result.data, "ok", null, Date.now() - started);
     await recordToolActivity(userId, tool, rawInput, true, result.summary ?? null, null);

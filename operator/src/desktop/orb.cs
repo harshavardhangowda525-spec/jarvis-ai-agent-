@@ -69,6 +69,10 @@ public static class JvOrb {
   static string cMode = "none", cTag = "", cTitle = "", cText = "", cMeta = "";
   static List<string[]> cSteps = new List<string[]>();   // [text, done|now|todo]
   static List<string[]> cButtons = new List<string[]>(); // [id, label, main|stop|plain]
+  // pop-ups (Meet scheduled, WhatsApp, CRM, Quotation, Gmail, Payments, Call summary): own header, colour, rows, list
+  static string cHead = ""; static Color cAccent = Color.Empty;
+  static List<string[]> cRows = new List<string[]>(); // [label, value]
+  static List<string> cItems = new List<string>();
   static List<KeyValuePair<RectangleF, string>> hits = new List<KeyValuePair<RectangleF, string>>();
   static bool cWave = false;
   static int cardX, cardY, cardW = 360, cardH = 10;
@@ -104,7 +108,7 @@ public static class JvOrb {
     OrbWin.Show(); CardWin.Show(); CardWin.Visible = false;
     timer = new System.Windows.Forms.Timer(); timer.Interval = 33; timer.Tick += delegate { Frame(); }; timer.Start();
 #if SPEECH
-    Ears.Start();
+    if (Environment.GetEnvironmentVariable("ORB_EARS") == "windows") Ears.Start(); else JvVad.Start("hands-free");
 #else
     JvVad.Start("this build has no Windows speech recognition");
 #endif
@@ -142,10 +146,18 @@ public static class JvOrb {
     if (d == null) return;
     cMode = S(d, "mode", "none"); cTag = S(d, "tag", ""); cTitle = S(d, "title", ""); cText = S(d, "text", ""); cMeta = S(d, "meta", "");
     cWave = S(d, "wave", "") == "1";
-    cSteps.Clear(); cButtons.Clear();
+    cSteps.Clear(); cButtons.Clear(); cRows.Clear(); cItems.Clear();
+    cHead = S(d, "head", ""); cAccent = Hex(S(d, "accent", ""));
     object o;
+    if (d.TryGetValue("rows", out o) && o is List<object>) foreach (object x in (List<object>)o) { Dictionary<string, object> r = x as Dictionary<string, object>; if (r != null && cRows.Count < 6) cRows.Add(new string[] { S(r, "k", ""), S(r, "v", "") }); }
+    if (d.TryGetValue("items", out o) && o is List<object>) foreach (object x in (List<object>)o) { string it = Convert.ToString(x); if (!string.IsNullOrEmpty(it) && cItems.Count < 7) cItems.Add(it); }
     if (d.TryGetValue("steps", out o) && o is List<object>) foreach (object x in (List<object>)o) { Dictionary<string, object> s = x as Dictionary<string, object>; if (s != null) cSteps.Add(new string[] { S(s, "t", ""), S(s, "s", "todo") }); }
     if (d.TryGetValue("buttons", out o) && o is List<object>) foreach (object x in (List<object>)o) { Dictionary<string, object> b = x as Dictionary<string, object>; if (b != null) cButtons.Add(new string[] { S(b, "id", ""), S(b, "label", ""), S(b, "kind", "plain") }); }
+  }
+  static Color Hex(string h) {
+    h = (h ?? "").Trim().TrimStart('#');
+    if (h.Length != 6) return Color.Empty;
+    try { return Color.FromArgb(Convert.ToInt32(h.Substring(0, 2), 16), Convert.ToInt32(h.Substring(2, 2), 16), Convert.ToInt32(h.Substring(4, 2), 16)); } catch (Exception) { return Color.Empty; }
   }
   static string S(Dictionary<string, object> d, string k, string def) { object v; return d.TryGetValue(k, out v) && v != null ? Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture) : def; }
 
@@ -158,8 +170,9 @@ public static class JvOrb {
     double t = tick / 30.0;
     col = Mix(col, colT, 0.12);
     size += (sizeT - size) * 0.15;
+    if (JvVad.Running) micLevel = JvVad.Level;
 #if SPEECH
-    micLevel = Ears.Level;
+    else micLevel = Ears.Level;
 #endif
     double want = state == "listening" ? Math.Max(0.15, micLevel) : state == "speaking" ? 0.35 + 0.3 * Math.Abs(Math.Sin(t * 7)) * Math.Abs(Math.Sin(t * 2.3)) : state == "working" || state == "thinking" ? 0.18 + 0.1 * Math.Sin(t * 5) : 0.06;
     level += (want - level) * 0.2;
@@ -256,14 +269,19 @@ public static class JvOrb {
 
   static int DrawCard(Graphics g, double t) {
     hits.Clear();
-    Color cy = Color.FromArgb(103, 232, 249), soft = Color.FromArgb(165, 243, 252);
+    Color cy = cAccent.IsEmpty ? Color.FromArgb(103, 232, 249) : cAccent, soft = Mix(cy, Color.White, 0.45);
+    bool pop = cMode == "popup";
     float pad = 16, y = 14, inner = cardW - pad * 2;
     // measure first (height depends on the text), then paint the glass behind it
     using (Font fH = new Font("Segoe UI", 7.2f, FontStyle.Bold)) using (Font fT = new Font("Segoe UI Light", 11f)) using (Font fS = new Font("Segoe UI", 9f)) using (Font fM = new Font("Segoe UI", 8f)) using (Font fB = new Font("Segoe UI", 8.5f, FontStyle.Bold)) {
       float h = 14 + 18;
       if (cMeta != "") h += g.MeasureString(cMeta, fM, (int)inner).Height + 4;
       if (cTitle != "") h += g.MeasureString(cTitle, fS, (int)inner).Height + 6;
-      if (cText != "") h += g.MeasureString(cText, cMode == "approve" ? fS : fT, (int)(inner - (cMode == "approve" ? 20 : 0))).Height + (cMode == "approve" ? 18 : 6);
+      foreach (string[] r in cRows) h += g.MeasureString(r[1], fS, (int)(inner - 78)).Height + 5;
+      if (cRows.Count > 0) h += 6;
+      foreach (string it in cItems) h += g.MeasureString(it, fS, (int)(inner - 18)).Height + 4;
+      if (cItems.Count > 0) h += 6;
+      if (cText != "") h += g.MeasureString(cText, cMode == "approve" || pop ? fS : fT, (int)(inner - (cMode == "approve" ? 20 : 0))).Height + (cMode == "approve" ? 18 : 6);
       h += cSteps.Count * 21;
       if (cWave) h += 32;
       if (cMode == "working") h += 12;
@@ -283,7 +301,7 @@ public static class JvOrb {
       // header: blinking dot, title, tag
       bool blink = (tick / 18) % 2 == 0;
       using (SolidBrush db = new SolidBrush(A(cy, blink ? 1 : 0.25))) g.FillEllipse(db, pad, y + 3, 5, 5);
-      string head = cMode == "listening" ? "LISTENING" : cMode == "working" ? "ON YOUR LAPTOP" : cMode == "approve" ? "APPROVAL NEEDED" : cMode == "speaking" ? "JARVIS" : cMode == "thinking" ? "THINKING" : "JARVIS";
+      string head = cHead != "" ? cHead : cMode == "listening" ? "LISTENING" : cMode == "working" ? "ON YOUR LAPTOP" : cMode == "approve" ? "APPROVAL NEEDED" : cMode == "speaking" ? "JARVIS" : cMode == "thinking" ? "THINKING" : "JARVIS";
       using (SolidBrush hb = new SolidBrush(A(soft, 0.85))) g.DrawString(Spaced(head), fH, hb, pad + 12, y);
       if (cTag != "") {
         string tg = Spaced(cTag.ToUpperInvariant()); SizeF m = g.MeasureString(tg, fH);
@@ -292,7 +310,26 @@ public static class JvOrb {
       }
       y += 22;
       if (cMeta != "") { using (SolidBrush mb = new SolidBrush(Color.FromArgb(130, 255, 255, 255))) { RectangleF r = new RectangleF(pad, y, inner, 200); g.DrawString(cMeta, fM, mb, r); y += g.MeasureString(cMeta, fM, (int)inner).Height + 4; } }
-      if (cTitle != "") { using (SolidBrush wb = new SolidBrush(Color.FromArgb(235, 255, 255, 255))) { g.DrawString(cTitle, fS, wb, new RectangleF(pad, y, inner, 200)); y += g.MeasureString(cTitle, fS, (int)inner).Height + 6; } }
+      if (cTitle != "") { using (Font fP = new Font("Segoe UI Semibold", pop ? 11f : 9f)) using (SolidBrush wb = new SolidBrush(Color.FromArgb(235, 255, 255, 255))) { g.DrawString(cTitle, pop ? fP : fS, wb, new RectangleF(pad, y, inner, 200)); y += g.MeasureString(cTitle, pop ? fP : fS, (int)inner).Height + 6; } }
+      if (cRows.Count > 0) {
+        foreach (string[] r in cRows) {
+          float rh = g.MeasureString(r[1], fS, (int)(inner - 78)).Height;
+          using (SolidBrush kb = new SolidBrush(A(soft, 0.75))) g.DrawString(r[0].ToUpperInvariant(), fH, kb, pad, y + 2);
+          using (SolidBrush vb = new SolidBrush(Color.FromArgb(240, 255, 255, 255))) g.DrawString(r[1], fS, vb, new RectangleF(pad + 78, y, inner - 78, rh + 2));
+          y += rh + 5;
+        }
+        using (Pen sep = new Pen(A(cy, 0.18))) g.DrawLine(sep, pad, y + 2, pad + inner, y + 2);
+        y += 6;
+      }
+      if (cItems.Count > 0) {
+        foreach (string it in cItems) {
+          float ih = g.MeasureString(it, fS, (int)(inner - 18)).Height;
+          using (Pen ip = new Pen(A(cy, 0.9), 1.3f)) g.DrawRectangle(ip, pad + 1, y + 4, 8, 8);
+          using (SolidBrush ib = new SolidBrush(Color.FromArgb(230, 255, 255, 255))) g.DrawString(it, fS, ib, new RectangleF(pad + 18, y, inner - 18, ih + 2));
+          y += ih + 4;
+        }
+        y += 6;
+      }
       if (cText != "") {
         if (cMode == "approve") {
           float th = g.MeasureString(cText, fS, (int)(inner - 20)).Height;
@@ -300,6 +337,10 @@ public static class JvOrb {
           using (Pen qp = new Pen(cy, 2f)) g.DrawLine(qp, pad + 1, y, pad + 1, y + th + 14);
           using (SolidBrush wb = new SolidBrush(Color.White)) g.DrawString(cText, fS, wb, new RectangleF(pad + 12, y + 7, inner - 20, th + 4));
           y += th + 18;
+        } else if (pop) {
+          float th = g.MeasureString(cText, fS, (int)inner).Height;
+          using (SolidBrush wb = new SolidBrush(Color.FromArgb(190, 255, 255, 255))) g.DrawString(cText, fS, wb, new RectangleF(pad, y, inner, th + 4));
+          y += th + 6;
         } else {
           float th = g.MeasureString(cText, fT, (int)inner).Height;
           using (SolidBrush wb = new SolidBrush(Color.White)) g.DrawString(cText, fT, wb, new RectangleF(pad, y, inner, th + 4));

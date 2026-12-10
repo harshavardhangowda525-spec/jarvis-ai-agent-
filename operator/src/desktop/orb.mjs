@@ -40,6 +40,17 @@ export const wakeText = (t) => {
   const i = s.search(/\bJarvis\b/);
   return i < 0 ? null : s.slice(i).trim();
 };
+/** A job's pop-up (from JARVIS) → the orb's card. Pure (tested). */
+export const popupCard = (p, reply = "") => {
+  if (!p || typeof p !== "object" || !p.head) return null;
+  const clip = (x, n) => subtitle(String(x ?? ""), n);
+  return {
+    mode: "popup", head: clip(p.head, 40), accent: /^#[0-9a-f]{6}$/i.test(p.accent || "") ? p.accent : "", tag: clip(p.kind, 12),
+    title: clip(p.title, 140), text: clip(reply, 220), wave: "0",
+    rows: (Array.isArray(p.rows) ? p.rows : []).slice(0, 6).map((r) => ({ k: clip(r?.k, 14), v: clip(r?.v, 160) })).filter((r) => r.v),
+    items: (Array.isArray(p.items) ? p.items : []).slice(0, 7).map((x) => clip(x, 110)).filter(Boolean),
+  };
+};
 export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?(jarvis|orb)\b[\s,.!:-]*/i, "").trim();
 /** What the orb says when you call it ("Orb"). ORB_GREETING overrides it. */
 export const greeting = (env = process.env) => String(env.ORB_GREETING || "").trim() || "Yes boss, what can I do for you?";
@@ -163,15 +174,16 @@ export class CornerOrb {
       this.set("thinking", { mode: "thinking", tag: "BRAIN", title: subtitle(cmd, 160), wave: "0" });
       const r = await this.api("/api/desktop/ask", { text: cmd });
       const did = (r.did ?? []).slice(0, 4).map((t) => ({ t: subtitle(t, 70), s: "done" }));
-      await this.say(r.reply || "Done.", did);
+      await this.say(r.reply || "Done.", did, r.popup);
     } catch (e) {
       await this.say(`Sorry, I couldn't do that: ${String(e.message || e).slice(0, 140)}`);
     } finally { this.busy = false; }
   }
 
   /** Speak (JARVIS's voice from the server, played on the laptop) with the subtitle beside the orb. */
-  async say(text, steps = []) {
-    this.set("speaking", { mode: "speaking", tag: "VOICE", text: subtitle(text), steps, wave: "1" });
+  async say(text, steps = [], popup = null) {
+    const card = popupCard(popup, text);
+    this.set("speaking", card ?? { mode: "speaking", tag: "VOICE", text: subtitle(text), steps, wave: "1" });
     let spoke = false;
     try {
       const file = await this.tts(subtitle(text, 600));
@@ -179,7 +191,8 @@ export class CornerOrb {
     } catch (e) { log.warn(`[orb] voice: ${e.message} — using Windows' voice`); }
     // never silent: Windows' own voice reads it out if JARVIS's voice couldn't
     if (!spoke) this.h.cmd("speak", subtitle(text, 600).replace(/[\t\r\n]+/g, " "));
-    if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(4500); }
+    // a pop-up stays up long enough to read (or until the next thing)
+    if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(card ? 25_000 : 4500); }
   }
 
   /** "Orb": the orb comes up, asks what you need (out loud), then listens for your command. */
@@ -310,7 +323,7 @@ export class CornerOrb {
       if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
       try { (this.openImpl ?? openApp)(m.meet, false); } catch (e) { log.warn(`[orb] couldn't open the Meet: ${e.message}`); }
       this.h.cmd("front", "Meet");
-      await this.say(`Boss, your Meet "${subtitle(m.title, 80)}" starts ${m.minutes <= 0 ? "now" : `in ${m.minutes} minute${m.minutes === 1 ? "" : "s"}`}. I've opened it for you.`);
+      await this.say(`Boss, your Meet "${subtitle(m.title, 80)}" starts ${m.minutes <= 0 ? "now" : `in ${m.minutes} minute${m.minutes === 1 ? "" : "s"}`}. I've opened it for you.`, [], { kind: "meet", head: "MEET STARTING", accent: "#34d399", title: subtitle(m.title, 120), rows: [{ k: "Starts", v: m.minutes <= 0 ? "now" : `in ${m.minutes} min` }, { k: "Meet", v: m.meet }], items: ["Opened in front of you"] });
     }
   }
 

@@ -6,6 +6,7 @@ import { runAgent } from "@/lib/ai/agent";
 import { recordActivity } from "@/lib/activity/record";
 import { isTrivialCommand } from "@/lib/activity/tool-events";
 import { heardContext, recentHeard } from "@/lib/desktop/heard";
+import { summaryPopup, type Popup } from "@/lib/desktop/popups";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,6 +40,7 @@ export async function POST(req: Request) {
 
     let reply = "", error: string | null = null;
     const did: string[] = [];
+    let popup: Popup | null = null;
     try {
       for await (const ev of runAgent({
         userId: user.id, timezone: profile?.timezone ?? "UTC", assistantName: profile?.assistantName ?? "JARVIS",
@@ -48,6 +50,7 @@ export async function POST(req: Request) {
         if (ev.type === "done") reply = ev.text;
         if (ev.type === "error") error = ev.message;
         if (ev.type === "tool" && ev.status === "ok" && ev.summary) did.push(ev.summary.slice(0, 160));
+        if (ev.type === "tool" && ev.status === "ok" && ev.popup) popup = ev.popup; // the last job's pop-up
       }
     } catch (e) { error = String((e as Error)?.message ?? e).replace(/\s+/g, " ").slice(0, 200); }
     if (!reply) reply = error ? `Sorry — I couldn't do that: ${error}` : "Done.";
@@ -59,6 +62,7 @@ export async function POST(req: Request) {
         result: error ? `Failed: ${error}` : reply.slice(0, 220), status: error ? "failed" : did.length ? "success" : "info",
       }).catch(() => {});
     }
-    return ok({ reply, did: did.slice(0, 6), error });
+    if (!popup && !error) popup = summaryPopup(text, reply);
+    return ok({ reply, did: did.slice(0, 6), error, popup });
   } catch (e) { return handleError(e); }
 }
