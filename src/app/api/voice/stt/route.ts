@@ -4,7 +4,7 @@ import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { VoiceNotConfiguredError, VoiceProviderError } from "@/lib/voice/provider";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
 import { groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
-import { localSttAvailable, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
+import { cleanWhisper, localSttAvailable, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
 import { isMe, warmSpeaker } from "@/lib/voice/speaker";
 import { sarvamAvailable, sarvamTranscribe } from "@/lib/voice/sarvam";
 
@@ -65,6 +65,8 @@ export async function POST(req: NextRequest) {
       else throw e;
     }
     const speaker = await speakerP;
+    // every Whisper (Groq's too) writes "Thank you." / "Bye." for fan noise and silence — drop those
+    result = { ...result, text: cleanWhisper(result.text) };
     return ok({ text: result.text, language: result.language ?? null, ...(speaker ? { me: speaker.me, score: speaker.score } : {}) });
   } catch (err) {
     if (err instanceof VoiceNotConfiguredError) return fail(err.message, 503);
