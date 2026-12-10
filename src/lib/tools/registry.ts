@@ -47,6 +47,7 @@ import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTask
 import { saveContactTool } from "./personal";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
+import { compassSummaryTool } from "./compass-summary";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
@@ -118,6 +119,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   whatsappSendTool as ToolDefinition,
   whatsappInboxTool as ToolDefinition,
   whatsappConnectTool as ToolDefinition,
+  compassSummaryTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,
   saveContactTool as ToolDefinition,
   portalOverviewTool as ToolDefinition,

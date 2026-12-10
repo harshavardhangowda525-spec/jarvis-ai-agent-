@@ -11,7 +11,8 @@ import { env } from "@/lib/env";
  *
  * SECURITY:
  *  - The Compass service_role key lives ONLY in server env, never sent to the browser.
- *  - READ-ONLY: issues GET requests against PostgREST. Never writes.
+ *  - Reads, and writes only what the user asks: add / update rows (by an exact match, at most 20 rows),
+ *    delete only after the user confirms (at most 5 rows). Columns are checked against the schema.
  *  - Table/column names are validated against a strict identifier pattern.
  *
  * SCHEMA-AGNOSTIC: Compass's exact table/column names aren't known ahead of
@@ -129,10 +130,15 @@ async function getRows(
   return res.json();
 }
 
+const Val = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 const schema = z.object({
   action: z
-    .enum(["follow_ups", "list_tables", "recent"])
-    .describe("follow_ups: follow-ups due (default today). list_tables: discover schema. recent: latest rows in a table."),
+    .enum(["follow_ups", "list_tables", "recent", "search", "add", "update", "delete"])
+    .describe("follow_ups: follow-ups due (default today). list_tables: discover schema. recent: latest rows in a table. search: find rows by text. add: insert a row. update: change rows matching `match`. delete: remove rows matching `match` (user must confirm)."),
+  query: z.string().max(100).optional().describe("search: text to look for (name, company, phone, email…)."),
+  values: z.record(Val).optional().describe("add/update: column → new value, using the table's real column names (list_tables first if unsure)."),
+  match: z.record(Val).optional().describe("update/delete: column → exact value that picks the rows, ideally { id: '…' } from a search."),
+  confirmed: z.boolean().optional().describe("delete: true only after the user said yes to deleting exactly these rows."),
   table: z.string().optional().describe("Override the follow-up/CRM table. Auto-detected if omitted."),
   dateColumn: z.string().optional().describe("Override the follow-up-date column. Auto-detected if omitted."),
   scope: z
@@ -145,16 +151,20 @@ const schema = z.object({
 export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
   name: "compass",
   description:
-    "Read the user's Infinity Compass CRM (Supabase-backed) to answer questions " +
-    "about FOLLOW-UPS and contacts/leads. Use action 'follow_ups' for 'what are my " +
-    "follow-ups today?' (also supports scope: overdue, upcoming, week). " +
-    "'list_tables' inspects the schema; 'recent' lists the latest rows of a table. " +
-    "Read-only. The follow-up table and date column are auto-detected but can be overridden.",
+    "The user's Infinity Compass CRM (Supabase-backed): read AND run it. 'follow_ups' for 'what are my " +
+    "follow-ups today?' (scope: overdue, upcoming, week); 'list_tables' shows tables + columns; 'recent' latest rows; " +
+    "'search' finds a contact/lead/deal by text; 'add' inserts (new lead, contact, follow-up, note, deal…); 'update' changes rows " +
+    "(stage, status, next follow-up date, notes…) picked by `match` (use the row's id from search); 'delete' only after the user confirms. " +
+    "Do what the user asks: look up the table/columns with list_tables first when unsure, find the row with search, then add/update, and say exactly what changed.",
   schema,
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["follow_ups", "list_tables", "recent"] },
+      action: { type: "string", enum: ["follow_ups", "list_tables", "recent", "search", "add", "update", "delete"] },
+      query: { type: "string", description: "search: text to find." },
+      values: { type: "object", description: "add/update: column → value (real column names)." },
+      match: { type: "object", description: "update/delete: column → exact value, e.g. { id: '…' }." },
+      confirmed: { type: "boolean", description: "delete: user confirmed." },
       table: { type: "string", description: "Override table (auto-detected if omitted)." },
       dateColumn: { type: "string", description: "Override follow-up date column." },
       scope: { type: "string", enum: ["today", "overdue", "upcoming", "week"] },
@@ -163,7 +173,7 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
     required: ["action"],
   },
   requiresCapability: "compass",
-  activityLabel: "Reading Infinity Compass",
+  activityLabel: "Working in Infinity Compass",
   async execute(input, ctx) {
     const { url, key } = assertConfigured();
     const schemaMap = await fetchSchema(url, key);
@@ -192,6 +202,10 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
     }
     const columns = schemaMap[table];
     if (!columns) throw new ToolError(`Table "${table}" doesn't exist in Compass. Available: ${tables.slice(0, 15).join(", ")}.`);
+
+    if (input.action === "search" || input.action === "add" || input.action === "update" || input.action === "delete") {
+      return writeOrSearch(url, key, table, columns, input, ctx.activity);
+    }
 
     if (input.action === "recent") {
       const limit = input.limit ?? 20;
@@ -258,3 +272,73 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
     };
   },
 };
+
+type Input = z.infer<typeof schema>;
+const SEARCHABLE = /name|title|company|business|email|phone|mobile|contact|city|area|note|status|stage|description/i;
+
+function checkCols(obj: Record<string, unknown>, columns: string[], what: string): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj)) {
+    ident(k, "column");
+    if (!columns.includes(k)) throw new ToolError(`"${k}" isn't a column of this table (${what}). Columns: ${columns.slice(0, 30).join(", ")}.`);
+    out[k] = v;
+  }
+  return out;
+}
+
+const eqParams = (match: Record<string, unknown>) => {
+  const p = new URLSearchParams();
+  for (const [k, v] of Object.entries(match)) p.append(k, v === null ? "is.null" : `eq.${String(v)}`);
+  return p;
+};
+
+/** search / add / update / delete on one Compass table. Exported for tests. */
+export async function writeOrSearch(url: string, key: string, table: string, columns: string[], input: Input, activity: (s: string) => void = () => {}) {
+  const base = `${url}/rest/v1/${table}`;
+  const json = { ...authHeaders(key), "Content-Type": "application/json", Prefer: "return=representation" };
+
+  if (input.action === "search") {
+    const q = String(input.query ?? "").replace(/[(),"*\\]/g, " ").trim();
+    if (!q) throw new ToolError("What should I search for?");
+    const cols = columns.filter((c) => SEARCHABLE.test(c));
+    if (!cols.length) throw new ToolError(`No text columns to search in "${table}". Columns: ${columns.slice(0, 30).join(", ")}.`);
+    const params = new URLSearchParams({ select: "*", limit: String(input.limit ?? 20), or: `(${cols.map((c) => `${c}.ilike."*${q}*"`).join(",")})` });
+    activity(`Searching ${table} for "${q}"…`);
+    const rows = await getRows(url, key, table, params);
+    return { data: { table, query: q, rows }, summary: rows.length ? `Found ${rows.length} in ${table}.` : `Nothing in ${table} matches "${q}".` };
+  }
+
+  if (input.action === "add") {
+    const values = checkCols(input.values ?? {}, columns, "add");
+    if (!Object.keys(values).length) throw new ToolError("Nothing to add — give the values.");
+    activity(`Adding to ${table}…`);
+    const res = await fetch(base, { method: "POST", headers: json, body: JSON.stringify(values), signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new ToolError(`Compass didn't accept the new ${table} row: ${(await res.text()).slice(0, 300)}`);
+    const rows = await res.json();
+    return { data: { table, added: rows }, summary: `Added to ${table}.` };
+  }
+
+  // update / delete: pick rows by exact match, never the whole table
+  const match = checkCols(input.match ?? {}, columns, "match");
+  if (!Object.keys(match).length) throw new ToolError("Say which row — search first and use its id in `match`.");
+  const max = input.action === "delete" ? 5 : 20;
+  const hit = await getRows(url, key, table, (() => { const p = eqParams(match); p.set("select", "*"); p.set("limit", String(max + 1)); return p; })());
+  if (!hit.length) throw new ToolError(`No ${table} row matches that.`);
+  if (hit.length > max) throw new ToolError(`That matches more than ${max} rows in ${table} — narrow it down (use the row's id).`);
+
+  if (input.action === "delete") {
+    if (!input.confirmed) return { data: { table, wouldDelete: hit, needsConfirmation: true }, summary: `This would delete ${hit.length} row${hit.length === 1 ? "" : "s"} from ${table} — ask the user to confirm.` };
+    activity(`Deleting from ${table}…`);
+    const res = await fetch(`${base}?${eqParams(match)}`, { method: "DELETE", headers: json, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new ToolError(`Compass didn't delete it: ${(await res.text()).slice(0, 300)}`);
+    return { data: { table, deleted: await res.json() }, summary: `Deleted ${hit.length} from ${table}.` };
+  }
+
+  const values = checkCols(input.values ?? {}, columns, "update");
+  if (!Object.keys(values).length) throw new ToolError("What should change? Give the new values.");
+  activity(`Updating ${table}…`);
+  const res = await fetch(`${base}?${eqParams(match)}`, { method: "PATCH", headers: json, body: JSON.stringify(values), signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new ToolError(`Compass didn't accept the change: ${(await res.text()).slice(0, 300)}`);
+  const rows = await res.json();
+  return { data: { table, before: hit, after: rows }, summary: `Updated ${rows.length} in ${table}.` };
+}

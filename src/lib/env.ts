@@ -185,7 +185,7 @@ export const env = {
   //   business-report-title: companyLogo, staticTitle, reportTitle, reportDate
   pluslideTemplates: read("PLUSLIDE_TEMPLATES"),
 
-  // Infinity Compass (Lovable app on Supabase) — read-only follow-ups / CRM data.
+  // Infinity Compass (Lovable app on Supabase) — JARVIS reads and runs the CRM (add/update; delete on confirm).
   // Separate project from Infinity Web & Apps, so it has its own credentials.
   // The service_role key is server-side ONLY and never sent to the browser.
   compassSupabaseUrl: read("COMPASS_SUPABASE_URL"),
