@@ -106,7 +106,7 @@ public static class JvOrb {
 #if SPEECH
     Ears.Start();
 #else
-    JvOverlay.Emit("speech\toff\tvoice recognition isn't part of this build");
+    JvVad.Start("this build has no Windows speech recognition");
 #endif
   }
 
@@ -123,7 +123,9 @@ public static class JvOrb {
     if (cmd == "card" && p.Length > 1) { SetCard(string.Join("\t", p, 1, p.Length - 1)); return true; }
 #if SPEECH
     if (cmd == "listen") { Ears.Listen(); return true; }
-    if (cmd == "mute" && p.Length > 1) { Ears.Muted = p[1] == "1"; return true; }
+    if (cmd == "mute" && p.Length > 1) { Ears.Muted = p[1] == "1"; JvVad.Muted = Ears.Muted; return true; }
+#else
+    if (cmd == "mute" && p.Length > 1) { JvVad.Muted = p[1] == "1"; return true; }
 #endif
     if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
     if (cmd == "stopplay") { Voice.Stop(); return true; }
@@ -419,6 +421,7 @@ public static class MicRec {
   public static void Start(bool autoStop) { Ui(delegate { StartUi(autoStop); }); }
   public static void Stop() { Ui(delegate { StopUi(true); }); }
   static double Level() {
+    if (JvVad.Running) return JvVad.Level;
 #if SPEECH
     return Ears.Level;
 #else
@@ -472,8 +475,9 @@ public static class Voice {
     if (!full.StartsWith(tmp, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(full).StartsWith("jarvis-orb-")) { JvOverlay.Emit("played\t" + id + "\terror"); return; }
     Thread th = new Thread(delegate () {
       lock (gate) {
+        JvVad.Talking = true; // never hear itself
 #if SPEECH
-        Ears.Muted = true; // never hear itself
+        Ears.Muted = true;
 #endif
         try {
           mciSendString("close jvvoice", null, 0, IntPtr.Zero);
@@ -481,8 +485,9 @@ public static class Voice {
           if (r == 0) mciSendString("play jvvoice wait", null, 0, IntPtr.Zero);
           mciSendString("close jvvoice", null, 0, IntPtr.Zero);
         } catch (Exception) { }
+        Thread.Sleep(250); JvVad.Talking = false;
 #if SPEECH
-        Thread.Sleep(250); Ears.Muted = false;
+        Ears.Muted = false;
 #endif
       }
       JvOverlay.Emit("played\t" + id);
@@ -495,9 +500,9 @@ public static class Voice {
   public static void Speak(string text) {
     Thread th = new Thread(delegate () {
       lock (gate) {
-        Ears.Muted = true;
+        Ears.Muted = true; JvVad.Talking = true;
         try { using (SpeechSynthesizer s = new SpeechSynthesizer()) { s.Rate = 1; s.SetOutputToDefaultAudioDevice(); s.Speak(text); } } catch (Exception) { }
-        Thread.Sleep(250); Ears.Muted = false;
+        Thread.Sleep(250); Ears.Muted = false; JvVad.Talking = false;
       }
     });
     th.IsBackground = true; th.Start();
@@ -567,7 +572,7 @@ public static class Ears {
         if (ri.Culture.Name == "en-IN" || ri.Culture.Name == "en-US") { pick = ri; break; }
         if (pick == null && ri.Culture.TwoLetterISOLanguageName == "en") pick = ri;
       }
-      if (pick == null) { JvOverlay.Emit("speech\toff\tno-recognizer"); return; }
+      if (pick == null) { JvVad.Start("no-recognizer"); return; }
       eng = new SpeechRecognitionEngine(pick);
       eng.SetInputToDefaultAudioDevice();
       gOpen = new Grammar(new GrammarBuilder(new Choices("jarvis open up", "jarvis open the dashboard", "jarvis show the dashboard", "hey jarvis open up", "open up jarvis", "jarvis wake up", "hey jarvis wake up", "wake up jarvis", "jarvis wake up daddy's home", "jarvis wake up i'm home")));
@@ -590,7 +595,7 @@ public static class Ears {
       eng.RecognizeAsync(RecognizeMode.Multiple);
       JvOverlay.Emit("speech\ton\t" + pick.Culture.Name);
       StartAmbient(pick);
-    } catch (Exception ex) { JvOverlay.Emit("speech\toff\t" + ex.Message.Replace("\t", " ").Replace("\n", " ")); }
+    } catch (Exception ex) { eng = null; JvVad.Start(ex.Message.Replace("\t", " ").Replace("\n", " ")); }
   }
 
   /** Click on the orb (or "Jarvis" alone): the next sentence is the command. */
@@ -620,3 +625,124 @@ public static class Ears {
   }
 }
 #endif
+
+/**
+ * Hands-free without Windows' speech pack: the orb listens to the mic itself (waveIn, 16 kHz),
+ * cuts out each thing said (by loudness, against the room's own noise level) and hands it to the
+ * helper, which reads it with JARVIS's speech-to-text: "Jarvis, …" is a command, anything else is
+ * background for JARVIS's memory. ORB_HANDSFREE=off turns it off (then click the orb to talk).
+ */
+public static class JvVad {
+  [StructLayout(LayoutKind.Sequential)] struct WAVEFORMATEX { public ushort wFormatTag, nChannels; public uint nSamplesPerSec, nAvgBytesPerSec; public ushort nBlockAlign, wBitsPerSample, cbSize; }
+  [StructLayout(LayoutKind.Sequential)] struct WAVEHDR { public IntPtr lpData; public uint dwBufferLength, dwBytesRecorded; public IntPtr dwUser; public uint dwFlags, dwLoops; public IntPtr lpNext, reserved; }
+  [DllImport("winmm.dll")] static extern int waveInOpen(out IntPtr h, int dev, ref WAVEFORMATEX f, IntPtr cb, IntPtr inst, int flags);
+  [DllImport("winmm.dll")] static extern int waveInPrepareHeader(IntPtr h, IntPtr hdr, int size);
+  [DllImport("winmm.dll")] static extern int waveInUnprepareHeader(IntPtr h, IntPtr hdr, int size);
+  [DllImport("winmm.dll")] static extern int waveInAddBuffer(IntPtr h, IntPtr hdr, int size);
+  [DllImport("winmm.dll")] static extern int waveInStart(IntPtr h);
+  [DllImport("winmm.dll")] static extern int waveInReset(IntPtr h);
+  [DllImport("winmm.dll")] static extern int waveInClose(IntPtr h);
+
+  const int RATE = 16000, FRAME = 3200; // 100 ms of 16-bit mono
+  public static volatile bool Running = false, Muted = false, Talking = false;
+  public static double Level = 0;
+  static Thread th;
+
+  public static void Start(string why) {
+    if (Running) return;
+    if (Environment.GetEnvironmentVariable("ORB_HANDSFREE") == "off") { JvOverlay.Emit("speech\toff\t" + why); return; }
+    Running = true;
+    th = new Thread(delegate () { try { Loop(); } catch (Exception ex) { Running = false; JvOverlay.Emit("speech\toff\t" + why + "; mic: " + ex.Message.Replace("\t", " ").Replace("\n", " ")); } });
+    th.IsBackground = true; th.Start();
+    JvOverlay.Emit("speech\tvad\t" + why);
+  }
+
+  static void Loop() {
+    while (true) {
+      IntPtr h = IntPtr.Zero;
+      WAVEFORMATEX f = new WAVEFORMATEX(); f.wFormatTag = 1; f.nChannels = 1; f.nSamplesPerSec = RATE; f.wBitsPerSample = 16; f.nBlockAlign = 2; f.nAvgBytesPerSec = RATE * 2;
+      int r = waveInOpen(out h, -1, ref f, IntPtr.Zero, IntPtr.Zero, 0);
+      if (r != 0) { Thread.Sleep(5000); continue; } // no mic yet (unplugged / in use): try again
+      int hs = Marshal.SizeOf(typeof(WAVEHDR)), flagsAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwFlags"), gotAt = (int)Marshal.OffsetOf(typeof(WAVEHDR), "dwBytesRecorded");
+      IntPtr[] hdrs = new IntPtr[8];
+      for (int i = 0; i < hdrs.Length; i++) {
+        WAVEHDR w = new WAVEHDR(); w.lpData = Marshal.AllocHGlobal(FRAME); w.dwBufferLength = FRAME;
+        hdrs[i] = Marshal.AllocHGlobal(hs); Marshal.StructureToPtr(w, hdrs[i], false);
+        waveInPrepareHeader(h, hdrs[i], hs); waveInAddBuffer(h, hdrs[i], hs);
+      }
+      waveInStart(h);
+      byte[] buf = new byte[FRAME];
+      int next = 0; DateTime lastData = DateTime.Now;
+      try {
+        while (true) {
+          IntPtr hp = hdrs[next];
+          if ((Marshal.ReadInt32(hp, flagsAt) & 1) == 0) { // WHDR_DONE not yet
+            Thread.Sleep(15);
+            if ((DateTime.Now - lastData).TotalSeconds > 5) break; // the mic stopped delivering → reopen
+            continue;
+          }
+          lastData = DateTime.Now;
+          int got = Marshal.ReadInt32(hp, gotAt);
+          WAVEHDR w = (WAVEHDR)Marshal.PtrToStructure(hp, typeof(WAVEHDR));
+          if (got > 0) { Marshal.Copy(w.lpData, buf, 0, Math.Min(got, FRAME)); Frame(buf, Math.Min(got, FRAME)); }
+          Marshal.WriteInt32(hp, flagsAt, (int)(w.dwFlags & ~1u));
+          waveInAddBuffer(h, hp, hs);
+          next = (next + 1) % hdrs.Length;
+        }
+      } finally {
+        waveInReset(h);
+        foreach (IntPtr hp in hdrs) { waveInUnprepareHeader(h, hp, hs); WAVEHDR w = (WAVEHDR)Marshal.PtrToStructure(hp, typeof(WAVEHDR)); Marshal.FreeHGlobal(w.lpData); Marshal.FreeHGlobal(hp); }
+        waveInClose(h);
+      }
+      Thread.Sleep(500);
+    }
+  }
+
+  // ---- cutting out what was said ----
+  static double floor = 200;           // the room's noise (RMS), learnt as it goes
+  static readonly MemoryStream seg = new MemoryStream();
+  static readonly Queue<byte[]> pre = new Queue<byte[]>(); // 300 ms before the voice starts
+  static int loud = 0, quiet = 0, voiced = 0; static bool inSeg = false;
+
+  public static double Rms(byte[] b, int n) {
+    double sum = 0; int c = n / 2; if (c == 0) return 0;
+    for (int i = 0; i + 1 < n; i += 2) { short v = (short)(b[i] | (b[i + 1] << 8)); sum += (double)v * v; }
+    return Math.Sqrt(sum / c);
+  }
+
+  static void Frame(byte[] b, int n) {
+    double rms = Rms(b, n);
+    Level = Math.Min(1.0, rms / 3000.0);
+    bool skip = Muted || Talking || MicRec.On;
+    double thr = Math.Max(floor * 3.0, 350);
+    bool isLoud = rms > thr;
+    if (!inSeg && !isLoud) floor = floor * 0.97 + Math.Min(rms, 4000) * 0.03;
+    if (skip) { Reset(); return; }
+    byte[] copy = new byte[n]; Buffer.BlockCopy(b, 0, copy, 0, n);
+    if (!inSeg) {
+      pre.Enqueue(copy); while (pre.Count > 3) pre.Dequeue();
+      loud = isLoud ? loud + 1 : 0;
+      if (loud >= 2) { inSeg = true; seg.SetLength(0); foreach (byte[] p in pre) seg.Write(p, 0, p.Length); pre.Clear(); voiced = loud; quiet = 0; }
+      return;
+    }
+    seg.Write(copy, 0, n);
+    if (isLoud) { voiced++; quiet = 0; } else quiet++;
+    // ends after 0.8 s of quiet, or at 15 s
+    if (quiet >= 8 || seg.Length >= RATE * 2 * 15) {
+      byte[] pcm = seg.ToArray(); bool keep = voiced >= 5; // at least ~0.5 s of voice
+      Reset();
+      if (keep) JvOverlay.Emit("vad\t" + Convert.ToBase64String(Wav(pcm)));
+    }
+  }
+  static void Reset() { inSeg = false; seg.SetLength(0); loud = quiet = voiced = 0; }
+
+  public static byte[] Wav(byte[] pcm) {
+    using (MemoryStream m = new MemoryStream()) {
+      BinaryWriter w = new BinaryWriter(m);
+      w.Write(Encoding.ASCII.GetBytes("RIFF")); w.Write(36 + pcm.Length); w.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+      w.Write(16); w.Write((short)1); w.Write((short)1); w.Write(RATE); w.Write(RATE * 2); w.Write((short)2); w.Write((short)16);
+      w.Write(Encoding.ASCII.GetBytes("data")); w.Write(pcm.Length); w.Write(pcm); w.Flush();
+      return m.ToArray();
+    }
+  }
+}

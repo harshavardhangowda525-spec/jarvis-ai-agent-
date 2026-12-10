@@ -107,3 +107,48 @@ describe("heard memory", () => {
     expect(heardContext([])).toBe("");
   });
 });
+
+describe("orb: hands-free without Windows' speech pack", () => {
+  it("finds 'Jarvis' in what speech-to-text read", async () => {
+    const { wakeText } = await import("../operator/src/desktop/orb.mjs");
+    expect(wakeText("ok so Jervis, open up")).toBe("Jarvis, open up");
+    expect(wakeText("जार्विस what's the time")).toBe("Jarvis what's the time");
+    expect(wakeText("the meeting is at four")).toBeNull();
+  });
+
+  it("speech-to-text on each thing said: 'Jarvis …' runs, the rest goes to memory, 'Jarvis' alone waits for the next sentence", async () => {
+    const f = fakeHands();
+    const said = ["the client wants a quote by friday", "Jarvis what's on my calendar", "Jarvis", "add a lead called Ravi"];
+    const asked: string[] = [];
+    const fetchImpl = vi.fn(async (u: string, init: RequestInit) => {
+      if (u.endsWith("/api/voice/stt")) return ok({ text: said.shift() });
+      if (u.endsWith("/api/desktop/ask")) { asked.push(JSON.parse(String(init.body)).text); return ok({ reply: "Done." }); }
+      return ok({});
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.tts = async () => null;
+    orb.start();
+    f.emit("speech", "vad", "no-recognizer");
+    expect(orb.speech).toBe("vad");
+    for (let i = 0; i < 4; i++) { await orb.vad("UklGRg=="); }
+    expect(orb.heardBuf.map((x: { text: string }) => x.text)).toEqual(["the client wants a quote by friday"]);
+    expect(asked).toEqual(["what's on my calendar", "add a lead called Ravi"]);
+  });
+
+  it("asleep: only 'Jarvis, wake up' counts", async () => {
+    const f = fakeHands();
+    const open = vi.fn();
+    const said = ["Jarvis what's the weather", "Jarvis wake up"];
+    const fetchImpl = vi.fn(async (u: string) => u.endsWith("/api/voice/stt") ? ok({ text: said.shift() }) : ok({}));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_QUIET: "1" } as never, open: open as never });
+    orb.start();
+    await orb.vad("UklGRg==");
+    expect(f.cmds).not.toContainEqual(["orb-show"]);
+    vi.useFakeTimers();
+    const p = orb.vad("UklGRg==");
+    await vi.advanceTimersByTimeAsync(2500);
+    await p;
+    vi.useRealTimers();
+    expect(f.cmds).toContainEqual(["orb-show"]);
+  });
+});

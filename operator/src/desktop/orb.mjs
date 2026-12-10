@@ -30,6 +30,16 @@ export const yesNo = (t) => {
 };
 export const SHUTDOWN_DELAY_SEC = 30;
 /** What you said, without the wake word. Pure (tested). */
+/**
+ * Hands-free without Windows' speech pack: what JARVIS's speech-to-text read from something said near
+ * the laptop → the "Jarvis …" part (wake word normalised, from where it was said), or null if Jarvis
+ * wasn't called. Pure (tested).
+ */
+export const wakeText = (t) => {
+  const s = String(t || "").replace(/\b(jarvis|jarvish|jarvees|jarviss|jervis|javis|jaarvis|jarwis|jarves|charvis)\b|जार्विस|जारविस|ಜಾರ್ವಿಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
+  const i = s.search(/\bJarvis\b/);
+  return i < 0 ? null : s.slice(i).trim();
+};
 export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?(jarvis|orb)\b[\s,.!:-]*/i, "").trim();
 /** What the orb says when you call it ("Orb"). ORB_GREETING overrides it. */
 export const greeting = (env = process.env) => String(env.ORB_GREETING || "").trim() || "Yes boss, what can I do for you?";
@@ -84,6 +94,7 @@ export class CornerOrb {
 
   async event(ev, a) {
     if (ev === "ambient") { this.hear(a[0]); return; }
+    if (ev === "vad") { void this.vad(a[0]).catch((e) => log.warn(`[orb] ${e.message}`)); return; }
     if (ev === "ears") { log.info("[orb] the mic went quiet — listening again"); return; }
     // asleep: only "Jarvis, wake up / open up" counts
     if (this.asleep) {
@@ -91,6 +102,11 @@ export class CornerOrb {
       return;
     }
     if (ev === "speech") {
+      if (a[0] === "vad") {
+        this.speech = "vad";
+        log.info(`[orb] listening hands-free with JARVIS's own speech-to-text (${a[1] || "no Windows speech recognizer"}) — say "Jarvis, …"`);
+        return;
+      }
       this.speech = a[0] === "on";
       if (!this.speech) {
         log.warn(`[orb] Windows speech recognition is off (${a[1] || "unknown"}) — "Jarvis…" by voice needs it; clicking the orb still works (JARVIS's own speech-to-text).`);
@@ -139,6 +155,7 @@ export class CornerOrb {
         await this.say("Done for today, boss? Say yes and I'll shut the laptop down.");
         this.confirmOff = Date.now() + 20_000;
         this.h.cmd("listen");
+        if (this.speech === "vad") this.expectUntil = Date.now() + 20_000;
         return;
       }
       if (!cmd || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
@@ -243,6 +260,31 @@ export class CornerOrb {
   button(id) {
     if (this.pending && (id === "yes" || id === "no")) { const p = this.pending; p.resolve(id === "yes"); if (this.steps.length) this.render(); else this.set("idle"); return; }
     if (id === "stop") { this.onStop(); }
+  }
+
+  /** Hands-free (no Windows speech pack): one thing said near the laptop, read by JARVIS's speech-to-text. */
+  async vad(b64) {
+    if (!b64 || this.busy || this.recording || (this.vadBusy ?? 0) >= 2) return;
+    this.vadBusy = (this.vadBusy ?? 0) + 1;
+    try {
+      const said = await this.stt(b64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; });
+      if (!said) return;
+      const wake = wakeText(said);
+      // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
+      if (!wake && this.expectUntil > Date.now() && !this.asleep) { this.expectUntil = 0; return this.heard(said, ""); }
+      if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
+      const cmd = command(wake);
+      if (this.asleep) { if (isOpenUp(cmd) || isOpenUp(wake)) await this.openUp(); return; }
+      if (!cmd) {
+        if (this.pending || this.steps.length) return;
+        this.expectUntil = Date.now() + 10_000;
+        this.set("listening", { mode: "listening", tag: "MIC", text: "Yes boss? I'm listening…", wave: "1" });
+        this.idleSoon(10_000);
+        return;
+      }
+      this.expectUntil = 0;
+      return this.heard(wake, "");
+    } finally { this.vadBusy--; }
   }
 
   /** Something said near the laptop (not a "Jarvis …" command): kept for JARVIS's memory. */
