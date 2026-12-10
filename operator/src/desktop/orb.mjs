@@ -54,15 +54,23 @@ export class CornerOrb {
     this.openImpl = open;
     this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
     this.speech = null; this.onStop = () => {}; this.active = false;
+    this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = [];
   }
 
   start() {
     if (this.platform !== "win32" || this.env.OPERATOR_ORB === "off") return false;
     this.h.on((ev, a) => { void this.event(ev, a).catch((e) => log.warn(`[orb] ${e.message}`)); });
-    this.h.cmd("orb-on");
+    // started at sign-in (JARVIS_QUIET=1): nothing on screen until you say "Jarvis, wake up"
+    this.asleep = startsAsleep(this.env);
+    if (this.asleep) this.h.cmd("orb-on", "hidden"); else this.h.cmd("orb-on");
     this.active = true;
     this.set("idle");
-    log.info("[orb] JARVIS is in the corner — say \"Jarvis …\" or \"Orb\", or click the orb. \"Jarvis, open up\" opens the dashboard.");
+    // what it hears goes into JARVIS's memory every 45 s; Google Meet calls open by themselves when it's time
+    this.timers.push(setInterval(() => { void this.flushHeard().catch((e) => log.warn(`[orb] memory: ${e.message}`)); }, 45_000).unref?.() ?? 0);
+    this.timers.push(setInterval(() => { void this.meetWatch().catch(() => {}); }, 60_000).unref?.() ?? 0);
+    log.info(this.asleep
+      ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."
+      : "[orb] JARVIS is in the corner — say \"Jarvis …\" or \"Orb\", or click the orb. \"Jarvis, open up\" opens the dashboard.");
     return true;
   }
 
@@ -75,6 +83,13 @@ export class CornerOrb {
   idleSoon(ms = 5000) { clearTimeout(this.idleTimer); this.idleTimer = setTimeout(() => { if (!this.pending && !this.steps.length) this.set("idle"); }, ms); }
 
   async event(ev, a) {
+    if (ev === "ambient") { this.hear(a[0]); return; }
+    if (ev === "ears") { log.info("[orb] the mic went quiet — listening again"); return; }
+    // asleep: only "Jarvis, wake up / open up" counts
+    if (this.asleep) {
+      if (ev === "openup" || (ev === "heard" && isOpenUp(command(a[0] || "")))) return this.openUp();
+      return;
+    }
     if (ev === "speech") {
       this.speech = a[0] === "on";
       if (!this.speech) {
@@ -179,10 +194,13 @@ export class CornerOrb {
   /** "Jarvis, open up": the orb flies to the centre and the dashboard opens full-size. */
   async openUp() {
     const l = this.link();
+    if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
     this.set("openup");
     if (!l) { await this.say("This laptop isn't connected to JARVIS yet."); return; }
     const url = `${l.url}/dashboard`;
     try { (this.openImpl ?? openApp)(url); } catch (e) { log.warn(`[orb] couldn't open the dashboard: ${e.message}`); }
+    // straight in front of you, maximised: no click on the taskbar needed
+    this.h.cmd("front", "JARVIS");
     await new Promise((r) => setTimeout(r, 2300));
     this.set("idle");
   }
@@ -226,6 +244,33 @@ export class CornerOrb {
     if (id === "stop") { this.onStop(); }
   }
 
+  /** Something said near the laptop (not a "Jarvis …" command): kept for JARVIS's memory. */
+  hear(text) {
+    const t = String(text || "").replace(/\s+/g, " ").trim();
+    if (t.length < 8) return;
+    this.heardBuf.push({ at: new Date().toISOString(), text: t.slice(0, 400) });
+    if (this.heardBuf.length > 200) this.heardBuf.splice(0, this.heardBuf.length - 200);
+  }
+  async flushHeard() {
+    if (!this.heardBuf.length || !this.link()) return;
+    const lines = this.heardBuf.splice(0, 60);
+    try { await this.api("/api/desktop/heard", { lines }); }
+    catch (e) { this.heardBuf.unshift(...lines); throw e; }
+  }
+  /** A Google Meet on your calendar starts in the next 2 minutes → say so and open it in front of you. */
+  async meetWatch() {
+    if (!this.link()) return;
+    const r = await this.api("/api/desktop/upcoming", {});
+    for (const m of r?.meets ?? []) {
+      if (!m.meet || this.meetsOpened.has(m.id)) continue;
+      this.meetsOpened.add(m.id);
+      if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
+      try { (this.openImpl ?? openApp)(m.meet, false); } catch (e) { log.warn(`[orb] couldn't open the Meet: ${e.message}`); }
+      this.h.cmd("front", "Meet");
+      await this.say(`Boss, your Meet "${subtitle(m.title, 80)}" starts ${m.minutes <= 0 ? "now" : `in ${m.minutes} minute${m.minutes === 1 ? "" : "s"}`}. I've opened it for you.`);
+    }
+  }
+
   /** During a phone call the orb stops listening (it would hear the call). */
   setInCall(on) { this.h.cmd("mute", on ? "1" : "0"); }
 
@@ -262,10 +307,13 @@ export class CornerOrb {
   }
 }
 
-/** Open the dashboard as its own full-size app window (Edge), else in the default browser. */
-function openApp(url) {
+/** Started at sign-in to wait quietly for "Jarvis, wake up". Pure (tested). */
+export const startsAsleep = (env = process.env) => /^(1|true|yes|on)$/i.test(String(env.JARVIS_QUIET || "").trim());
+
+/** Open the dashboard as its own full-size app window (Edge), else in the default browser. A Meet opens as a normal tab. */
+function openApp(url, asApp = true) {
   if (!/^https?:\/\/[^\s"]+$/.test(url)) throw new Error("bad dashboard address");
   const edge = ["ProgramFiles(x86)", "ProgramFiles"].map((k) => process.env[k] && path.join(process.env[k], "Microsoft", "Edge", "Application", "msedge.exe")).find((p) => p && fs.existsSync(p));
-  const args = edge ? [edge, [`--app=${url}`, "--start-maximized"]] : ["cmd.exe", ["/c", "start", "", url]];
+  const args = edge ? [edge, asApp ? [`--app=${url}`, "--start-maximized"] : ["--new-window", "--start-maximized", url]] : ["cmd.exe", ["/c", "start", "", url]];
   spawn(args[0], args[1], { detached: true, stdio: "ignore", windowsHide: !edge }).unref();
 }

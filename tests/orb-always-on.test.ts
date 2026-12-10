@@ -1,0 +1,109 @@
+import { describe, it, expect, vi } from "vitest";
+import { CornerOrb, startsAsleep } from "../operator/src/desktop/orb.mjs";
+import { meetsStartingSoon, meetLink } from "../src/lib/desktop/meets";
+import { cleanHeard, heardContext } from "../src/lib/desktop/heard";
+
+function fakeHands() {
+  const cmds: unknown[][] = [];
+  let listener: ((ev: string, a: string[]) => void) | null = null;
+  return {
+    cmds,
+    emit: (ev: string, ...a: string[]) => listener?.(ev, a),
+    h: {
+      on: (f: (ev: string, a: string[]) => void) => { listener = f; return () => {}; },
+      cmd: (...p: unknown[]) => { cmds.push(p); },
+      card: () => {},
+      play: vi.fn(async () => {}),
+    },
+  };
+}
+const link = () => ({ url: "https://jarvis.example", token: "jmf_x" });
+const ok = (data: unknown) => new Response(JSON.stringify({ ok: true, data }), { headers: { "content-type": "application/json" } });
+
+describe("orb: asleep after sign-in until 'Jarvis, wake up'", () => {
+  it("reads JARVIS_QUIET", () => {
+    expect(startsAsleep({ JARVIS_QUIET: "1" } as never)).toBe(true);
+    expect(startsAsleep({} as never)).toBe(false);
+  });
+
+  it("starts hidden, ignores everything else, and wakes on 'Jarvis, wake up' with the dashboard in front", async () => {
+    const f = fakeHands();
+    const open = vi.fn();
+    const fetchImpl = vi.fn(async () => ok({ reply: "hi" }));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_QUIET: "1" } as never, open: open as never });
+    orb.start();
+    expect(f.cmds).toContainEqual(["orb-on", "hidden"]);
+    f.emit("orb-click");
+    f.emit("summon");
+    f.emit("heard", "jarvis what's the weather", "");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fetchImpl).not.toHaveBeenCalled();
+    vi.useFakeTimers();
+    f.emit("openup");
+    await vi.advanceTimersByTimeAsync(2500);
+    vi.useRealTimers();
+    expect(f.cmds).toContainEqual(["orb-show"]);
+    expect(f.cmds).toContainEqual(["front", "JARVIS"]);
+    expect(open).toHaveBeenCalledWith("https://jarvis.example/dashboard");
+  });
+});
+
+describe("orb: always listening into memory", () => {
+  it("keeps what it hears and sends it to JARVIS", async () => {
+    const f = fakeHands();
+    const fetchImpl = vi.fn(async () => ok({ saved: 1 }));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.start();
+    f.emit("ambient", "the client said friday at four works");
+    f.emit("ambient", "ok");
+    await orb.flushHeard();
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://jarvis.example/api/desktop/heard");
+    const body = JSON.parse(String(init.body));
+    expect(body.lines).toHaveLength(1);
+    expect(body.lines[0].text).toBe("the client said friday at four works");
+  });
+
+  it("opens a Google Meet that's about to start, once", async () => {
+    const f = fakeHands();
+    const open = vi.fn();
+    const fetchImpl = vi.fn(async (u: string) => /upcoming/.test(u) ? ok({ meets: [{ id: "e1", title: "Redesign", meet: "https://meet.google.com/abc-defg-hij", minutes: 2 }] }) : new Response("x", { status: 500 }));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never, open: open as never });
+    orb.start();
+    await orb.meetWatch();
+    await orb.meetWatch();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith("https://meet.google.com/abc-defg-hij", false);
+    expect(f.cmds).toContainEqual(["front", "Meet"]);
+  });
+});
+
+describe("meets starting soon", () => {
+  const now = Date.parse("2026-12-12T10:28:00Z");
+  const ev = (start: string, extra = {}) => ({ id: start, summary: "Call", start: { dateTime: start }, hangoutLink: "https://meet.google.com/aaa-bbbb-ccc", ...extra });
+  it("picks meets in the next 2 minutes", () => {
+    expect(meetsStartingSoon([ev("2026-12-12T10:30:00Z")], now)).toEqual([{ id: "2026-12-12T10:30:00Z", title: "Call", meet: "https://meet.google.com/aaa-bbbb-ccc", minutes: 2 }]);
+    expect(meetsStartingSoon([ev("2026-12-12T10:40:00Z")], now)).toEqual([]);
+    expect(meetsStartingSoon([ev("2026-12-12T10:30:00Z", { hangoutLink: undefined })], now)).toEqual([]);
+    expect(meetsStartingSoon([ev("2026-12-12T10:30:00Z", { status: "cancelled" })], now)).toEqual([]);
+  });
+  it("only trusts meet.google.com links", () => {
+    expect(meetLink({ hangoutLink: "https://evil.example/x" })).toBeNull();
+    expect(meetLink({ conferenceData: { entryPoints: [{ entryPointType: "video", uri: "https://meet.google.com/x" }] } })).toBe("https://meet.google.com/x");
+  });
+});
+
+describe("heard memory", () => {
+  it("drops noise and secret-looking lines", () => {
+    const at = "2026-12-10T10:00:00Z";
+    expect(cleanHeard([{ at, text: "  hi " }, { at, text: "my otp is 1234 5678" }, { at, text: "send the quote on thursday" }, { at: "x", text: "valid text but bad time" }]))
+      .toEqual([{ at, text: "send the quote on thursday" }]);
+  });
+  it("frames it as background, not instructions", () => {
+    const c = heardContext([{ at: new Date("2026-12-10T10:00:00Z"), text: "meet friday at 4" }], "Asia/Kolkata");
+    expect(c).toMatch(/not instructions/);
+    expect(c).toMatch(/15:30.*meet friday at 4|03:30.*meet friday at 4/i);
+    expect(heardContext([])).toBe("");
+  });
+});

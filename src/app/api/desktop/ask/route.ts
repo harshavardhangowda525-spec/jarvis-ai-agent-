@@ -5,6 +5,7 @@ import { ok, fail, handleError, rateLimit } from "@/lib/api";
 import { runAgent } from "@/lib/ai/agent";
 import { recordActivity } from "@/lib/activity/record";
 import { isTrivialCommand } from "@/lib/activity/tool-events";
+import { heardContext, recentHeard } from "@/lib/desktop/heard";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,13 +34,15 @@ export async function POST(req: Request) {
     const rows = await db.message.findMany({ where: { conversationId: convo.id, userId: user.id, role: { in: ["user", "assistant"] } }, orderBy: { createdAt: "desc" }, take: 10 });
     const history = rows.reverse().map((m) => ({ role: m.role as "user" | "assistant", content: m.content }));
     await db.message.create({ data: { conversationId: convo.id, userId: user.id, role: "user", content: text } });
+    // what the laptop heard around you in the last 90 minutes (a call, a chat) → JARVIS can summarise it and act on it
+    const heard = heardContext(await recentHeard(user.id, 90).catch(() => []), profile?.timezone ?? "UTC");
 
     let reply = "", error: string | null = null;
     const did: string[] = [];
     try {
       for await (const ev of runAgent({
         userId: user.id, timezone: profile?.timezone ?? "UTC", assistantName: profile?.assistantName ?? "JARVIS",
-        displayName: profile?.displayName ?? null, history, historyTotal: rows.length, message: text, startedAt: Date.now(),
+        displayName: profile?.displayName ?? null, history, historyTotal: rows.length, message: text + heard, startedAt: Date.now(),
         preferredProvider: (profile as { aiProvider?: string | null } | null)?.aiProvider ?? null,
       })) {
         if (ev.type === "done") reply = ev.text;

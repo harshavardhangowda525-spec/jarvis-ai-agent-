@@ -63,6 +63,7 @@ public static class JvOrb {
   const int N = 760, W = 190; // particles; orb window size (the orb + its glow)
   static readonly Random rnd = new Random();
   public static bool On = false;
+  public static volatile bool Hidden = false;
 
   // the card beside the orb
   static string cMode = "none", cTag = "", cTitle = "", cText = "", cMeta = "";
@@ -111,10 +112,14 @@ public static class JvOrb {
 
   /** Commands from the JARVIS helper (UI thread). */
   public static bool Handle(string cmd, string[] p) {
-    if (cmd == "orb-on") { Start(); return true; }
+    if (cmd == "orb-on") { Start(); if (p.Length > 1 && p[1] == "hidden") Hidden = true; return true; }
+    if (cmd == "front" && p.Length > 1) { JvFront.Raise(p[1]); return true; }
     if (!On) return cmd.StartsWith("orb") || cmd == "card" || cmd == "listen" || cmd == "mute" || cmd == "play" || cmd == "stopplay" || cmd == "speak" || cmd == "rec";
     if (cmd == "orb" && p.Length > 1) { state = p[1]; colT = StateColor(state); sizeT = StateSize(state); if (state == "openup") flyT = 0.001; return true; }
     if (cmd == "orb-off") { OrbWin.Hide(); CardWin.Hide(); return true; }
+    // asleep: nothing on screen, but the ears keep listening for "Jarvis, wake up"
+    if (cmd == "orb-hide") { Hidden = true; return true; }
+    if (cmd == "orb-show") { Hidden = false; if (!OrbWin.Visible) OrbWin.Show(); return true; }
     if (cmd == "card" && p.Length > 1) { SetCard(string.Join("\t", p, 1, p.Length - 1)); return true; }
 #if SPEECH
     if (cmd == "listen") { Ears.Listen(); return true; }
@@ -147,6 +152,7 @@ public static class JvOrb {
 
   static void Frame() {
     tick++;
+    if (Hidden) { if (OrbWin.Visible) OrbWin.Hide(); if (CardWin.Visible) CardWin.Hide(); return; }
     double t = tick / 30.0;
     col = Mix(col, colT, 0.12);
     size += (sizeT - size) * 0.15;
@@ -358,6 +364,47 @@ public static class JvOrb {
  * auto: stops by itself ~1.2 s after you stop talking (it watches the mic level), gives up if you say
  * nothing for 6 s; at most 10 s. Without Windows speech recognition there's no level: click again to stop.
  */
+/** "Jarvis, open up": bring the dashboard window to the front, maximised, without a click on the taskbar. */
+public static class JvFront {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr h);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+  public static void Raise(string title) {
+    Thread th = new Thread(delegate () {
+      DateTime until = DateTime.Now.AddSeconds(12);
+      string want = title.ToLowerInvariant();
+      while (DateTime.Now < until) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate (IntPtr h, IntPtr l) {
+          if (!IsWindowVisible(h)) return true;
+          StringBuilder sb = new StringBuilder(512); GetWindowText(h, sb, 512);
+          string t = sb.ToString().ToLowerInvariant();
+          if (t.Length == 0 || t.IndexOf(want) < 0) return true;
+          uint pid; GetWindowThreadProcessId(h, out pid);
+          string name = "";
+          try { name = System.Diagnostics.Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant(); } catch (Exception) { }
+          if (name == "msedge" || name == "chrome" || name == "brave" || name == "firefox" || name == "opera") { found = h; return false; }
+          return true;
+        }, IntPtr.Zero);
+        if (found != IntPtr.Zero) {
+          // a tap of Alt lets this program hand the focus over (Windows blocks focus changes from background apps otherwise)
+          keybd_event(0x12, 0, 0, UIntPtr.Zero); keybd_event(0x12, 0, 2, UIntPtr.Zero);
+          ShowWindow(found, 3); BringWindowToTop(found); SetForegroundWindow(found);
+          return;
+        }
+        Thread.Sleep(300);
+      }
+    });
+    th.IsBackground = true; th.Start();
+  }
+}
+
 public static class MicRec {
   [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
   static volatile bool on = false;
@@ -472,6 +519,46 @@ public static class Ears {
   public static volatile bool Muted = false;
   public static double Level = 0;
   static volatile bool waiting = false;
+  static System.Threading.Timer watchdog;
+  static DateTime lastAudio = DateTime.Now;
+  static SpeechRecognitionEngine amb;
+  static readonly object gate = new object();
+
+  /** Start recognition again (it must never stay off). Already running = nothing happens. */
+  static void Resume() {
+    lock (gate) {
+      try { eng.SetInputToDefaultAudioDevice(); } catch (Exception) { }
+      try { eng.RecognizeAsync(RecognizeMode.Multiple); lastAudio = DateTime.Now; } catch (Exception) { }
+    }
+  }
+  /** No sound level at all for a while = the mic went away or recognition stalled: start again. */
+  static void Watch() {
+    if (eng == null || MicRec.On) return;
+    if ((DateTime.Now - lastAudio).TotalSeconds < 20) return;
+    try { eng.RecognizeAsyncCancel(); } catch (Exception) { }
+    Thread.Sleep(600);
+    Resume();
+    JvOverlay.Emit("ears\trestarted");
+  }
+
+  /** Always-on memory: a second recognizer writes down what it hears (not "Jarvis …" commands), so JARVIS knows what was said. */
+  static void StartAmbient(RecognizerInfo pick) {
+    if (Environment.GetEnvironmentVariable("ORB_AMBIENT") == "off") return;
+    try {
+      amb = new SpeechRecognitionEngine(pick);
+      amb.SetInputToDefaultAudioDevice();
+      amb.LoadGrammar(new DictationGrammar());
+      amb.SpeechRecognized += delegate (object s, SpeechRecognizedEventArgs e) {
+        if (Muted || MicRec.On) return;
+        string t = e.Result.Text;
+        if (e.Result.Confidence < 0.3f || e.Result.Words.Count < 3) return;
+        if (t.ToLowerInvariant().IndexOf("jarvis") >= 0) return;
+        JvOverlay.Emit("ambient\t" + t.Replace("\t", " ").Replace("\n", " "));
+      };
+      amb.RecognizeCompleted += delegate { try { amb.SetInputToDefaultAudioDevice(); amb.RecognizeAsync(RecognizeMode.Multiple); } catch (Exception) { } };
+      amb.RecognizeAsync(RecognizeMode.Multiple);
+    } catch (Exception) { amb = null; }
+  }
 
   public static void Start() {
     try {
@@ -495,9 +582,14 @@ public static class Ears {
       Grammar gOrbCmd = new Grammar(ob); gOrbCmd.Name = "cmd";
       eng.LoadGrammar(gOpen); eng.LoadGrammar(gWake); eng.LoadGrammar(gCmd); eng.LoadGrammar(gDict); eng.LoadGrammar(gSummon); eng.LoadGrammar(gOrbCmd);
       eng.SpeechRecognized += OnHeard;
-      eng.AudioLevelUpdated += delegate (object s, AudioLevelUpdatedEventArgs e) { Level = Math.Min(1.0, e.AudioLevel / 60.0); };
+      // never stop listening: if Windows ends recognition (mic unplugged, device change, an error), start it again
+      eng.RecognizeCompleted += delegate { Resume(); };
+      watchdog = new System.Threading.Timer(delegate { Watch(); }, null, 15000, 15000);
+      eng.AudioLevelUpdated += delegate (object s, AudioLevelUpdatedEventArgs e) { Level = Math.Min(1.0, e.AudioLevel / 60.0); lastAudio = DateTime.Now; };
+      lastAudio = DateTime.Now;
       eng.RecognizeAsync(RecognizeMode.Multiple);
       JvOverlay.Emit("speech\ton\t" + pick.Culture.Name);
+      StartAmbient(pick);
     } catch (Exception ex) { JvOverlay.Emit("speech\toff\t" + ex.Message.Replace("\t", " ").Replace("\n", " ")); }
   }
 
