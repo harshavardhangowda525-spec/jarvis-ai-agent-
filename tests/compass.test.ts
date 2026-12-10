@@ -33,3 +33,16 @@ describe("compass writes", () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe("compass crm api", () => {
+  it("builds the requests", async () => {
+    const { compassRequest } = await import("@/lib/tools/compass-summary");
+    const c = { url: "https://c.app", token: "t" };
+    expect(compassRequest(c, { action: "search", table: "leads", query: "Ravi" }).url).toBe("https://c.app/api/jarvis/search?table=leads&q=Ravi");
+    const u = compassRequest(c, { action: "update", table: "leads", id: "7", values: { stage: "proposal" } });
+    expect(u.url).toBe("https://c.app/api/jarvis/rows?table=leads&id=7");
+    expect(u.init.method).toBe("PATCH");
+    expect(compassRequest(c, { action: "followups" }).url).toBe("https://c.app/api/jarvis/followups?scope=today");
+    expect(() => compassRequest(c, { action: "update", table: "leads" })).toThrow(/Which row/);
+  });
+});
