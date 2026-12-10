@@ -93,3 +93,21 @@ export const compassCrmTool: ToolDefinition<CrmInput> = {
     return { data: text.length > 12_000 ? text.slice(0, 12_000) + "…" : data, summary: i.action === "add" ? "Added in Compass." : i.action === "update" ? "Updated in Compass." : i.action === "delete" ? "Deleted in Compass." : "Got it from Compass." };
   },
 };
+
+/** Same text the laptop's helper looks for (operator/src/desktop/worker.mjs OPEN_COMPASS). */
+export const OPEN_COMPASS_GOAL = "@open:compass";
+
+export const compassOpenTool: ToolDefinition<Record<string, never>> = {
+  name: "compass_open",
+  description: "Open the user's Infinity Compass CRM website on their laptop, in JARVIS's browser, already signed in with their saved Compass login: 'open Compass', 'open my CRM', 'pull up the CRM'. Use this when they want to SEE the CRM; use compass / compass_crm to read or change records.",
+  schema: z.object({}),
+  inputSchema: { type: "object", properties: {} },
+  agentScope: "jarvis",
+  activityLabel: "Opening Compass",
+  async execute(_i, ctx) {
+    const { queueTask, DesktopError } = await import("@/lib/desktop/service");
+    try { await queueTask(ctx.userId, OPEN_COMPASS_GOAL); }
+    catch (e) { if (e instanceof DesktopError) throw new ToolError(e.message); throw e; }
+    return { data: { queued: true }, summary: "Opening Compass on your laptop and signing you in — a few seconds." };
+  },
+};

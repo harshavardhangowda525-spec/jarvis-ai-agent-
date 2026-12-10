@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { isOpenCompass } from "../crm/compass.mjs";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
@@ -74,7 +75,7 @@ export class CornerOrb {
     this.fetch = fetchImpl; this.link = () => orbLink(link, env); this.platform = platform; this.tmp = tmp; this.env = env;
     this.openImpl = open;
     this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
-    this.speech = null; this.onStop = () => {}; this.active = false;
+    this.speech = null; this.onStop = () => {}; this.active = false; this.openCompass = null;
     this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = [];
   }
 
@@ -171,6 +172,13 @@ export class CornerOrb {
       }
       if (!cmd || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
       if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(); return; }
+      // "open Compass / my CRM": straight to the CRM, signed in (no trip to the server)
+      if (isOpenCompass(cmd) && this.openCompass) {
+        this.set("working", { mode: "working", tag: "CRM", title: "Opening Compass and signing you in…", wave: "0" });
+        const r = await this.openCompass().catch((e) => ({ ok: false, note: `Couldn't open Compass: ${e.message}` }));
+        await this.say(r.note, [], { kind: "crm", head: "COMPASS CRM", accent: "#67e8f9", title: r.ok ? "Open in front of you" : "Didn't open", items: [] });
+        return;
+      }
       this.set("thinking", { mode: "thinking", tag: "BRAIN", title: subtitle(cmd, 160), wave: "0" });
       const r = await this.api("/api/desktop/ask", { text: cmd });
       const did = (r.did ?? []).slice(0, 4).map((t) => ({ t: subtitle(t, 70), s: "done" }));

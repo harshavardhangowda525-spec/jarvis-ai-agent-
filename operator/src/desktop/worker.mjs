@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
+/** The job JARVIS queues for "open Compass" (same text as OPEN_COMPASS_GOAL on the server). */
+export const OPEN_COMPASS = "@open:compass";
 import { spawn, execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { log } from "../log.mjs";
@@ -155,7 +157,8 @@ export const onHandsStop = (f) => { stopHandlers.add(f); };
 export const runWinPs = (a) => hands().op(a);
 
 export class DesktopWorker {
-  constructor({ pollMs = 3000, fetchImpl = fetch, ps = runWinPs, overlay = null, platform = process.platform, orb = null } = {}) {
+  constructor({ pollMs = 3000, fetchImpl = fetch, ps = runWinPs, overlay = null, platform = process.platform, orb = null, compass = null } = {}) {
+    this.compass = compass;
     this.pollMs = pollMs; this.fetch = fetchImpl; this.ps = ps; this.platform = platform; this.timer = null; this.busy = false; this.warned = "";
     // the corner orb (when it's running) shows the steps and asks Yes / No; otherwise the bar does
     this.orb = orb; this.started = false;
@@ -219,6 +222,15 @@ export class DesktopWorker {
     this.warned = "";
     if (!task) return;
     this.busy = true;
+    // "open Compass" from JARVIS (dashboard or phone): open the CRM and sign in, no screen-reading needed
+    if (task.goal === OPEN_COMPASS && this.compass) {
+      try {
+        const r = await this.compass.open().catch((e) => ({ ok: false, note: `Couldn't open Compass: ${e.message}` }));
+        await this.api("/api/desktop/tasks", { action: "report", id: task.id, status: r.ok ? "done" : "failed", result: r.note }).catch(() => {});
+        if (this.orb?.active) this.orb.finished(r.ok ? "done" : "failed", r.note);
+      } finally { this.busy = false; }
+      return;
+    }
     log.info(`[desktop] job on ${os.hostname()}: ${task.goal}`);
     this.started = false;
     try { const r = await this.computer.run(task); log.info(`[desktop] ${r.status}: ${r.say}`); if (this.orb?.active) this.orb.finished(r.status, r.say); }

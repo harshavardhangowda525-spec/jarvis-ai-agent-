@@ -24,6 +24,7 @@ import { DesktopWorker } from "./src/desktop/worker.mjs";
 import { CornerOrb } from "./src/desktop/orb.mjs";
 import { RemoteTicks } from "./src/ticks.mjs";
 import { WhatsAppWeb } from "./src/whatsapp/web.mjs";
+import { CompassOpener } from "./src/crm/compass.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -67,7 +68,10 @@ const calls = new CallsWindow();
 // Phone Link calling is OFF unless you turn it on (OPERATOR_CALLS=on or JARVIS_CALLS=on in operator\.env)
 if (/^(1|on|true|yes)$/i.test(process.env.OPERATOR_CALLS ?? process.env.JARVIS_CALLS ?? "")) calls.start();
 // JARVIS on your laptop: opening apps and working on the screen (no orb)
-const desktop = new DesktopWorker({ orb });
+// "Jarvis, open Compass": opens your CRM in JARVIS's browser and signs you in (COMPASS_EMAIL / COMPASS_PASSWORD)
+const compass = new CompassOpener({ mgr });
+orb.openCompass = () => compass.open();
+const desktop = new DesktopWorker({ orb, compass });
 orb.onStop = () => desktop.stop();
 if (process.env.OPERATOR_DESKTOP !== "off") desktop.start();
 // JARVIS on Vercel: its every-minute background jobs run from here (off when JARVIS runs on this laptop)
