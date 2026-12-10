@@ -10,7 +10,8 @@ export function voiceStudioConfig(env: Record<string, string | undefined> = proc
   const voice = env.VOICESTUDIO_VOICE?.trim();
   if (!voice) return null;
   return {
-    url: (env.VOICESTUDIO_URL?.trim() || "http://localhost:3900").replace(/\/+$/, ""),
+    // 127.0.0.1, not "localhost": on Windows Node may try IPv6 (::1) first, where VoiceStudio isn't listening
+    url: (env.VOICESTUDIO_URL?.trim() || "http://127.0.0.1:3900").replace(/\/+$/, "").replace(/\/\/localhost(?=[:/]|$)/i, "//127.0.0.1"),
     voice, model: env.VOICESTUDIO_MODEL?.trim() || "omnivoice", key: env.VOICESTUDIO_API_KEY?.trim() || "",
   };
 }
@@ -39,5 +40,8 @@ export async function voiceStudioTts(text: string): Promise<Buffer> {
     const j = await res.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new Error(`VoiceStudio said ${res.status}: ${j?.error?.message ?? "error"}`);
   }
-  return Buffer.from(await res.arrayBuffer());
+  const wav = Buffer.from(await res.arrayBuffer());
+  if (!announced) { announced = true; console.info(`[tts] speaking with VoiceStudio's "${c.voice}" voice`); }
+  return wav;
 }
+let announced = false;
