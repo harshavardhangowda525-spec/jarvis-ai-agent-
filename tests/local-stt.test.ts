@@ -1,0 +1,31 @@
+import { describe, it, expect, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { wavToMono16k, cleanWhisper } from "@/lib/voice/local-stt";
+
+const wav = (rate: number, ch: number, samples: number[]) => {
+  const pcm = Buffer.alloc(samples.length * 2); samples.forEach((v, i) => pcm.writeInt16LE(v, i * 2));
+  const h = Buffer.alloc(44);
+  h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(ch, 22);
+  h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * ch * 2, 28); h.writeUInt16LE(ch * 2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40);
+  return Buffer.concat([h, pcm]);
+};
+
+describe("on-laptop speech recognition", () => {
+  it("reads the orb's 16 kHz WAV", () => {
+    const a = wavToMono16k(wav(16000, 1, [16384, -16384, 0]))!;
+    expect(Array.from(a)).toEqual([0.5, -0.5, 0]);
+  });
+  it("mixes stereo and resamples 32 kHz → 16 kHz", () => {
+    const a = wavToMono16k(wav(32000, 2, [16384, 16384, 0, 0, 16384, 16384, 0, 0]))!;
+    expect(a.length).toBe(2);
+    expect(a[0]).toBeCloseTo(0.5);
+  });
+  it("isn't fooled by other audio", () => {
+    expect(wavToMono16k(Buffer.from("not audio at all, a webm maybe......................"))).toBeNull();
+  });
+  it("drops what Whisper invents from noise", () => {
+    expect(cleanWhisper(" Thank you. ")).toBe("");
+    expect(cleanWhisper("[BLANK_AUDIO]")).toBe("");
+    expect(cleanWhisper("Jarvis, thank you for the update")).toBe("Jarvis, thank you for the update");
+  });
+});

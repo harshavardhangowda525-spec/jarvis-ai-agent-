@@ -360,7 +360,7 @@ export class CornerOrb {
     const l = this.link(); if (!l) return null;
     const form = new FormData();
     form.append("audio", new Blob([Buffer.from(b64, "base64")], { type: "audio/wav" }), "orb.wav");
-    const r = await this.go(l, "/api/voice/stt", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(30_000) });
+    const r = await this.go(l, "/api/voice/stt", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(60_000) });
     const j = await r.json().catch(() => null);
     return r.ok && j?.ok ? String(j.data?.text || "").trim() || null : null;
   }

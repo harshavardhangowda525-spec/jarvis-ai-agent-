@@ -4,9 +4,13 @@ import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { VoiceNotConfiguredError, VoiceProviderError } from "@/lib/voice/provider";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
 import { groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
+import { localSttAvailable, localTranscribe, warmLocalStt } from "@/lib/voice/local-stt";
 import { sarvamAvailable, sarvamTranscribe } from "@/lib/voice/sarvam";
 
 export const runtime = "nodejs";
+
+// load the on-laptop speech recognition as soon as JARVIS starts serving voice
+if (!process.env.VERCEL && process.env.NEXT_PHASE !== "phase-production-build") warmLocalStt();
 export const maxDuration = 30;
 
 /** Speech-to-text: accepts a recorded audio blob, returns the transcript. */
@@ -21,8 +25,9 @@ export async function POST(req: NextRequest) {
     // kept for phone calls — it hears you here only if you ask for it (JARVIS_STT=sarvam).
     const useGroq = groqSttAvailable();
     const useSarvam = sarvamAvailable() && process.env.JARVIS_STT === "sarvam";
-    if (!provider.isConfigured() && !useGroq && !useSarvam) {
-      return fail("Speech recognition needs GROQ_API_KEY (free at console.groq.com) in .env.local.", 503);
+    const useLocal = localSttAvailable();
+    if (!provider.isConfigured() && !useGroq && !useSarvam && !useLocal) {
+      return fail("Speech recognition isn't set up — run npm run local once on this laptop (it installs JARVIS's own, free speech recognition).", 503);
     }
 
     const form = await req.formData();
@@ -32,6 +37,11 @@ export async function POST(req: NextRequest) {
     if (file.size > 25 * 1024 * 1024) return fail("Audio too large.", 413);
 
     let result;
+    // on this laptop, free and offline: Whisper (the orb's recordings are WAV; the browser's go below)
+    if (useLocal && !useSarvam) {
+      try { result = await localTranscribe(file); }
+      catch (e) { if ((e as Error).message !== "not a WAV") console.warn("[stt] local speech recognition failed, using the backup:", (e as Error).message); }
+    }
     // Sarvam only when you chose it (JARVIS_STT=sarvam); the others are the backup
     if (useSarvam) {
       try { result = await sarvamTranscribe(file); }
@@ -40,6 +50,7 @@ export async function POST(req: NextRequest) {
         console.warn("[stt] Sarvam failed, using the backup:", (e as Error).message);
       }
     }
+    if (!result && !provider.isConfigured() && !useGroq) return fail("JARVIS couldn't make out that recording on this laptop.", 502);
     if (!result) try {
       result = useGroq ? await groqTranscribe(file) : await provider.transcribe(file, file.type || "audio/webm");
     } catch (e) {
