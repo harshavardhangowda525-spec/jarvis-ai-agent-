@@ -17,11 +17,12 @@ export async function POST(req: NextRequest) {
     if (!rl.allowed) return fail("Slow down — too many voice requests.", 429);
 
     const provider = getVoiceProvider();
-    // no ElevenLabs on this PC → Groq's Whisper (same key JARVIS already uses)
-    const useGroq = !provider.isConfigured() && groqSttAvailable();
-    const useSarvam = sarvamAvailable();
+    // Groq's Whisper first: free, and the same key JARVIS already answers with. Sarvam costs credits and is
+    // kept for phone calls — it hears you here only if you ask for it (JARVIS_STT=sarvam).
+    const useGroq = groqSttAvailable();
+    const useSarvam = sarvamAvailable() && process.env.JARVIS_STT === "sarvam";
     if (!provider.isConfigured() && !useGroq && !useSarvam) {
-      return fail("Speech recognition needs SARVAM_API_KEY, ELEVENLABS_API_KEY or GROQ_API_KEY in .env.local.", 503);
+      return fail("Speech recognition needs GROQ_API_KEY (free at console.groq.com) in .env.local.", 503);
     }
 
     const form = await req.formData();
@@ -31,7 +32,7 @@ export async function POST(req: NextRequest) {
     if (file.size > 25 * 1024 * 1024) return fail("Audio too large.", 413);
 
     let result;
-    // Sarvam first when its key is set (Indian English, Hindi, Kannada); the others are the backup
+    // Sarvam only when you chose it (JARVIS_STT=sarvam); the others are the backup
     if (useSarvam) {
       try { result = await sarvamTranscribe(file); }
       catch (e) {

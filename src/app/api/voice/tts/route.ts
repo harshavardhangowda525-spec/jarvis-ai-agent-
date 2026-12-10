@@ -56,7 +56,8 @@ export async function POST(req: NextRequest) {
     }
     // Sarvam (SARVAM_API_KEY): JARVIS's own voice first — and every agent's when ElevenLabs isn't set up.
     // If Sarvam fails, the voices below take over, so JARVIS never goes silent.
-    if (sarvamAvailable() && (!agent || agent === "jarvis" || !provider.isConfigured() || process.env.JARVIS_VOICE === "sarvam")) {
+    // Sarvam costs credits and is kept for phone calls: it speaks here only with JARVIS_VOICE=sarvam
+    if (sarvamAvailable() && process.env.JARVIS_VOICE === "sarvam") {
       const key = `sarvam|${l}|${text}`;
       let wav = cache.get(key);
       if (!wav) {
