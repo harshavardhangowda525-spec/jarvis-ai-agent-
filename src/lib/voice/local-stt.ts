@@ -39,9 +39,13 @@ export function wavToMono16k(buf: Buffer): Float32Array | null {
 }
 
 /** Whisper "hears" these in background noise — drop them. Pure (tested). */
+// what Whisper "hears" in silence / fan noise / keyboard clicks (it was trained on YouTube captions)
+const FILLER = /^(thank you( (so|very) much)?( for watching)?|thanks( (a lot|for watching))?|you|bye(-bye)?|okay|ok|so|oh|ah|uh|um|hmm|mm|yeah|i'm sorry|sorry|please subscribe( to my channel)?|subtitles by.*|amara\.org.*|see you (next time|later)|the end|music|applause|\.+|…)$/i;
 export function cleanWhisper(t: string): string {
-  const s = String(t || "").replace(/\[(?:[^\]]*)\]|\((?:music|noise|silence|applause|laughs?)\)/gi, " ").replace(/\s+/g, " ").trim();
-  if (/^(thank you( (so much|very much))?|thanks( for watching)?|you|bye|okay|so|uh|um|hmm|\.+)[.!?,]*$/i.test(s)) return "";
+  const s = String(t || "").replace(/\[(?:[^\]]*)\]|\((?:[^)]*)\)|♪+|\*[^*]*\*/g, " ").replace(/\s+/g, " ").trim();
+  // "Thank you. Thank you." / "Bye. Thanks for watching!" → nothing was really said
+  const parts = s.split(/[.!?,;]+/).map((x) => x.trim()).filter(Boolean);
+  if (!parts.length || parts.every((x) => FILLER.test(x))) return "";
   if (/^(thank you for watching|please subscribe|subtitles by)/i.test(s)) return "";
   return s;
 }

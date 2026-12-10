@@ -240,3 +240,19 @@ describe("orb: quiet while the dashboard is open", () => {
     expect(f.cmds).toContainEqual(["orb-on"]);
   });
 });
+
+describe("orb: doesn't come up by itself", () => {
+  it("ignores Whisper's noise phrases, mid-sentence mentions and small talk", async () => {
+    const { cleanWhisper } = await import("../src/lib/voice/local-stt");
+    const { wakeText, isSmallTalk } = await import("../operator/src/desktop/orb.mjs");
+    expect(cleanWhisper("Thank you. Thank you.")).toBe("");
+    expect(cleanWhisper(" Bye. Thanks for watching!")).toBe("");
+    expect(cleanWhisper("(keyboard clicking) You")).toBe("");
+    expect(cleanWhisper("Jarvis, what's on my calendar?")).toBe("Jarvis, what's on my calendar?");
+    expect(wakeText("I was telling my friend that Jarvis is cool")).toBeNull();
+    expect(wakeText("ok so Jarvis, open up")).toBe("Jarvis, open up");
+    expect(isSmallTalk("Thank you.")).toBe(true);
+    expect(isSmallTalk("thanks Jarvis!")).toBe(true);
+    expect(isSmallTalk("thank you, send the quote to Ravi")).toBe(false);
+  });
+});

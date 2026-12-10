@@ -41,8 +41,12 @@ export const wakeText = (t) => {
     // how speech-to-text tends to write "Jarvis" in an Indian accent / noisy room
     .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|jarbis|jarvies|jar\s?vis|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
   const i = s.search(/\bJarvis\b/);
-  return i < 0 ? null : s.slice(i).trim();
+  // only when you call it: "Jarvis" near the start ("ok so Jarvis, …"), not mentioned mid-sentence
+  if (i < 0 || s.slice(0, i).trim().split(/\s+/).filter(Boolean).length > 3) return null;
+  return s.slice(i).trim();
 };
+/** "Thank you", "okay", "cool" — nothing to do, so JARVIS stays quiet. Pure (tested). */
+export const isSmallTalk = (t) => /^(thank(s| you)( (so|very) much| a lot)?|ok(ay)?|cool|great|nice|got it|alright|all right|fine|good|hmm+|uh+|um+|yeah|yes|no|bye|you)( (jarvis|boss|buddy))?[.!?, ]*$/i.test(String(t || "").trim());
 /** A job's pop-up (from JARVIS) → the orb's card. Pure (tested). */
 export const popupCard = (p, reply = "") => {
   if (!p || typeof p !== "object" || !p.head) return null;
@@ -185,7 +189,7 @@ export class CornerOrb {
         if (this.speech === "vad") this.expectUntil = Date.now() + 20_000;
         return;
       }
-      if (!cmd || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
+      if (!cmd || isSmallTalk(cmd) || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
       if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(); return; }
       if (isForgetVoice(cmd)) { await this.forgetVoice(); return; }
       if (isLearnVoice(cmd)) { await this.startEnroll(); return; }
@@ -319,7 +323,7 @@ export class CornerOrb {
       // what it heard, so you can see why it did / didn't react (ORB_LOG_HEARD=off hides it)
       if (this.env.ORB_LOG_HEARD !== "off") log.info(`[orb] heard: "${subtitle(said, 120)}"${wake ? " → for me" : ""}`);
       // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
-      if (!wake && this.expectUntil > Date.now() && !this.asleep) { this.expectUntil = 0; return this.heard(said, ""); }
+      if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now())) return; this.expectUntil = 0; return this.heard(said, ""); }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
       const cmd = command(wake);
       if (this.asleep) { if (isOpenUp(cmd) || isOpenUp(wake)) await this.openUp(); return; }
