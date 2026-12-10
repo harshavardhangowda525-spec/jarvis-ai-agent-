@@ -1,5 +1,6 @@
 node_modules/
 browser-data/
+wa-data/
 .operator-token
 *.log
 .finder.json

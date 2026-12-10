@@ -23,6 +23,7 @@ import { CallsWindow } from "./src/calls/caller.mjs";
 import { DesktopWorker } from "./src/desktop/worker.mjs";
 import { CornerOrb } from "./src/desktop/orb.mjs";
 import { RemoteTicks } from "./src/ticks.mjs";
+import { WhatsAppWeb } from "./src/whatsapp/web.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -71,6 +72,9 @@ orb.onStop = () => desktop.stop();
 if (process.env.OPERATOR_DESKTOP !== "off") desktop.start();
 // JARVIS on Vercel: its every-minute background jobs run from here (off when JARVIS runs on this laptop)
 new RemoteTicks().start();
+// WhatsApp from your own number: WhatsApp Web kept open in JARVIS's browser (OPERATOR_WHATSAPP=off turns it off)
+const whatsapp = new WhatsAppWeb();
+whatsapp.start();
 // the Stop button on the "JARVIS is working" label stops whatever JARVIS is doing
 mgr.onUserStop = () => { session.stop(); finder.stop(); desktop.stop(); };
 
@@ -80,6 +84,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
     log.info("Shutting down…");
     desktop.stopLoop();
     await calls.close();
+    await whatsapp.stop();
     await mgr.close();
     process.exit(0);
   });

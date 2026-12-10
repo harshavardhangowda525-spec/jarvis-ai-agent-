@@ -1,0 +1,173 @@
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { log } from "../log.mjs";
+import { readLink } from "../maps/finder.mjs";
+
+/**
+ * WhatsApp from your own number: WhatsApp Web kept open (minimised) in JARVIS's own browser profile,
+ * linked once with a QR like any linked device. JARVIS queues messages; this sends them within seconds
+ * and passes new unread chats back. No API keys. Kept warm so a send takes ~2-4 s, never a cold start.
+ */
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PROFILE = path.resolve(__dirname, "../../wa-data");
+const LINKED = path.join(PROFILE, ".linked");
+const URL_HOME = "https://web.whatsapp.com/";
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const CHAT_LIST = "#pane-side";
+const QR = 'canvas[aria-label*="Scan" i], div[data-ref] canvas';
+const BOX = 'footer div[contenteditable="true"]';
+
+/** Prefer the JARVIS running on this laptop (fast), else the online one. Pure. */
+export const waLink = (read = readLink, env = process.env) => {
+  const l = read();
+  const local = String(env.JARVIS_LOCAL_URL || "").replace(/\/+$/, "");
+  return l && local ? { ...l, url: local } : l;
+};
+
+/** One chat row of WhatsApp Web's list → { chat, text }. Lines: name, time, preview…, unread count. Pure (tested). */
+export function parseRow(raw) {
+  const lines = String(raw || "").split("\n").map((s) => s.trim()).filter(Boolean);
+  if (lines.length < 2) return null;
+  const chat = lines[0];
+  const rest = lines.slice(1).filter((l) => !/^\d{1,4}$/.test(l)) // unread badge
+    .filter((l, i) => !(i === 0 && /^(\d{1,2}[:.]\d{2}\s*(am|pm)?|yesterday|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\/\d{1,2}\/\d{2,4})$/i.test(l)));
+  const text = rest.join(" ").replace(/\s+/g, " ").trim();
+  return chat && text ? { chat: chat.slice(0, 120), text: text.slice(0, 600) } : null;
+}
+
+/** Random gap between two sends — WhatsApp flags machine-gun sending. */
+export const gapMs = (rand = Math.random) => 3000 + Math.floor(rand() * 3000);
+
+export class WhatsAppWeb {
+  constructor({ fetchImpl = fetch, link = () => waLink(), launch = null, env = process.env, linkedFile = LINKED } = {}) {
+    this.fetch = fetchImpl; this.link = link; this.launchImpl = launch; this.env = env; this.linkedFile = linkedFile;
+    this.ctx = null; this.page = null; this.sendPage = null; this.opening = null;
+    this.loggedIn = false; this.needsQr = false; this.sent = []; this.inbox = []; this.lastScan = 0; this.timer = null; this.stopped = false;
+    this.pollMs = env.JARVIS_LOCAL_URL ? 3000 : 12000;
+  }
+
+  start() {
+    if (this.env.OPERATOR_WHATSAPP === "off") return false;
+    // linked before → open WhatsApp Web now (minimised) so the first send is instant
+    if (fs.existsSync(this.linkedFile)) void this.open(false).catch((e) => log.warn(`[whatsapp] ${e.message}`));
+    const loop = async () => {
+      await this.tick().catch((e) => log.warn(`[whatsapp] ${e.message}`));
+      if (!this.stopped) { this.timer = setTimeout(loop, this.pollMs); this.timer.unref?.(); }
+    };
+    this.timer = setTimeout(loop, 2000); this.timer.unref?.();
+    return true;
+  }
+
+  async stop() { this.stopped = true; clearTimeout(this.timer); await this.ctx?.close().catch(() => {}); }
+
+  async launch() {
+    if (this.launchImpl) return this.launchImpl();
+    const { chromium } = await import("playwright");
+    const opts = { headless: false, viewport: null, args: ["--start-minimized", "--disable-blink-features=AutomationControlled"], ignoreDefaultArgs: ["--enable-automation"] };
+    let last;
+    for (const channel of ["chrome", "msedge", undefined]) {
+      try { return await chromium.launchPersistentContext(PROFILE, channel ? { ...opts, channel } : opts); } catch (e) { last = e; }
+    }
+    throw new Error(`Couldn't open a browser for WhatsApp (${last?.message?.split("\n")[0]})`);
+  }
+
+  /** Open WhatsApp Web (once). show=true brings the window up — for scanning the QR. */
+  async open(show) {
+    if (!this.ctx) {
+      this.opening ??= (async () => {
+        this.ctx = await this.launch();
+        this.ctx.on("close", () => { this.ctx = null; this.page = null; this.sendPage = null; this.loggedIn = false; });
+        this.page = this.ctx.pages()[0] ?? (await this.ctx.newPage());
+        await this.page.goto(URL_HOME, { waitUntil: "domcontentloaded" }).catch(() => {});
+      })().finally(() => { this.opening = null; });
+      await this.opening;
+    }
+    await this.window(show ? "normal" : "minimized");
+    if (show) await this.page?.bringToFront().catch(() => {});
+  }
+
+  async window(state) {
+    try {
+      const s = await this.ctx.newCDPSession(this.page);
+      const { windowId } = await s.send("Browser.getWindowForTarget");
+      await s.send("Browser.setWindowBounds", { windowId, bounds: { windowState: state } });
+      await s.detach().catch(() => {});
+    } catch { /* fine */ }
+  }
+
+  async readState() {
+    if (!this.page) { this.loggedIn = false; this.needsQr = false; return; }
+    const [list, qr] = await Promise.all([this.page.$(CHAT_LIST).catch(() => null), this.page.$(QR).catch(() => null)]);
+    const was = this.loggedIn;
+    this.loggedIn = !!list; this.needsQr = !list && !!qr;
+    if (this.loggedIn && !was) {
+      log.info("[whatsapp] linked and ready");
+      try { fs.mkdirSync(path.dirname(this.linkedFile), { recursive: true }); fs.writeFileSync(this.linkedFile, new Date().toISOString()); } catch { /* fine */ }
+      await this.window("minimized");
+    }
+  }
+
+  /** Unread chats in the list, read without opening them (so they stay unread on your phone). */
+  async scanInbox() {
+    if (!this.loggedIn || Date.now() - this.lastScan < 10_000) return;
+    this.lastScan = Date.now();
+    const rows = await this.page.$$eval(`${CHAT_LIST} [role="listitem"], ${CHAT_LIST} [role="row"]`, (els) =>
+      els.filter((e) => e.querySelector('[aria-label*="unread" i]')).slice(0, 20).map((e) => e.innerText)).catch(() => []);
+    const at = new Date().toISOString();
+    for (const r of rows) { const p = parseRow(r); if (p) this.inbox.push({ ...p, at }); }
+    this.inbox = this.inbox.slice(-50);
+  }
+
+  async sendOne(job) {
+    const at = new Date().toISOString();
+    try {
+      if (!this.sendPage || this.sendPage.isClosed()) this.sendPage = await this.ctx.newPage();
+      const p = this.sendPage;
+      await p.goto(`${URL_HOME}send?phone=${job.to}&text=${encodeURIComponent(job.text)}`, { waitUntil: "domcontentloaded" });
+      const hit = await Promise.race([
+        p.waitForSelector(BOX, { timeout: 30_000 }).then(() => "box"),
+        p.waitForFunction(() => /invalid|not on whatsapp/i.test(document.querySelector('[role="dialog"]')?.innerText || ""), null, { timeout: 30_000 }).then(() => "invalid"),
+      ]).catch(() => "timeout");
+      if (hit !== "box") return { ...job, ok: false, error: hit === "invalid" ? "That number isn't on WhatsApp." : "WhatsApp didn't open the chat in time.", at };
+      await p.waitForTimeout(400);
+      await p.focus(BOX); await p.keyboard.press("Enter");
+      await p.waitForTimeout(1200);
+      log.info(`[whatsapp] sent to ${job.name || job.to}`);
+      return { id: job.id, to: job.to, name: job.name, text: job.text, ok: true, at };
+    } catch (e) {
+      return { id: job.id, to: job.to, name: job.name, text: job.text, ok: false, error: String(e.message).split("\n")[0].slice(0, 200), at };
+    }
+  }
+
+  /** Check in with JARVIS: state + what went out + new chats → next messages (sent one by one, spaced out). */
+  async tick() {
+    if (this.busy) return;
+    this.busy = true;
+    try { await this.tickOnce(); } finally { this.busy = false; }
+  }
+
+  async tickOnce() {
+    const link = this.link();
+    if (!link) return;
+    await this.readState();
+    await this.scanInbox();
+    const sent = this.sent.splice(0), inbox = this.inbox.splice(0);
+    let r;
+    try {
+      const res = await this.fetch(`${link.url}/api/whatsapp/device`, {
+        method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${link.token}` },
+        body: JSON.stringify({ loggedIn: this.loggedIn, needsQr: this.needsQr, sent, inbox }), signal: AbortSignal.timeout(15_000),
+      });
+      if (!res.ok) throw new Error(`JARVIS said ${res.status}`);
+      r = (await res.json()).data ?? {};
+    } catch (e) { this.sent.unshift(...sent); this.inbox.unshift(...inbox); throw e; }
+    if (r.open) await this.open(true);
+    const jobs = Array.isArray(r.jobs) ? r.jobs : [];
+    for (let i = 0; i < jobs.length; i++) {
+      if (i) await sleep(gapMs());
+      this.sent.push(await this.sendOne(jobs[i]));
+    }
+    if (jobs.length) setTimeout(() => void this.tick().catch(() => {}), 300).unref?.(); // report at once
+  }
+}

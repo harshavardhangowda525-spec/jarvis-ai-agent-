@@ -1,0 +1,64 @@
+import { describe, it, expect, vi } from "vitest";
+import { waNumber, dailyCap, mergeInbox, readState, deviceOnline } from "@/lib/whatsapp/rules";
+import { parseRow, gapMs, WhatsAppWeb as WA } from "../operator/src/whatsapp/web.mjs";
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const WhatsAppWeb = WA as any;
+
+describe("whatsapp rules", () => {
+  it("normalises numbers", () => {
+    expect(waNumber("98450 12345")).toBe("919845012345");
+    expect(waNumber("+91 98450-12345")).toBe("919845012345");
+    expect(waNumber("09845012345")).toBe("919845012345");
+    expect(waNumber("+1 415 555 0100")).toBe("14155550100");
+    expect(waNumber("12345")).toBeNull();
+    expect(waNumber("call me")).toBeNull();
+  });
+  it("caps per day", () => {
+    expect(dailyCap({})).toBe(40);
+    expect(dailyCap({ WHATSAPP_DAILY_CAP: "10" })).toBe(10);
+    expect(dailyCap({ WHATSAPP_DAILY_CAP: "9999" })).toBe(150);
+    expect(dailyCap({ WHATSAPP_DAILY_CAP: "x" })).toBe(40);
+  });
+  it("merges inbox without repeats", () => {
+    const a = mergeInbox([], [{ chat: "Ravi", text: "ok", at: "t" }, { chat: "Ravi", text: "ok", at: "t2" }, { chat: "", text: "x", at: "t" }]);
+    expect(a).toHaveLength(1);
+    expect(mergeInbox(a, [{ chat: "Ravi", text: "ok", at: "t3" }])).toHaveLength(1);
+  });
+  it("reads state and online", () => {
+    const s = readState(null);
+    expect(s.queue).toEqual([]);
+    expect(deviceOnline(s)).toBe(false);
+    s.device.seen = new Date().toISOString();
+    expect(deviceOnline(s)).toBe(true);
+  });
+});
+
+describe("whatsapp web device", () => {
+  it("parses chat rows", () => {
+    expect(parseRow("Ravi Client\n10:42 am\nSure, 4 pm works\n2")).toEqual({ chat: "Ravi Client", text: "Sure, 4 pm works" });
+    expect(parseRow("Café\nYesterday\nPayment QR\n1")).toEqual({ chat: "Café", text: "Payment QR" });
+    expect(parseRow("only")).toBeNull();
+  });
+  it("spaces sends 3-6 s", () => {
+    expect(gapMs(() => 0)).toBe(3000);
+    expect(gapMs(() => 0.999)).toBeLessThan(6000);
+  });
+  it("checks in, opens for QR when asked, and reports", async () => {
+    const page = { $: vi.fn(async () => null), goto: vi.fn(async () => {}), bringToFront: vi.fn(async () => {}) };
+    const ctx = { on: vi.fn(), pages: () => [page], newPage: async () => page, newCDPSession: async () => { throw new Error("no"); }, close: async () => {} };
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ data: { jobs: [], open: true } })));
+    const w = new WhatsAppWeb({ fetchImpl, link: () => ({ url: "http://x", token: "jmf_t" }), launch: async () => ctx, env: {}, linkedFile: "/nonexistent/.linked" });
+    await w.tick();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://x/api/whatsapp/device");
+    expect(JSON.parse(String(init.body))).toMatchObject({ loggedIn: false, needsQr: false });
+    expect(page.goto).toHaveBeenCalledWith("https://web.whatsapp.com/", expect.anything());
+  });
+  it("keeps reports when JARVIS is unreachable", async () => {
+    const w = new WhatsAppWeb({ fetchImpl: async () => { throw new Error("down"); }, link: () => ({ url: "http://x", token: "t" }), env: {}, linkedFile: "/nonexistent/.linked" });
+    w.sent.push({ id: "1", ok: true });
+    await expect(w.tick()).rejects.toThrow("down");
+    expect(w.sent).toHaveLength(1);
+  });
+});

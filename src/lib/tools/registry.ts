@@ -46,6 +46,7 @@ import { darwinMapTool } from "./darwin/map";
 import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool } from "./crm";
 import { saveContactTool } from "./personal";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
+import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
@@ -114,6 +115,9 @@ const ALL_TOOLS: ToolDefinition[] = [
   sarvamCallMeTool as ToolDefinition,
   callBusinessTool as ToolDefinition,
   callResultsTool as ToolDefinition,
+  whatsappSendTool as ToolDefinition,
+  whatsappInboxTool as ToolDefinition,
+  whatsappConnectTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,
   saveContactTool as ToolDefinition,
   portalOverviewTool as ToolDefinition,
