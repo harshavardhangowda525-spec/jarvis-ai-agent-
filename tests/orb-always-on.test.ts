@@ -113,6 +113,8 @@ describe("orb: hands-free without Windows' speech pack", () => {
     const { wakeText } = await import("../operator/src/desktop/orb.mjs");
     expect(wakeText("ok so Jervis, open up")).toBe("Jarvis, open up");
     expect(wakeText("जार्विस what's the time")).toBe("Jarvis what's the time");
+    expect(wakeText("Travis, open up")).toBe("Jarvis, open up");
+    expect(wakeText("hey jar vis what's my day")).toBe("Jarvis what's my day");
     expect(wakeText("the meeting is at four")).toBeNull();
   });
 

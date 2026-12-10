@@ -768,9 +768,9 @@ public static class JvVad {
     }
     seg.Write(copy, 0, n);
     if (isLoud) { voiced++; quiet = 0; } else quiet++;
-    // ends after 0.8 s of quiet, or at 15 s
-    if (quiet >= 8 || seg.Length >= RATE * 2 * 15) {
-      byte[] pcm = seg.ToArray(); bool keep = voiced >= 5; // at least ~0.5 s of voice
+    // ends after 1 s of quiet (a short pause mid-sentence doesn't cut you off), or at 15 s
+    if (quiet >= 10 || seg.Length >= RATE * 2 * 15) {
+      byte[] pcm = seg.ToArray(); bool keep = voiced >= 3; // ~0.3 s of voice: a lone "Jarvis" counts
       Reset();
       if (keep) JvOverlay.Emit("vad\t" + Convert.ToBase64String(Wav(pcm)));
     }

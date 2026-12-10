@@ -37,7 +37,9 @@ export const SHUTDOWN_DELAY_SEC = 30;
  * wasn't called. Pure (tested).
  */
 export const wakeText = (t) => {
-  const s = String(t || "").replace(/\b(jarvis|jarvish|jarvees|jarviss|jervis|javis|jaarvis|jarwis|jarves|charvis)\b|जार्विस|जारविस|ಜಾರ್ವಿಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
+  const s = String(t || "")
+    // how speech-to-text tends to write "Jarvis" in an Indian accent / noisy room
+    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|charvis|travis|davis|jarbis|jarvies|jar\s?vis|jar\s?this|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
   const i = s.search(/\bJarvis\b/);
   return i < 0 ? null : s.slice(i).trim();
 };
@@ -291,6 +293,8 @@ export class CornerOrb {
       const said = await this.stt(b64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; });
       if (!said) return;
       const wake = wakeText(said);
+      // what it heard, so you can see why it did / didn't react (ORB_LOG_HEARD=off hides it)
+      if (this.env.ORB_LOG_HEARD !== "off") log.info(`[orb] heard: "${subtitle(said, 120)}"${wake ? " → for me" : ""}`);
       // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
       if (!wake && this.expectUntil > Date.now() && !this.asleep) { this.expectUntil = 0; return this.heard(said, ""); }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
