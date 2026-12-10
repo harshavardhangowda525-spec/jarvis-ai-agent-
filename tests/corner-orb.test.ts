@@ -186,8 +186,8 @@ describe("corner orb: click-to-talk without Windows speech recognition", () => {
     });
     const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
     orb.start();
-    f.emit("speech", "off", "Windows has no English speech recognizer installed");
-    expect(f.cards.at(-1)?.text).toMatch(/Click me and talk/);
+    f.emit("speech", "off", "no-recognizer");
+    expect(f.cards.at(-1)?.text).toMatch(/fix-voice\.cmd.*click me and talk/);
     f.emit("orb-click");
     expect(f.cmds).toContainEqual(["rec", "start"]);
     f.emit("orb-click");
