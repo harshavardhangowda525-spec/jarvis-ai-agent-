@@ -15,6 +15,7 @@ import { plannedFiles, projectSpecSchema, type ProjectSpec, type StudioState } f
 import { createProject, newVersion, previewPath, readSite, setState, setTasks, versionDir, writeMetadata, writeSiteFile, type Task } from "./store";
 import { BrowserMissing, failures, testSite, type TestReport } from "./test";
 import { suggestStyle } from "./styles";
+import { websiteBrief } from "../website-brief";
 
 /**
  * ASTON's website studio: one brief → a real, tested website.
@@ -135,6 +136,15 @@ export async function runStudio(userId: string, payload: StudioPayload, o: { bri
     project ??= await createProject(userId, { name: payload.name || payload.client || projectName(o.brief), brief: o.brief, client: payload.client, style: guess.id });
     if (o.jobId) await db().astonProject.update({ where: { id: project.id }, data: { jobId: o.jobId } });
     await state("understanding", "Analyzing the requirements");
+    // JARVIS writes ASTON a long, elaborate brief first (brand, pages, sections, palette, modern textures, motion graphics)
+    if (!/MOTION GRAPHICS/.test(o.brief)) {
+      await task("brief", "JARVIS is writing the detailed brief", "todo");
+      const b = await websiteBrief(userId, o.brief, payload.client ?? undefined);
+      o = { ...o, brief: b.brief };
+      await db().astonProject.update({ where: { id: project.id }, data: { brief: b.brief } });
+      await task("brief", `Detailed brief written (${b.brief.split(/\s+/).length} words${b.written === "template" ? ", standard template" : ""})`, "done");
+      log(`JARVIS's brief: ${b.brief.slice(0, 300).replace(/\s+/g, " ")}…`, "ok");
+    }
     await task("understand", "Understand the brief", "done", `Likely direction: ${guess.name}`);
     const v = await newVersion(project, { change: "First build" });
     n = v.n;

@@ -1,6 +1,7 @@
 import { DARWIN_BUSINESS } from "@/lib/darwin/config";
 import { STYLES, styleBrief, styleById } from "./styles";
 import type { ProjectSpec } from "./spec";
+import { MODERN_CRAFT } from "../craft";
 
 /**
  * What ASTON's brain is told at each step of building a website. The brain
@@ -75,6 +76,8 @@ TECHNICAL RULES (the site is tested automatically in a real browser — follow t
 
 ${style ? styleBrief(style) : ""}
 
+${MODERN_CRAFT}
+
 THE PLAN (follow it — pages, sections, design system, forms, features, assets):
 ${JSON.stringify(spec)}`;
 }
@@ -91,6 +94,7 @@ export function foundationTask(spec: ProjectSpec) {
   return `Write the shared foundation now: css/styles.css and js/main.js (the artwork is written separately: ${spec.assets.map((a) => a.file).join(", ") || "none"}).
 
 - css/styles.css: the full design system as CSS custom properties (every colour, the fonts, the type scale, spacing, radii, motion tokens), base/reset, layout grid, header/nav (incl. the mobile toggle behaviour), buttons, links, forms (fields, labels, .field-error, [data-form-status] with data-state loading/success/error styles, aria-invalid), every section/component the plan's pages need (name classes after the components), [data-reveal] animations, the footer, responsive rules, the reduced-motion block, and .skip-link.
+- Build the textures and motion from MODERN TEXTURES / MOTION GRAPHICS above into the foundation: grain overlay, gradient meshes, dot/line grids, glass cards, animated gradient borders (CSS); split-text hero, staggered reveals, parallax, magnetic buttons, tilt cards, cursor glow, count-ups, marquee, path drawing, scroll progress (JS, by data attributes: data-split, data-parallax, data-magnetic, data-tilt, data-count, data-marquee, data-draw).
 - js/main.js: add "js" to <html>; mobile nav (open/close/Escape/link click, aria-expanded); IntersectionObserver reveals; any interactive features from the plan (filters, tabs, accordions, carousels…) written generically by data attributes so pages can use them; a subtle page-transition fade if the style calls for it (never blocking navigation). No errors if a page lacks an element.
 Write the files in that order.`;
 }

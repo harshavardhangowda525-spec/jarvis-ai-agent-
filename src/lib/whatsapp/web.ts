@@ -1,7 +1,8 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
 import { getDb } from "@/lib/db";
-import { dailyCap, dayKey, deviceOnline, mergeInbox, readState, waNumber, type WaInbox, type WaSent, type WaState } from "./rules";
+import { dailyCap, dayKey, deviceOnline, mergeInbox, readState, waNumber, type WaFile, type WaInbox, type WaSent, type WaState } from "./rules";
+import { sendQuotation } from "@/lib/robin/quotes";
 
 /**
  * WhatsApp from your own number, through WhatsApp Web open on your laptop (linked once with a QR,
@@ -25,7 +26,7 @@ async function save(userId: string, s: WaState) {
 
 export class WaError extends Error {}
 
-export async function queueWhatsApp(userId: string, m: { to: string; text: string; name?: string }) {
+export async function queueWhatsApp(userId: string, m: { to: string; text: string; name?: string; file?: WaFile }) {
   const to = waNumber(m.to);
   if (!to) throw new WaError(`"${m.to}" doesn't look like a phone number — I need it with the country code, e.g. +91 98xxxxxxxx.`);
   const text = m.text.trim();
@@ -35,7 +36,7 @@ export async function queueWhatsApp(userId: string, m: { to: string; text: strin
   if (s.day !== today) { s.day = today; s.count = 0; }
   const cap = dailyCap();
   if (s.count + s.queue.length >= cap) throw new WaError(`That's today's limit of ${cap} WhatsApp messages from your number (it keeps WhatsApp from banning it). WHATSAPP_DAILY_CAP changes it.`);
-  const job = { id: randomUUID(), to, text: text.slice(0, 4000), name: m.name?.slice(0, 120), at: new Date().toISOString() };
+  const job = { id: randomUUID(), to, text: text.slice(0, 4000), name: m.name?.slice(0, 120), at: new Date().toISOString(), ...(m.file ? { file: m.file } : {}) };
   s.queue.push(job);
   if (!s.device.loggedIn) s.wantOpen = true;
   await save(userId, s);
@@ -59,7 +60,11 @@ export async function deviceCheckIn(userId: string, r: { loggedIn: boolean; need
   const today = dayKey();
   if (s.day !== today) { s.day = today; s.count = 0; }
   s.device = { loggedIn: r.loggedIn, needsQr: r.needsQr, seen: new Date().toISOString() };
-  for (const x of r.sent ?? []) { s.sent.push(x); if (x.ok) s.count++; }
+  for (const x of r.sent ?? []) {
+    s.sent.push(x); if (x.ok) s.count++;
+    // a quotation that really went out on WhatsApp → marked sent in the CRM (stage moves to "quotation sent")
+    if (x.ok && x.file?.kind === "quotation") await sendQuotation(userId, x.file.id, { via: "manual" }, "voice").catch((e) => console.warn("[whatsapp] couldn't mark the quotation sent:", (e as Error).message));
+  }
   s.sent = s.sent.slice(-50);
   if (r.inbox?.length) s.inbox = mergeInbox(s.inbox, r.inbox);
   const open = s.wantOpen; s.wantOpen = false;

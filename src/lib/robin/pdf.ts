@@ -43,8 +43,40 @@ function fonts() {
 
 const INK = rgb(0.07, 0.09, 0.12);
 const MUTED = rgb(0.42, 0.46, 0.52);
-const LINE = rgb(0.86, 0.88, 0.91);
-const ACCENT = rgb(0.05, 0.55, 0.78);
+const LINE = rgb(0.88, 0.9, 0.93);
+const ACCENT = rgb(0.18, 0.62, 0.95);
+const WHITE = rgb(1, 1, 1);
+const NIGHT = rgb(0.035, 0.05, 0.11);
+// the hero's gradient: deep navy → indigo → teal
+const GRAD: [number, number, number][] = [[0.035, 0.05, 0.13], [0.2, 0.14, 0.48], [0.04, 0.5, 0.62]];
+const mix = (t: number) => {
+  const seg = t < 0.5 ? 0 : 1, u = t < 0.5 ? t * 2 : (t - 0.5) * 2;
+  const a = GRAD[seg], b = GRAD[seg + 1];
+  return rgb(a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u);
+};
+/** A rounded rectangle (x, y = bottom-left, like pdf-lib). */
+const rounded = (p: PDFPage, x: number, y: number, w: number, h: number, r: number, o: { color?: ReturnType<typeof rgb>; opacity?: number; borderColor?: ReturnType<typeof rgb>; borderWidth?: number; borderOpacity?: number }) => {
+  r = Math.min(r, h / 2, w / 2);
+  const d = `M ${r} 0 H ${w - r} Q ${w} 0 ${w} ${r} V ${h - r} Q ${w} ${h} ${w - r} ${h} H ${r} Q 0 ${h} 0 ${h - r} V ${r} Q 0 0 ${r} 0 Z`;
+  p.drawSvgPath(d, { x, y: y + h, ...o });
+};
+/** Gradient hero with grain-like dot texture and soft glows (modern texture, vector — stays crisp). */
+function hero(p: PDFPage, W: number, H: number, h: number) {
+  const steps = 90;
+  for (let i = 0; i < steps; i++) p.drawRectangle({ x: (W / steps) * i, y: H - h, width: W / steps + 0.6, height: h, color: mix(i / (steps - 1)) });
+  // soft glows
+  for (const [cx, cy, r, c] of [[W * 0.82, H - h * 0.2, 150, rgb(0.3, 0.85, 0.95)], [W * 0.12, H - h * 0.95, 120, rgb(0.55, 0.35, 1)]] as [number, number, number, ReturnType<typeof rgb>][]) {
+    for (let k = 6; k >= 1; k--) p.drawCircle({ x: cx, y: cy, size: (r * k) / 6, color: c, opacity: 0.035 });
+  }
+  // the glows stay inside the hero
+  p.drawRectangle({ x: 0, y: 0, width: W, height: H - h, color: WHITE });
+  // dot-grid texture
+  for (let x = 14; x < W; x += 14) for (let yy = H - h + 10; yy < H; yy += 14) p.drawCircle({ x, y: yy, size: 0.55, color: WHITE, opacity: 0.09 });
+  // fine diagonal lines on the right
+  for (let i = 0; i < 26; i++) { const x0 = W - 210 + i * 9; p.drawLine({ start: { x: x0, y: H - h }, end: { x: x0 + 70, y: H }, thickness: 0.4, color: WHITE, opacity: 0.06 }); }
+  // bright edge at the bottom
+  p.drawRectangle({ x: 0, y: H - h - 2, width: W, height: 2, color: ACCENT });
+}
 
 export async function quotationPdf(q: QuotePdfInput): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
@@ -77,38 +109,49 @@ export async function quotationPdf(q: QuotePdfInput): Promise<Uint8Array> {
   const day = (d: Date) => d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
   const ensure = (need: number) => { if (y - need < M + 40) { page = doc.addPage([W, H]); y = H - M; } };
 
-  // header band
-  page.drawRectangle({ x: 0, y: H - 6, width: W, height: 6, color: ACCENT });
-  text(page, q.company.companyName || "Quotation", M, y - 6, 20, bold);
-  right(page, "QUOTATION", W - M, y - 4, 22, bold, ACCENT);
-  y -= 26;
+  // header: gradient hero with textures
+  const HERO = 172;
+  hero(page, W, H, HERO);
+  text(page, (q.company.companyName || "Quotation").toUpperCase(), M, H - 52, 11, bold, WHITE);
+  let cy = H - 66;
   for (const line of [q.company.companyAddress, q.company.companyPhone, q.company.companyEmail].filter(Boolean) as string[]) {
-    for (const l of wrap(line, reg, 9, 260)) { text(page, l, M, y, 9, reg, MUTED); y -= 12; }
+    for (const l of wrap(line, reg, 8.5, 250)) { text(page, l, M, cy, 8.5, reg, rgb(0.8, 0.86, 0.95)); cy -= 11; }
   }
-  let ry = H - M - 30;
+  text(page, "Quotation", M, H - HERO + 34, 38, bold, WHITE);
+  text(page, `for ${q.businessName}`, M + 2, H - HERO + 16, 10.5, reg, rgb(0.78, 0.9, 1));
+  // meta chips (glass)
+  let chipY = H - 50;
   for (const [k, v] of [["No.", q.number], ["Date", day(q.createdAt)], ...(q.validUntil ? [["Valid until", day(q.validUntil)]] : [])] as [string, string][]) {
-    right(page, v, W - M, ry, 10, bold); right(page, k, W - M - 110, ry, 9, reg, MUTED); ry -= 14;
+    const w = 190;
+    rounded(page, W - M - w, chipY - 9, w, 24, 12, { color: WHITE, opacity: 0.1, borderColor: WHITE, borderWidth: 0.6, borderOpacity: 0.25 });
+    text(page, k.toUpperCase(), W - M - w + 12, chipY - 1, 7, bold, rgb(0.75, 0.85, 0.98));
+    right(page, v, W - M - 12, chipY - 1.5, 9.5, bold, WHITE);
+    chipY -= 30;
   }
-  y = Math.min(y, ry) - 18;
-  page.drawLine({ start: { x: M, y }, end: { x: W - M, y }, thickness: 0.8, color: LINE });
-  y -= 22;
+  y = H - HERO - 34;
 
-  // client
-  text(page, "PREPARED FOR", M, y, 8, bold, MUTED); y -= 15;
-  text(page, q.businessName, M, y, 13, bold); y -= 15;
-  for (const line of [q.clientName ? `Attn: ${q.clientName}` : null, q.address, q.phone, q.email].filter(Boolean) as string[]) {
-    for (const l of wrap(line, reg, 9.5, W - 2 * M)) { text(page, l, M, y, 9.5, reg, MUTED); y -= 13; }
+  // client card
+  {
+    const lines = [q.clientName ? `Attn: ${q.clientName}` : null, q.address, q.phone, q.email].filter(Boolean) as string[];
+    const wrapped = lines.flatMap((l) => wrap(l, reg, 9.5, W - 2 * M - 40));
+    const h = 46 + wrapped.length * 13;
+    rounded(page, M, y - h + 12, W - 2 * M, h, 14, { color: rgb(0.955, 0.965, 0.985), borderColor: LINE, borderWidth: 0.6 });
+    rounded(page, M, y - h + 12, 4, h, 2, { color: ACCENT });
+    let yy = y - 6;
+    text(page, "PREPARED FOR", M + 20, yy, 7.5, bold, ACCENT); yy -= 17;
+    text(page, q.businessName, M + 20, yy, 14, bold); yy -= 15;
+    for (const l of wrapped) { text(page, l, M + 20, yy, 9.5, reg, MUTED); yy -= 13; }
+    y -= h + 14;
   }
-  y -= 14;
 
   // items table
   const cols = { svc: M, qty: W - M - 210, unit: W - M - 110, amt: W - M };
   const header = () => {
-    page.drawRectangle({ x: M, y: y - 6, width: W - 2 * M, height: 22, color: rgb(0.95, 0.96, 0.98) });
-    text(page, "SERVICE", cols.svc + 8, y + 1, 8, bold, MUTED);
-    right(page, "QTY", cols.qty + 30, y + 1, 8, bold, MUTED);
-    right(page, "UNIT PRICE", cols.unit + 50, y + 1, 8, bold, MUTED);
-    right(page, "AMOUNT", cols.amt - 8, y + 1, 8, bold, MUTED);
+    rounded(page, M, y - 8, W - 2 * M, 26, 13, { color: NIGHT });
+    text(page, "SERVICE", cols.svc + 14, y + 1, 7.5, bold, rgb(0.75, 0.85, 0.98));
+    right(page, "QTY", cols.qty + 30, y + 1, 7.5, bold, rgb(0.75, 0.85, 0.98));
+    right(page, "UNIT PRICE", cols.unit + 30, y + 1, 7.5, bold, rgb(0.75, 0.85, 0.98));
+    right(page, "AMOUNT", cols.amt - 14, y + 1, 7.5, bold, rgb(0.75, 0.85, 0.98));
     y -= 26;
   };
   header();
@@ -116,39 +159,45 @@ export async function quotationPdf(q: QuotePdfInput): Promise<Uint8Array> {
     const desc = it.description ? wrap(it.description, reg, 8.5, cols.qty - cols.svc - 30) : [];
     ensure(22 + desc.length * 11);
     if (y > H - M - 5) header();
-    text(page, it.service, cols.svc + 8, y, 10.5, bold);
+    text(page, it.service, cols.svc + 14, y, 10.5, bold);
     right(page, String(it.quantity), cols.qty + 30, y, 10);
-    right(page, fmt(it.unitPrice), cols.unit + 50, y, 10);
-    right(page, fmt(it.amount), cols.amt - 8, y, 10, bold);
+    right(page, fmt(it.unitPrice), cols.unit + 30, y, 10);
+    right(page, fmt(it.amount), cols.amt - 14, y, 10, bold);
     y -= 13;
-    for (const l of desc) { text(page, l, cols.svc + 8, y, 8.5, reg, MUTED); y -= 11; }
+    for (const l of desc) { text(page, l, cols.svc + 14, y, 8.5, reg, MUTED); y -= 11; }
     y -= 6;
     page.drawLine({ start: { x: M, y: y + 2 }, end: { x: W - M, y: y + 2 }, thickness: 0.5, color: LINE });
     y -= 10;
   }
 
-  // totals
-  ensure(110);
-  const tx = W - M - 220;
-  const row = (k: string, v: string, strong = false) => {
-    text(page, k, tx, y, strong ? 11 : 9.5, strong ? bold : reg, strong ? INK : MUTED);
-    right(page, v, W - M - 8, y, strong ? 13 : 10, strong ? bold : reg, strong ? ACCENT : INK);
-    y -= strong ? 22 : 15;
-  };
+  // totals: subtotal rows, then a gradient "total" card
+  ensure(140);
+  const tx = W - M - 230;
   y -= 4;
+  const row = (k: string, v: string) => { text(page, k, tx + 14, y, 9.5, reg, MUTED); right(page, v, W - M - 14, y, 10); y -= 16; };
   row("Subtotal", fmt(q.subtotal));
   if (q.discount) row("Discount", `− ${fmt(q.discount)}`);
   if (q.taxPct) row(`Tax (${q.taxPct}%)`, fmt(q.taxAmount));
-  page.drawLine({ start: { x: tx, y: y + 8 }, end: { x: W - M, y: y + 8 }, thickness: 0.8, color: LINE });
-  y -= 4;
-  row("TOTAL", fmt(q.total), true);
-  y -= 8;
+  {
+    const h = 54, x = tx, w = W - M - tx, yb = y - h + 8;
+    const n = 40;
+    for (let i = 0; i < n; i++) page.drawRectangle({ x: x + (w / n) * i, y: yb, width: w / n + (i < n - 1 ? 0.6 : 0), height: h, color: mix(i / (n - 1)) });
+    // round the gradient's corners with white "cut" arcs
+    for (const [cx, cyy, sx, sy] of [[x, yb, 1, 1], [x + w, yb, -1, 1], [x, yb + h, 1, -1], [x + w, yb + h, -1, -1]] as [number, number, number, number][]) {
+      const r = 14;
+      page.drawSvgPath(`M 0 0 H ${r * sx} Q 0 0 0 ${-r * sy} Z`, { x: cx, y: cyy, color: WHITE });
+    }
+    for (let gx = x + 8; gx < x + w; gx += 10) for (let gy = yb + 6; gy < yb + h; gy += 10) page.drawCircle({ x: gx, y: gy, size: 0.5, color: WHITE, opacity: 0.12 });
+    text(page, "TOTAL", x + 16, yb + h / 2 - 3, 9, bold, rgb(0.8, 0.9, 1));
+    right(page, fmt(q.total), x + w - 16, yb + h / 2 - 6, 18, bold, WHITE);
+    y = yb - 24;
+  }
 
   for (const [title, body] of [["PAYMENT TERMS", q.paymentTerms], ["NOTES", q.notes]] as [string, string | null][]) {
     if (!body) continue;
     const lines = wrap(body, reg, 9.5, W - 2 * M);
     ensure(24 + lines.length * 13);
-    text(page, title, M, y, 8, bold, MUTED); y -= 14;
+    text(page, title, M, y, 7.5, bold, ACCENT); y -= 14;
     for (const l of lines) { text(page, l, M, y, 9.5); y -= 13; }
     y -= 10;
   }
@@ -156,7 +205,7 @@ export async function quotationPdf(q: QuotePdfInput): Promise<Uint8Array> {
   // footer on every page
   const pages = doc.getPages();
   pages.forEach((p, i) => {
-    p.drawLine({ start: { x: M, y: M - 6 }, end: { x: W - M, y: M - 6 }, thickness: 0.5, color: LINE });
+    for (let k = 0; k < 30; k++) p.drawRectangle({ x: M + ((W - 2 * M) / 30) * k, y: M - 7, width: (W - 2 * M) / 30 + 0.4, height: 1.2, color: mix(k / 29) });
     text(p, `${q.company.companyName || ""}${q.company.companyName ? " · " : ""}Quotation ${q.number}`, M, M - 20, 8, reg, MUTED);
     right(p, `Page ${i + 1} of ${pages.length}`, W - M, M - 20, 8, reg, MUTED);
   });

@@ -50,6 +50,9 @@ export function popupFor(name: string, input: unknown, data: unknown, tz = "Asia
         items: many.length ? many.slice(0, 6).map((r) => rowLine(o(r))).filter(Boolean) : [rowLine(one)].filter(Boolean),
         rows: action === "update" || action === "add" ? rows(...(Object.entries(o(i.values)).slice(0, 4) as [string, unknown][])) : undefined };
     }
+    case "quotation_whatsapp":
+      return { kind: "whatsapp", head: "WHATSAPP · QUOTATION", accent: ACC.whatsapp, title: `${str(d.quotation)} → ${str(d.lead)}`, rows: rows(["To", d.to], ["Total", d.total]), items: [str(d.note, 100)].filter(Boolean) };
+    case "quotation_prepare":
     case "robin_prepare_quotation":
       return { kind: "quote", head: "QUOTATION · DRAFT", accent: ACC.quote, title: `${str(d.number)} · ${str(d.lead)}`, rows: rows(["Total", d.total], ["Status", d.status]), items: list(d.items).slice(0, 5).map((x) => str(x, 80)) };
     case "robin_quotation_decision":

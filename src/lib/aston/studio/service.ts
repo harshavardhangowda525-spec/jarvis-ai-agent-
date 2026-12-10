@@ -24,7 +24,7 @@ export async function requestStudio(userId: string, p: { request: string; name?:
     constraints: ["Never deploy without the user asking"], acceptance: ["Browser tests pass or remaining failures are reported"], approvals: [],
   };
   const payload: StudioPayload = { mode: "studio", action: "create", projectId: project.id, ...(p.name ? { name: p.name } : {}), ...(p.client ? { client: p.client } : {}) };
-  const job = await createJob(userId, { agent: "aston", title: `Website — ${project.name}`.slice(0, 120), request: p.request.slice(0, 4000), brief, payload, ...(p.dependsOn?.length ? { dependsOn: p.dependsOn } : {}) });
+  const job = await createJob(userId, { agent: "aston", title: `Website — ${project.name}`.slice(0, 120), request: p.request.slice(0, 12_000), brief, payload, ...(p.dependsOn?.length ? { dependsOn: p.dependsOn } : {}) });
   await db().astonProject.update({ where: { id: project.id }, data: { jobId: job.id } });
   return { project, job };
 }

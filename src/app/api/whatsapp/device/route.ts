@@ -8,7 +8,7 @@ export const dynamic = "force-dynamic";
 
 const Body = z.object({
   loggedIn: z.boolean(), needsQr: z.boolean().default(false),
-  sent: z.array(z.object({ id: z.string().max(80), to: z.string().max(20), name: z.string().max(120).optional(), ok: z.boolean(), error: z.string().max(300).optional(), at: z.string().max(40), text: z.string().max(4000) })).max(20).optional(),
+  sent: z.array(z.object({ id: z.string().max(80), to: z.string().max(20), name: z.string().max(120).optional(), ok: z.boolean(), error: z.string().max(300).optional(), at: z.string().max(40), text: z.string().max(4000), file: z.object({ kind: z.literal("quotation"), id: z.string().max(60), name: z.string().max(200) }).optional() })).max(20).optional(),
   inbox: z.array(z.object({ chat: z.string().max(200), text: z.string().max(1000), at: z.string().max(40) })).max(50).optional(),
 });
 

@@ -1,0 +1,79 @@
+import "server-only";
+import { z } from "zod";
+import type { ToolDefinition } from "./types";
+import { ToolError } from "./types";
+import { getDb } from "@/lib/db";
+import { RobinError, createLead, resolveLead } from "@/lib/robin/crm";
+import { createQuotation } from "@/lib/robin/quotes";
+import { money } from "@/lib/robin/types";
+import { queueWhatsApp, WaError } from "@/lib/whatsapp/web";
+
+/**
+ * JARVIS's quotations: a modern PDF quotation (made from the user's own services and prices) and,
+ * when the user says so, the PDF on WhatsApp from their own number.
+ */
+const run = async <T>(f: () => Promise<T>) => { try { return await f(); } catch (e) { if (e instanceof RobinError || e instanceof WaError) throw new ToolError(e.message); throw e; } };
+
+async function leadFor(userId: string, name: string, phone?: string) {
+  try { return await resolveLead(userId, name); }
+  catch (e) {
+    // a business that isn't in the CRM yet is added (the quote needs somewhere to live)
+    if (e instanceof RobinError && e.code === "not_found" && !/^\d+$/.test(name.trim())) {
+      return (await createLead(userId, { businessName: name.trim(), phone: phone ?? null, whatsapp: phone ?? null, source: "jarvis" }, "voice")).lead;
+    }
+    throw e;
+  }
+}
+
+const prepSchema = z.object({
+  lead: z.string().min(1).max(120).describe("The business (or CRM lead number) the quotation is for."),
+  phone: z.string().max(30).optional().describe("Their phone / WhatsApp number, if the user gave one."),
+  items: z.array(z.object({ service: z.string().min(1).max(120), price: z.number().min(0).optional().describe("ONLY if the user said a price; otherwise omit and the price from Rubin → Settings → Services is used"), quantity: z.number().min(1).optional(), description: z.string().max(300).optional() })).min(1).max(10),
+  discount: z.number().min(0).optional(),
+});
+export const quotationPrepareTool: ToolDefinition<z.infer<typeof prepSchema>> = {
+  name: "quotation_prepare",
+  agentScope: "jarvis",
+  activityLabel: "Preparing the quotation",
+  description: "Make a quotation as a modern, branded PDF for a business: 'prepare a quotation for Bean Story — website and SEO'. Prices come from the user's services in Settings unless the user says a price — never invent one. Adds the business to the CRM if it isn't there. Nothing is sent: offer to WhatsApp it (quotation_whatsapp) or open it.",
+  schema: prepSchema,
+  inputSchema: { type: "object", properties: { lead: { type: "string" }, phone: { type: "string" }, items: { type: "array", items: { type: "object", properties: { service: { type: "string" }, price: { type: "number" }, quantity: { type: "number" }, description: { type: "string" } }, required: ["service"] } }, discount: { type: "number" } }, required: ["lead", "items"] },
+  async execute(i, ctx) {
+    const l = await run(() => leadFor(ctx.userId, i.lead, i.phone));
+    const q = await run(() => createQuotation(ctx.userId, l.id, { items: i.items.map((x) => ({ service: x.service, unitPrice: x.price ?? null, quantity: x.quantity, description: x.description })), discount: i.discount }, "voice"));
+    return {
+      data: { id: q.id, lead: l.businessName, number: q.number, total: money(q.total, q.currency), status: "ready — not sent", items: q.items.map((x) => `${x.service} ${money(x.amount, q.currency)}`), pdf: `/api/robin/quotations/${q.id}/pdf?inline=1`, whatsappNumber: l.whatsapp || l.phone || null },
+      summary: `Quotation ${q.number} for ${l.businessName}: ${money(q.total, q.currency)}`,
+    };
+  },
+};
+
+const sendSchema = z.object({
+  lead: z.string().min(1).max(120).describe("The business whose latest quotation to send."),
+  to: z.string().max(30).optional().describe("Number to send to, if the user gave one (else the lead's WhatsApp / phone)."),
+  message: z.string().max(1000).optional().describe("The short message that goes with the PDF, written as the user."),
+  confirmed: z.boolean().describe("true only once the user has seen the recipient, number and message and said yes."),
+});
+export const quotationWhatsAppTool: ToolDefinition<z.infer<typeof sendSchema>> = {
+  name: "quotation_whatsapp",
+  agentScope: "jarvis",
+  activityLabel: "Sending the quotation on WhatsApp",
+  description: "Send a business's latest quotation as a PDF on WhatsApp from the user's own number (WhatsApp Web on their laptop): 'send the quotation to Bean Story on WhatsApp'. Show who, the number and the message first; send only after they say yes (confirmed=true). The CRM marks it sent once it really goes out.",
+  schema: sendSchema,
+  inputSchema: { type: "object", properties: { lead: { type: "string" }, to: { type: "string" }, message: { type: "string" }, confirmed: { type: "boolean" } }, required: ["lead", "confirmed"] },
+  async execute(i, ctx) {
+    const l = await run(() => resolveLead(ctx.userId, i.lead));
+    const q = await getDb().robinQuotation.findFirst({ where: { userId: ctx.userId, leadId: l.id, status: { in: ["draft", "sent"] } }, orderBy: { createdAt: "desc" } });
+    if (!q) throw new ToolError(`${l.businessName} has no quotation yet — prepare one first.`);
+    const to = i.to || l.whatsapp || l.phone;
+    if (!to) throw new ToolError(`I don't have a WhatsApp number for ${l.businessName}. What's their number?`);
+    const text = i.message?.trim() || `Hi${q.clientName ? ` ${q.clientName}` : ""}, here's our quotation ${q.number} for ${l.businessName} (${money(q.total, q.currency)}). Happy to answer any questions.`;
+    if (!i.confirmed) throw new ToolError(`Show the user: WhatsApp to ${l.businessName} (${to}) with quotation ${q.number} as a PDF and this message: "${text}". Send only after they say yes.`);
+    const name = `${q.number}-${l.businessName.replace(/[^\w]+/g, "-").replace(/^-|-$/g, "")}.pdf`;
+    const r = await run(() => queueWhatsApp(ctx.userId, { to, text, name: l.businessName, file: { kind: "quotation", id: q.id, name } }));
+    const note = !r.online ? "Your laptop isn't running JARVIS right now — it goes out as soon as it is."
+      : !r.loggedIn ? "WhatsApp Web isn't linked yet — scan the QR on your laptop and it goes out right after."
+      : "Going out from your WhatsApp in a few seconds, with the PDF attached.";
+    return { data: { to: r.job.to, lead: l.businessName, quotation: q.number, total: money(q.total, q.currency), queued: true, note }, summary: note };
+  },
+};

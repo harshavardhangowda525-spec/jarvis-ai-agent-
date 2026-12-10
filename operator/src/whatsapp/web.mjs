@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { log } from "../log.mjs";
@@ -17,6 +18,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CHAT_LIST = "#pane-side";
 const QR = 'canvas[aria-label*="Scan" i], div[data-ref] canvas';
 const BOX = 'footer div[contenteditable="true"]';
+// WhatsApp Web's attach button (the "+" / paperclip — its icon name has changed over versions)
+const ATTACH = '[data-icon="plus-rounded"], [data-icon="plus"], [data-icon="attach-menu-plus"], [data-icon="clip"], [title="Attach"], [aria-label="Attach"]';
+const SEND_DOC = '[data-icon="send"], [data-icon="wds-ic-send-filled"], div[role="button"][aria-label="Send"], [aria-label="Send"]';
+
+/** A safe local filename for a document. Pure (tested). */
+export const docName = (n) => (String(n || "document.pdf").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120) || "document.pdf");
 
 /** Prefer the JARVIS running on this laptop (fast), else the online one. Pure. */
 export const waLink = (read = readLink, env = process.env) => {
@@ -133,11 +140,40 @@ export class WhatsAppWeb {
       await p.waitForTimeout(400);
       await p.focus(BOX); await p.keyboard.press("Enter");
       await p.waitForTimeout(1200);
-      log.info(`[whatsapp] sent to ${job.name || job.to}`);
-      return { id: job.id, to: job.to, name: job.name, text: job.text, ok: true, at };
+      if (job.file) await this.attach(p, job.file);
+      log.info(`[whatsapp] sent to ${job.name || job.to}${job.file ? ` (with ${job.file.name})` : ""}`);
+      return { id: job.id, to: job.to, name: job.name, text: job.text, ok: true, at, ...(job.file ? { file: job.file } : {}) };
     } catch (e) {
-      return { id: job.id, to: job.to, name: job.name, text: job.text, ok: false, error: String(e.message).split("\n")[0].slice(0, 200), at };
+      return { id: job.id, to: job.to, name: job.name, text: job.text, ok: false, error: String(e.message).split("\n")[0].slice(0, 200), at, ...(job.file ? { file: job.file } : {}) };
     }
+  }
+
+  /** Download the document from JARVIS (with this laptop's key) → attach it in the open chat → send. */
+  async attach(p, file) {
+    const link = this.link();
+    if (!link) throw new Error("not linked to JARVIS");
+    const res = await this.fetch(`${link.url}/api/whatsapp/file?${file.kind}=${encodeURIComponent(file.id)}`, { headers: { Authorization: `Bearer ${link.token}` }, signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`couldn't get ${file.name} from JARVIS (${res.status})`);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-wa-"));
+    const local = path.join(dir, docName(file.name));
+    fs.writeFileSync(local, Buffer.from(await res.arrayBuffer()));
+    try {
+      await p.click(ATTACH, { timeout: 15_000 });
+      await p.waitForTimeout(700);
+      // the "Document" item takes any file; fall back to the file chooser it opens
+      const inputs = await p.$$('input[type="file"]');
+      let input = null;
+      for (const el of inputs) { const acc = (await el.getAttribute("accept")) || "*"; if (!/^image|video/.test(acc)) { input = el; break; } }
+      if (input) await input.setInputFiles(local);
+      else {
+        const [chooser] = await Promise.all([p.waitForEvent("filechooser", { timeout: 10_000 }), p.getByText(/^Document$/).first().click()]);
+        await chooser.setFiles(local);
+      }
+      await p.waitForSelector(SEND_DOC, { timeout: 30_000 });
+      await p.waitForTimeout(600);
+      await p.click(SEND_DOC);
+      await p.waitForTimeout(2500); // let the upload start before the page moves on
+    } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
   }
 
   /** Check in with JARVIS: state + what went out + new chats → next messages (sent one by one, spaced out). */
