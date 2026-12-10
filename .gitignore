@@ -66,3 +66,4 @@ desktop/*/node_modules
 /tools/calls-audio/
 .env.local.*
 .no-autostart
+voice-check.wav

@@ -366,7 +366,7 @@ export class CornerOrb {
   }
   async tts(text) {
     const l = this.link(); if (!l) return null;
-    const r = await this.go(l, "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: AbortSignal.timeout(45_000) });
+    const r = await this.go(l, "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: AbortSignal.timeout(Number(this.env.ORB_VOICE_TIMEOUT_MS) || 90_000) });
     if (!r.ok) { const j = await r.json().catch(() => null); throw new Error(j?.error || `voice ${r.status}`); }
     const ext = /wav/i.test(r.headers.get("content-type") || "") ? "wav" : "mp3";
     const file = path.join(this.tmp, `jarvis-orb-${process.pid}-${++this.n}.${ext}`);

@@ -12,7 +12,8 @@ export function voiceStudioConfig(env: Record<string, string | undefined> = proc
   return {
     // 127.0.0.1, not "localhost": on Windows Node may try IPv6 (::1) first, where VoiceStudio isn't listening
     url: (env.VOICESTUDIO_URL?.trim() || "http://127.0.0.1:3900").replace(/\/+$/, "").replace(/\/\/localhost(?=[:/]|$)/i, "//127.0.0.1"),
-    voice, model: env.VOICESTUDIO_MODEL?.trim() || "omnivoice", key: env.VOICESTUDIO_API_KEY?.trim() || "",
+    // "tts-1" = whatever engine is active in your VoiceStudio app (VOICESTUDIO_MODEL=omnivoice etc. pins one)
+    voice, model: env.VOICESTUDIO_MODEL?.trim() || "tts-1", key: env.VOICESTUDIO_API_KEY?.trim() || "",
   };
 }
 export const voiceStudioAvailable = () => !!voiceStudioConfig();
@@ -30,12 +31,20 @@ export function voiceStudioRequest(c: NonNullable<ReturnType<typeof voiceStudioC
 }
 
 export async function voiceStudioTts(text: string): Promise<Buffer> {
-  const c = voiceStudioConfig();
+  let c = voiceStudioConfig();
   if (!c) throw new Error("VoiceStudio isn't set up (VOICESTUDIO_VOICE).");
-  const r = voiceStudioRequest(c, text);
-  let res: Response;
-  try { res = await fetch(r.url, { ...r.init, signal: AbortSignal.timeout(Number(process.env.VOICESTUDIO_TIMEOUT_MS) || 30_000) }); }
-  catch (e) { throw new Error(`VoiceStudio isn't answering at ${c.url} — is the app open? (${(e as Error).message})`); }
+  const ask = async (cc: NonNullable<typeof c>) => {
+    const r = voiceStudioRequest(cc, text);
+    // making a voice on a laptop takes a while (first line also loads the model)
+    try { return await fetch(r.url, { ...r.init, signal: AbortSignal.timeout(Number(process.env.VOICESTUDIO_TIMEOUT_MS) || 75_000) }); }
+    catch (e) { throw new Error(`VoiceStudio isn't answering at ${cc.url} — is the app open? (${(e as Error).message})`); }
+  };
+  let res = await ask(c);
+  // a pinned engine that isn't installed → the one active in the app
+  if (res.status === 400 && c.model !== "tts-1") {
+    const j = await res.clone().json().catch(() => null) as { error?: { code?: string } } | null;
+    if (j?.error?.code === "model_not_found" || j?.error?.code === "model_not_available") { c = { ...c, model: "tts-1" }; res = await ask(c); }
+  }
   if (!res.ok) {
     const j = await res.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new Error(`VoiceStudio said ${res.status}: ${j?.error?.message ?? "error"}`);

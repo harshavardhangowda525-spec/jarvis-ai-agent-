@@ -28,7 +28,8 @@
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate && node scripts/copy-vision-assets.mjs",
     "set-key": "node scripts/set-key.mjs",
-    "wake": "node scripts/wake.mjs"
+    "wake": "node scripts/wake.mjs",
+    "voice-check": "node scripts/voice-check.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
