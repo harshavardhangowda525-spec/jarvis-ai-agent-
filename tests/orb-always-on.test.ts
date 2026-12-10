@@ -113,7 +113,8 @@ describe("orb: hands-free without Windows' speech pack", () => {
     const { wakeText } = await import("../operator/src/desktop/orb.mjs");
     expect(wakeText("ok so Jervis, open up")).toBe("Jarvis, open up");
     expect(wakeText("जार्विस what's the time")).toBe("Jarvis what's the time");
-    expect(wakeText("Travis, open up")).toBe("Jarvis, open up");
+    expect(wakeText("Jervis, open up")).toBe("Jarvis, open up");
+    expect(wakeText("Travis said hi")).toBeNull();
     expect(wakeText("hey jar vis what's my day")).toBe("Jarvis what's my day");
     expect(wakeText("the meeting is at four")).toBeNull();
   });
@@ -152,5 +153,51 @@ describe("orb: hands-free without Windows' speech pack", () => {
     await p;
     vi.useRealTimers();
     expect(f.cmds).toContainEqual(["orb-show"]);
+  });
+});
+
+describe("orb: only your voice", () => {
+  it("knows 'learn my voice' / 'forget my voice'", async () => {
+    const { isLearnVoice, isForgetVoice } = await import("../operator/src/desktop/orb.mjs");
+    expect(isLearnVoice("learn my voice")).toBe(true);
+    expect(isLearnVoice("only listen to me")).toBe(true);
+    expect(isForgetVoice("forget my voice")).toBe(true);
+    expect(isLearnVoice("what's the weather")).toBe(false);
+  });
+
+  it("ignores 'Jarvis …' in someone else's voice, acts on yours", async () => {
+    const f = fakeHands();
+    const said = [{ text: "Jarvis what's the time", me: false, score: 0.41 }, { text: "Jarvis what's the time", me: true, score: 0.9 }];
+    const asked: string[] = [];
+    const fetchImpl = vi.fn(async (u: string, init: RequestInit) => {
+      if (u.endsWith("/api/voice/stt")) { expect((init.body as FormData).get("speaker")).toBe("1"); return ok(said.shift()); }
+      if (u.endsWith("/api/desktop/ask")) { asked.push(JSON.parse(String(init.body)).text); return ok({ reply: "Ten." }); }
+      return ok({});
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.tts = async () => null;
+    orb.start();
+    await orb.vad("UklGRg==");
+    expect(asked).toEqual([]);
+    await orb.vad("UklGRg==");
+    expect(asked).toEqual(["what's the time"]);
+  });
+
+  it("learns your voice from the next 4 sentences", async () => {
+    const f = fakeHands();
+    let enrolled = 0;
+    const fetchImpl = vi.fn(async (u: string, init: RequestInit) => {
+      if (u.endsWith("/api/voice/enroll")) { enrolled = (init.body as FormData).getAll("audio").length; return ok({ samples: enrolled, threshold: 0.8 }); }
+      return ok({});
+    });
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: {} as never });
+    orb.tts = async () => null;
+    orb.start();
+    await orb.startEnroll();
+    const clip = Buffer.alloc(44 + 40000).toString("base64");
+    await orb.vad(Buffer.alloc(100).toString("base64")); // too short: skipped
+    for (let i = 0; i < 4; i++) await orb.vad(clip);
+    expect(enrolled).toBe(4);
+    expect(orb.enrolling).toBeNull();
   });
 });

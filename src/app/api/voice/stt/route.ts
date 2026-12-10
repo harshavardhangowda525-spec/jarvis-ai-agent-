@@ -4,13 +4,14 @@ import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { VoiceNotConfiguredError, VoiceProviderError } from "@/lib/voice/provider";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
 import { groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
-import { localSttAvailable, localTranscribe, warmLocalStt } from "@/lib/voice/local-stt";
+import { localSttAvailable, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
+import { isMe, warmSpeaker } from "@/lib/voice/speaker";
 import { sarvamAvailable, sarvamTranscribe } from "@/lib/voice/sarvam";
 
 export const runtime = "nodejs";
 
 // load the on-laptop speech recognition as soon as JARVIS starts serving voice
-if (!process.env.VERCEL && process.env.NEXT_PHASE !== "phase-production-build") warmLocalStt();
+if (!process.env.VERCEL && process.env.NEXT_PHASE !== "phase-production-build") { warmLocalStt(); warmSpeaker(); }
 export const maxDuration = 30;
 
 /** Speech-to-text: accepts a recorded audio blob, returns the transcript. */
@@ -36,6 +37,11 @@ export async function POST(req: NextRequest) {
     if (file.size === 0) return fail("Empty audio.", 400);
     if (file.size > 25 * 1024 * 1024) return fail("Audio too large.", 413);
 
+    // the orb asks "is this the owner's voice?" alongside the words (only once a voiceprint exists)
+    const checkSpeaker = form.get("speaker") === "1" && !process.env.VERCEL;
+    const speakerP = checkSpeaker
+      ? file.arrayBuffer().then((b) => { const pcm = wavToMono16k(Buffer.from(b)); return pcm ? isMe(pcm) : null; }).catch((e) => { console.warn("[voice] couldn't check whose voice it was:", (e as Error).message); return null; })
+      : Promise.resolve(null);
     let result;
     // on this laptop, free and offline: Whisper (the orb's recordings are WAV; the browser's go below)
     if (useLocal && !useSarvam) {
@@ -58,7 +64,8 @@ export async function POST(req: NextRequest) {
       if (!useGroq && e instanceof VoiceProviderError && groqSttAvailable()) result = await groqTranscribe(file);
       else throw e;
     }
-    return ok({ text: result.text, language: result.language ?? null });
+    const speaker = await speakerP;
+    return ok({ text: result.text, language: result.language ?? null, ...(speaker ? { me: speaker.me, score: speaker.score } : {}) });
   } catch (err) {
     if (err instanceof VoiceNotConfiguredError) return fail(err.message, 503);
     // a speech provider rejecting its API key is not you being signed out: 401 here only ever means "sign in to JARVIS"

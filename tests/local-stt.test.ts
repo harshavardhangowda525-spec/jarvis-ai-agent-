@@ -29,3 +29,15 @@ describe("on-laptop speech recognition", () => {
     expect(cleanWhisper("Jarvis, thank you for the update")).toBe("Jarvis, thank you for the update");
   });
 });
+
+describe("voiceprint maths", () => {
+  it("matches the same voice, not another", async () => {
+    const { makePrint, cosine } = await import("@/lib/voice/speaker");
+    const me = [[1, 0.1, 0], [0.95, 0.12, 0.02], [1, 0.08, -0.01]];
+    const p = makePrint(me, {});
+    expect(cosine([0.98, 0.1, 0], p.centroid)).toBeGreaterThan(p.threshold);
+    expect(cosine([0, 1, 0.2], p.centroid)).toBeLessThan(p.threshold);
+    expect(p.threshold).toBeLessThanOrEqual(0.86);
+    expect(makePrint(me, { JARVIS_SPEAKER_MATCH: "0.7" }).threshold).toBe(0.7);
+  });
+});

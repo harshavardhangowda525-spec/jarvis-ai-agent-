@@ -39,7 +39,7 @@ export const SHUTDOWN_DELAY_SEC = 30;
 export const wakeText = (t) => {
   const s = String(t || "")
     // how speech-to-text tends to write "Jarvis" in an Indian accent / noisy room
-    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|charvis|travis|davis|jarbis|jarvies|jar\s?vis|jar\s?this|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
+    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|jarbis|jarvies|jar\s?vis|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
   const i = s.search(/\bJarvis\b/);
   return i < 0 ? null : s.slice(i).trim();
 };
@@ -54,6 +54,9 @@ export const popupCard = (p, reply = "") => {
     items: (Array.isArray(p.items) ? p.items : []).slice(0, 7).map((x) => clip(x, 110)).filter(Boolean),
   };
 };
+/** "Jarvis, learn my voice" / "forget my voice". Pure (tested). */
+export const isLearnVoice = (t) => /\b(learn|train on|remember|recogni[sz]e|register|save)\b.{0,12}\bmy voice\b|\bonly (listen|respond|answer) to me\b/i.test(String(t || ""));
+export const isForgetVoice = (t) => /\b(forget|delete|remove|reset|clear)\b.{0,12}\bmy voice\b|\blisten to (everyone|anyone)\b/i.test(String(t || ""));
 export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?(jarvis|orb)\b[\s,.!:-]*/i, "").trim();
 /** What the orb says when you call it ("Orb"). ORB_GREETING overrides it. */
 export const greeting = (env = process.env) => String(env.ORB_GREETING || "").trim() || "Yes boss, what can I do for you?";
@@ -78,7 +81,7 @@ export class CornerOrb {
     this.openImpl = open;
     this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
     this.speech = null; this.onStop = () => {}; this.active = false; this.openCompass = null;
-    this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = [];
+    this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = []; this.enrolling = null;
   }
 
   start() {
@@ -174,6 +177,8 @@ export class CornerOrb {
       }
       if (!cmd || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
       if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(); return; }
+      if (isForgetVoice(cmd)) { await this.forgetVoice(); return; }
+      if (isLearnVoice(cmd)) { await this.startEnroll(); return; }
       // "open Compass / my CRM": straight to the CRM, signed in (no trip to the server)
       if (isOpenCompass(cmd) && this.openCompass) {
         this.set("working", { mode: "working", tag: "CRM", title: "Opening Compass and signing you in…", wave: "0" });
@@ -287,12 +292,20 @@ export class CornerOrb {
 
   /** Hands-free (no Windows speech pack): one thing said near the laptop, read by JARVIS's speech-to-text. */
   async vad(b64) {
+    if (this.enrolling) return this.enrollClip(b64);
     if (!b64 || this.busy || this.recording || (this.vadBusy ?? 0) >= 2) return;
     this.vadBusy = (this.vadBusy ?? 0) + 1;
     try {
-      const said = await this.stt(b64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; });
+      const r = await this.sttFull(b64, true).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; });
+      const said = r?.text;
       if (!said) return;
       const wake = wakeText(said);
+      // once it knows your voice, only you can give it commands (the TV / people around you can't)
+      if ((wake || this.expectUntil > Date.now()) && r.me === false) {
+        log.info(`[orb] heard: "${subtitle(said, 120)}" — not your voice (${r.score}), ignored`);
+        if (!this.asleep && this.env.ORB_AMBIENT !== "off" && !wake) this.hear(said);
+        return;
+      }
       // what it heard, so you can see why it did / didn't react (ORB_LOG_HEARD=off hides it)
       if (this.env.ORB_LOG_HEARD !== "off") log.info(`[orb] heard: "${subtitle(said, 120)}"${wake ? " → for me" : ""}`);
       // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
@@ -356,6 +369,51 @@ export class CornerOrb {
     if (!r.ok || !j?.ok) throw new Error(j?.error || `JARVIS answered ${r.status}`);
     return j.data;
   }
+  /** Words + (with speaker) whether it's the owner's voice: { text, me?, score? }. */
+  async sttFull(b64, speaker = false) {
+    const l = this.link(); if (!l) return null;
+    const form = new FormData();
+    form.append("audio", new Blob([Buffer.from(b64, "base64")], { type: "audio/wav" }), "orb.wav");
+    if (speaker) form.append("speaker", "1");
+    const r = await this.go(l, "/api/voice/stt", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(60_000) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.ok) return null;
+    return { text: String(j.data?.text || "").trim(), me: typeof j.data?.me === "boolean" ? j.data.me : null, score: j.data?.score ?? null };
+  }
+
+  /** "Jarvis, learn my voice": the next 4 things you say become your voiceprint (kept on this laptop). */
+  async startEnroll() {
+    await this.say("Sure boss. Now say four sentences, anything at all, in your normal voice, with a short pause after each one.");
+    this.enrolling = { clips: [], until: Date.now() + 120_000 };
+    this.set("listening", { mode: "listening", tag: "VOICE ID", text: "Learning your voice… 0 of 4", wave: "1" });
+  }
+  async enrollClip(b64) {
+    const e = this.enrolling;
+    if (!e || !b64) return;
+    if (Date.now() > e.until) { this.enrolling = null; await this.say("I didn't get enough to learn your voice. Say 'Jarvis, learn my voice' to try again."); return; }
+    if (Buffer.from(b64, "base64").length < 44 + 16000 * 2) return; // under ~1 s: say a bit more
+    e.clips.push(b64);
+    this.set("listening", { mode: "listening", tag: "VOICE ID", text: `Learning your voice… ${e.clips.length} of 4`, wave: "1" });
+    if (e.clips.length < 4) return;
+    this.enrolling = null;
+    this.set("thinking", { mode: "thinking", tag: "VOICE ID", title: "Learning your voice…", wave: "0" });
+    try {
+      const l = this.link(); if (!l) throw new Error("this laptop isn't connected to JARVIS");
+      const form = new FormData();
+      e.clips.forEach((c, i) => form.append("audio", new Blob([Buffer.from(c, "base64")], { type: "audio/wav" }), `me-${i}.wav`));
+      const r = await this.go(l, "/api/voice/enroll", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(180_000) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) throw new Error(j?.error || `JARVIS answered ${r.status}`);
+      log.info(`[orb] learned your voice (${j.data.samples} samples, match ≥ ${j.data.threshold})`);
+      await this.say("Got it, boss. From now on I only take commands in your voice. Say 'Jarvis, forget my voice' to undo that.");
+    } catch (err) { await this.say(`Sorry, I couldn't learn your voice: ${String(err.message || err).slice(0, 140)}`); }
+  }
+  async forgetVoice() {
+    const l = this.link();
+    if (l) await this.go(l, "/api/voice/enroll", { method: "DELETE", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+    await this.say("Done. I'll listen to anyone who says Jarvis again.");
+  }
+
   async stt(b64) {
     const l = this.link(); if (!l) return null;
     const form = new FormData();
