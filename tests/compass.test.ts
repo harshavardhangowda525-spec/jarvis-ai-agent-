@@ -46,3 +46,16 @@ describe("compass crm api", () => {
     expect(() => compassRequest(c, { action: "update", table: "leads" })).toThrow(/Which row/);
   });
 });
+
+describe("compass sign-in mode", () => {
+  it("finds the database address and public key in Compass's page code", async () => {
+    const { findSupabaseInBundle } = await import("@/lib/tools/compass");
+    const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const anon = `eyJhbGciOiJIUzI1NiJ9.${b64({ iss: "supabase", ref: "abcdefghijklmnopqrst", role: "anon", exp: 9999999999 })}.abcdefghijklmnopqrstuvwxyz012345`;
+    const svc = `eyJhbGciOiJIUzI1NiJ9.${b64({ role: "service_role", exp: 9999999999 })}.abcdefghijklmnopqrstuvwxyz012345`;
+    const js = `const a="${svc}";createClient("https://abcdefghijklmnopqrst.supabase.co","${anon}")`;
+    expect(findSupabaseInBundle(js)).toEqual({ url: "https://abcdefghijklmnopqrst.supabase.co", anon });
+    expect(findSupabaseInBundle(`x("https://abcdefghijklmnopqrst.supabase.co","sb_publishable_AbCdEfGhIjKlMnOpQrStUv12")`)?.anon).toBe("sb_publishable_AbCdEfGhIjKlMnOpQrStUv12");
+    expect(findSupabaseInBundle("nothing here")).toBeNull();
+  });
+});

@@ -23,17 +23,54 @@ import { env } from "@/lib/env";
 
 const IDENT = /^[a-zA-Z_][a-zA-Z0-9_]*$/;
 
-function assertConfigured(): { url: string; key: string } {
-  const url = env.compassSupabaseUrl.replace(/\/$/, "");
-  const key = env.compassSupabaseServiceRoleKey;
-  if (!url || !key) {
-    throw new ToolError(
-      "Infinity Compass isn't connected yet. Add COMPASS_SUPABASE_URL and " +
-        "COMPASS_SUPABASE_SERVICE_ROLE_KEY (from the Compass project's Supabase → " +
-        "Settings → API) so JARVIS can read your follow-ups.",
-    );
+type Auth = Record<string, string>;
+
+/** Compass's database address + public (anon/publishable) key, as its own web page carries them. Pure (tested). */
+export function findSupabaseInBundle(js: string): { url: string; anon: string } | null {
+  const url = js.match(/https:\/\/[a-z0-9]{15,30}\.supabase\.co/)?.[0];
+  const anon = js.match(/sb_publishable_[A-Za-z0-9_-]{20,}/)?.[0]
+    ?? [...js.matchAll(/eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/g)].map((m) => m[0])
+      .find((t) => { try { return JSON.parse(Buffer.from(t.split(".")[1], "base64url").toString()).role === "anon"; } catch { return false; } });
+  return url && anon ? { url, anon } : null;
+}
+
+let found: { url: string; anon: string } | null = null;
+let session: { token: string; until: number } | null = null;
+
+async function discover(site: string) {
+  if (found) return found;
+  const get = async (u: string) => { const r = await fetch(u, { signal: AbortSignal.timeout(15_000) }); if (!r.ok) throw new Error(String(r.status)); return r.text(); };
+  let html: string;
+  try { html = await get(site); } catch { throw new ToolError(`Couldn't open Compass (${site}).`); }
+  const scripts = [...html.matchAll(/<script[^>]+src="([^"]+\.js)"/g)].map((m) => new URL(m[1], site).toString());
+  for (const src of [site, ...scripts]) {
+    const js = src === site ? html : await get(src).catch(() => "");
+    const hit = findSupabaseInBundle(js);
+    if (hit) return (found = hit);
   }
-  return { url, key };
+  throw new ToolError("Couldn't find Compass's database details in its web page — add COMPASS_SUPABASE_URL and COMPASS_SUPABASE_ANON_KEY to .env.local.");
+}
+
+/** Service-role key if given; else sign in as the user with their Compass login (sees exactly what they see). */
+async function connect(): Promise<{ url: string; key: Auth }> {
+  const url = env.compassSupabaseUrl.replace(/\/$/, "");
+  if (url && env.compassSupabaseServiceRoleKey) return { url, key: authHeaders(env.compassSupabaseServiceRoleKey) };
+  if (!env.compassEmail || !env.compassPassword) {
+    throw new ToolError("Infinity Compass isn't connected yet. Add COMPASS_EMAIL and COMPASS_PASSWORD (your Compass login) to .env.local and restart JARVIS.");
+  }
+  const anonEnv = process.env.COMPASS_SUPABASE_ANON_KEY?.trim();
+  const d = url && anonEnv ? { url, anon: anonEnv } : await discover(env.compassSiteUrl.replace(/\/$/, ""));
+  if (!session || Date.now() > session.until) {
+    const r = await fetch(`${d.url}/auth/v1/token?grant_type=password`, {
+      method: "POST", headers: { apikey: d.anon, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: env.compassEmail, password: env.compassPassword }), signal: AbortSignal.timeout(15_000),
+    });
+    if (r.status === 400 || r.status === 401) throw new ToolError("Compass didn't accept the login — check COMPASS_EMAIL / COMPASS_PASSWORD (if you sign in to Compass with Google, set a password there first).");
+    if (!r.ok) throw new ToolError(`Compass sign-in failed (${r.status}).`);
+    const j = (await r.json()) as { access_token: string; expires_in?: number };
+    session = { token: j.access_token, until: Date.now() + Math.max(60, (j.expires_in ?? 3600) - 120) * 1000 };
+  }
+  return { url: d.url, key: { apikey: d.anon, Authorization: `Bearer ${session.token}` } };
 }
 
 function ident(name: string, kind: "table" | "column"): string {
@@ -41,28 +78,35 @@ function ident(name: string, kind: "table" | "column"): string {
   return name;
 }
 
-function authHeaders(key: string): Record<string, string> {
+function authHeaders(key: string | Auth): Record<string, string> {
+  if (typeof key !== "string") return key;
   return { apikey: key, Authorization: `Bearer ${key}` };
 }
 
 /** Fetch the PostgREST OpenAPI spec → { table: [columns] }. */
-async function fetchSchema(url: string, key: string): Promise<Record<string, string[]>> {
+const LIKELY = ["leads", "contacts", "clients", "customers", "deals", "opportunities", "follow_ups", "followups", "follow_up", "reminders", "tasks", "activities", "notes", "interactions", "projects", "companies", "quotations", "proposals", "payments", "invoices", "meetings"];
+
+async function fetchSchema(url: string, key: string | Auth): Promise<Record<string, string[]>> {
   const res = await fetch(`${url}/rest/v1/`, {
     headers: { ...authHeaders(key), Accept: "application/json" },
     signal: AbortSignal.timeout(15_000),
-  });
-  if (res.status === 401 || res.status === 403) {
-    throw new ToolError(
-      "The Compass Supabase key was rejected. Use the service_role secret (not the anon key) for COMPASS_SUPABASE_SERVICE_ROLE_KEY.",
-    );
-  }
-  if (!res.ok) throw new ToolError("Couldn't read the Compass database schema.");
-  const spec: any = await res.json();
-  const defs = spec.definitions ?? {};
+  }).catch(() => null);
   const out: Record<string, string[]> = {};
-  for (const [table, def] of Object.entries<any>(defs)) {
-    out[table] = Object.keys(def?.properties ?? {});
+  if (res?.ok) {
+    const spec: any = await res.json().catch(() => ({}));
+    for (const [table, def] of Object.entries<any>(spec.definitions ?? {})) out[table] = Object.keys(def?.properties ?? {});
+    if (Object.keys(out).length) return out;
+  } else if (typeof key === "string" && (res?.status === 401 || res?.status === 403)) {
+    throw new ToolError("The Compass Supabase key was rejected. Use the service_role secret (not the anon key) for COMPASS_SUPABASE_SERVICE_ROLE_KEY.");
   }
+  // signed in as the user: Supabase may not list tables → try the usual CRM table names; columns come from a row
+  await Promise.all(LIKELY.map(async (t) => {
+    const r = await fetch(`${url}/rest/v1/${t}?select=*&limit=1`, { headers: authHeaders(key), signal: AbortSignal.timeout(10_000) }).catch(() => null);
+    if (!r?.ok) return;
+    const rows: any[] = await r.json().catch(() => []);
+    out[t] = rows[0] ? Object.keys(rows[0]) : [];
+  }));
+  if (!Object.keys(out).length) throw new ToolError("Signed in to Compass but couldn't see any CRM tables.");
   return out;
 }
 
@@ -119,7 +163,7 @@ function dayBounds(timezone: string): { today: string; tomorrow: string; label: 
 }
 
 async function getRows(
-  url: string, key: string, table: string, params: URLSearchParams,
+  url: string, key: string | Auth, table: string, params: URLSearchParams,
 ): Promise<any[]> {
   const res = await fetch(`${url}/rest/v1/${table}?${params.toString()}`, {
     headers: authHeaders(key),
@@ -175,7 +219,7 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
   requiresCapability: "compass",
   activityLabel: "Working in Infinity Compass",
   async execute(input, ctx) {
-    const { url, key } = assertConfigured();
+    const { url, key } = await connect();
     const schemaMap = await fetchSchema(url, key);
     const tables = Object.keys(schemaMap);
 
@@ -293,7 +337,7 @@ const eqParams = (match: Record<string, unknown>) => {
 };
 
 /** search / add / update / delete on one Compass table. Exported for tests. */
-export async function writeOrSearch(url: string, key: string, table: string, columns: string[], input: Input, activity: (s: string) => void = () => {}) {
+export async function writeOrSearch(url: string, key: string | Auth, table: string, columns: string[], input: Input, activity: (s: string) => void = () => {}) {
   const base = `${url}/rest/v1/${table}`;
   const json = { ...authHeaders(key), "Content-Type": "application/json", Prefer: "return=representation" };
 

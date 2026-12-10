@@ -190,6 +190,11 @@ export const env = {
   // The service_role key is server-side ONLY and never sent to the browser.
   compassSupabaseUrl: read("COMPASS_SUPABASE_URL"),
   compassSupabaseServiceRoleKey: read("COMPASS_SUPABASE_SERVICE_ROLE_KEY"),
+  // No keys? JARVIS signs in to Compass as you (your normal Compass login) and finds the
+  // database address + public key in Compass's own web page. Local .env.local only.
+  compassEmail: read("COMPASS_EMAIL"),
+  compassPassword: read("COMPASS_PASSWORD"),
+  compassSiteUrl: read("COMPASS_SITE_URL") || "https://infinity-compass.lovable.app",
 
   // --- EV marketing agent -------------------------------------------------
   // Instagram Graph API (Business/Creator account via a long-lived token). The
@@ -584,7 +589,7 @@ export const capabilities = {
     return env.supabaseUrl.length > 0 && env.supabaseServiceRoleKey.length > 0;
   },
   get compass() {
-    return env.compassSupabaseUrl.length > 0 && env.compassSupabaseServiceRoleKey.length > 0;
+    return (env.compassSupabaseUrl.length > 0 && env.compassSupabaseServiceRoleKey.length > 0) || (env.compassEmail.length > 0 && env.compassPassword.length > 0);
   },
   get pluslide() {
     return env.pluslideApiKey.length > 0;
