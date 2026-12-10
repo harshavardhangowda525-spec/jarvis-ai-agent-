@@ -84,6 +84,11 @@ export const env = {
   // which Claude the bridge runs (sonnet | opus | haiku) — the bridge decides; this is the label
   claudeModel: read("CLAUDE_MODEL"),
   claudeTimeoutMs: Math.max(30_000, Number(read("CLAUDE_TIMEOUT_MS")) || 300_000),
+  // The Google bridge (edith/google-bridge.mjs, started by npm run local): Gemini CLI signed in with your
+  // Google AI plan (the one Antigravity uses) — the brain right after Claude on your PC.
+  googleBridgeKey: read("GOOGLE_BRIDGE_KEY"),
+  googleBridgeUrl: read("GOOGLE_BRIDGE_URL"),
+  googleTimeoutMs: Math.max(30_000, Number(read("GOOGLE_TIMEOUT_MS")) || 250_000),
   // One switch: every agent (JARVIS, DARWIN, RUBIN, EV, MIKE, ASTON) thinks with
   // Claude on your PC first, and keeps its own list as the backup.
   claudeForAllAgents: ["1", "true", "yes", "on"].includes(read("CLAUDE_FOR_ALL_AGENTS").toLowerCase()),
@@ -370,7 +375,7 @@ const AI_DEFAULT_MODEL: Record<string, string> = {
 };
 
 /** Order tried when falling back (a provider is skipped if not configured). */
-const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "ollama"];
+const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "antigravity", "ollama"];
 
 /** Human labels for the provider picker. */
 export const AI_PROVIDER_LABELS: Record<string, string> = {
@@ -381,6 +386,7 @@ export const AI_PROVIDER_LABELS: Record<string, string> = {
   openai: "OpenAI",
   anthropic: "Anthropic (Claude API)",
   claude: "Claude on your PC (your Claude plan)",
+  antigravity: "Google on your PC (your Antigravity / Google AI plan)",
   ollama: "Your PC (Ollama) first — unlimited, slower",
 };
 
@@ -453,6 +459,11 @@ function buildAiConfig(provider: string, brain?: BrainEndpoint | null): AiConfig
         timeoutMs: env.claudeTimeoutMs,
       };
     }
+    case "antigravity":
+      // Gemini CLI on this PC, signed in with your Google AI plan (only when JARVIS runs on the PC)
+      return env.googleBridgeUrl && env.googleBridgeKey
+        ? { provider, kind: "openai", apiKey: env.googleBridgeKey, baseUrl: ollamaV1(env.googleBridgeUrl), model: "gemini", timeoutMs: env.googleTimeoutMs }
+        : null;
     case "anthropic":
       return env.aiApiKey
         ? { provider, kind: "anthropic", apiKey: env.aiApiKey, model: AI_DEFAULT_MODEL.anthropic }

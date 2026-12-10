@@ -6,3 +6,4 @@ workspaces/
 .brain-key
 .claude-bridge-key
 .browser-profile/
+.google-bridge-key
