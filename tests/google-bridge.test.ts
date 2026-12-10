@@ -30,3 +30,19 @@ describe("Claude comes back first once its limit resets", () => {
     expect(parkFor({ status: 429 }, "groq")).toBe(20_000);
   });
 });
+
+describe("Codex on the PC (ChatGPT plan) after Google", () => {
+  it("order: Claude → Google → Codex → the rest", async () => {
+    const { withCodex } = await import("@/lib/ai/agent");
+    expect(withCodex(withGoogle(withClaude(["groq", "gemini"], { all: true, fallback: true }), true), true)).toEqual(["claude", "antigravity", "codex", "groq", "gemini"]);
+    expect(withCodex(withClaude(["groq", "gemini"], { all: true, fallback: true }), true)).toEqual(["claude", "codex", "groq", "gemini"]);
+    expect(withCodex(["groq"], false)).toEqual(["groq"]);
+  });
+  it("reads Codex's answers and its usage limit", async () => {
+    const { codexArgs, parseCodex } = await import("../edith/codex-bridge.mjs");
+    expect(codexArgs("/tmp/a.txt")).toEqual(expect.arrayContaining(["exec", "-s", "read-only", "--output-last-message", "/tmp/a.txt", "-"]));
+    expect(parseCodex("hi boss", "", [])).toEqual({ text: "hi boss", toolCalls: [] });
+    expect(parseCodex('{"reply":"","tool_calls":[{"name":"get_time","arguments":{}}]}', "", ["get_time"]).toolCalls[0].name).toBe("get_time");
+    try { parseCodex("", "ERROR: You've hit your usage limit.", []); throw new Error("no"); } catch (e) { expect((e as { status: number }).status).toBe(429); }
+  });
+});

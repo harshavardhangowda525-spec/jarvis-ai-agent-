@@ -89,6 +89,10 @@ export const env = {
   googleBridgeKey: read("GOOGLE_BRIDGE_KEY"),
   googleBridgeUrl: read("GOOGLE_BRIDGE_URL"),
   googleTimeoutMs: Math.max(30_000, Number(read("GOOGLE_TIMEOUT_MS")) || 250_000),
+  // The Codex bridge (edith/codex-bridge.mjs): OpenAI's Codex CLI signed in with your ChatGPT plan — after Google.
+  codexBridgeKey: read("CODEX_BRIDGE_KEY"),
+  codexBridgeUrl: read("CODEX_BRIDGE_URL"),
+  codexTimeoutMs: Math.max(30_000, Number(read("CODEX_TIMEOUT_MS")) || 250_000),
   // One switch: every agent (JARVIS, DARWIN, RUBIN, EV, MIKE, ASTON) thinks with
   // Claude on your PC first, and keeps its own list as the backup.
   claudeForAllAgents: ["1", "true", "yes", "on"].includes(read("CLAUDE_FOR_ALL_AGENTS").toLowerCase()),
@@ -375,7 +379,7 @@ const AI_DEFAULT_MODEL: Record<string, string> = {
 };
 
 /** Order tried when falling back (a provider is skipped if not configured). */
-const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "antigravity", "ollama"];
+const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "antigravity", "codex", "ollama"];
 
 /** Human labels for the provider picker. */
 export const AI_PROVIDER_LABELS: Record<string, string> = {
@@ -387,6 +391,7 @@ export const AI_PROVIDER_LABELS: Record<string, string> = {
   anthropic: "Anthropic (Claude API)",
   claude: "Claude on your PC (your Claude plan)",
   antigravity: "Google on your PC (your Antigravity / Google AI plan)",
+  codex: "Codex on your PC (your ChatGPT plan)",
   ollama: "Your PC (Ollama) first — unlimited, slower",
 };
 
@@ -463,6 +468,11 @@ function buildAiConfig(provider: string, brain?: BrainEndpoint | null): AiConfig
       // Gemini CLI on this PC, signed in with your Google AI plan (only when JARVIS runs on the PC)
       return env.googleBridgeUrl && env.googleBridgeKey
         ? { provider, kind: "openai", apiKey: env.googleBridgeKey, baseUrl: ollamaV1(env.googleBridgeUrl), model: "gemini", timeoutMs: env.googleTimeoutMs }
+        : null;
+    case "codex":
+      // OpenAI's Codex CLI on this PC, signed in with your ChatGPT plan (only when JARVIS runs on the PC)
+      return env.codexBridgeUrl && env.codexBridgeKey
+        ? { provider, kind: "openai", apiKey: env.codexBridgeKey, baseUrl: ollamaV1(env.codexBridgeUrl), model: "codex", timeoutMs: env.codexTimeoutMs }
         : null;
     case "anthropic":
       return env.aiApiKey

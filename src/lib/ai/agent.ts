@@ -344,7 +344,7 @@ export async function* runAgent(
 
 const AGENT_NAMES = { jarvis: "JARVIS", ev: "EV", darwin: "DARWIN", mike: "MIKE", robin: "RUBIN", aston: "ASTON", friday: "FRIDAY" } as const;
 
-const PROVIDER_NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", ollama: "your PC brain (Ollama)", cerebras: "Cerebras", openrouter: "OpenRouter", openai: "OpenAI", anthropic: "Claude (API)", claude: "Claude on your PC", antigravity: "Google on your PC (Antigravity plan)" };
+const PROVIDER_NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", ollama: "your PC brain (Ollama)", cerebras: "Cerebras", openrouter: "OpenRouter", openai: "OpenAI", anthropic: "Claude (API)", claude: "Claude on your PC", antigravity: "Google on your PC (Antigravity plan)", codex: "Codex on your PC (ChatGPT plan)" };
 const KEY_HINT: Record<string, string> = { groq: "GROQ_API_KEY (free at console.groq.com)", gemini: "GEMINI_API_KEY (free at aistudio.google.com/apikey)" };
 
 /**
@@ -359,6 +359,14 @@ export function withGoogle(list: string[], on: boolean): string[] {
   const i = list.indexOf("claude");
   const at = i >= 0 ? i + 1 : 1;
   return [...list.slice(0, at), "antigravity", ...list.slice(at)];
+}
+
+/** Codex on your PC (your ChatGPT plan) goes right after Google — else after Claude, else after the first brain. Pure (tested). */
+export function withCodex(list: string[], on: boolean): string[] {
+  if (!on || list.includes("codex") || list.includes("auto") || !list.length) return list;
+  const g = list.indexOf("antigravity"), c = list.indexOf("claude");
+  const at = g >= 0 ? g + 1 : c >= 0 ? c + 1 : 1;
+  return [...list.slice(0, at), "codex", ...list.slice(at)];
 }
 
 export function withClaude(own: string[], o: { all: boolean; fallback: boolean }): string[] {
@@ -390,7 +398,8 @@ export function agentConfigs(
   const own = pick.split(/[\s,>]+/).filter(Boolean);
   // CLAUDE_FOR_ALL_AGENTS=1 → Claude on your PC first for every agent; its own list stays as the backup
   // …then Google on your PC (Antigravity plan) right after Claude, when its bridge is running
-  const picks = withGoogle(withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback }), !!(env.googleBridgeUrl && env.googleBridgeKey));
+  // …then Codex on your PC (ChatGPT plan) after Google
+  const picks = withCodex(withGoogle(withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback }), !!(env.googleBridgeUrl && env.googleBridgeKey)), !!(env.codexBridgeUrl && env.codexBridgeKey));
   if (picks.includes("auto")) {
     try { return { configs: getAiConfigs((agent === "jarvis" && preferred) || undefined, brain) }; }
     catch (e) { if (!(e instanceof AiNotConfiguredError)) throw e; return { configs: [], missing: `${AGENT_NAMES[agent]} has no AI key to answer with. Add ${KEY_HINT.groq} or ${KEY_HINT.gemini} to .env.local (or your Vercel environment variables), then restart.` }; }
@@ -433,7 +442,7 @@ export function geminiTextBackups(e: NodeJS.ProcessEnv = process.env): string[] 
 export function parkFor(err: unknown, provider = ""): number {
   const e = err as { status?: number; headers?: Record<string, string> | Headers };
   // Claude's plan limit lasts hours/days: check again every 10 minutes (Google answers meanwhile), not every reply
-  if (provider === "claude" && e?.status === 429) return 10 * 60_000;
+  if ((provider === "claude" || provider === "antigravity" || provider === "codex") && e?.status === 429) return 10 * 60_000;
   const h = e?.headers as any;
   const retryAfter = Number(typeof h?.get === "function" ? h.get("retry-after") : h?.["retry-after"]);
   if (e?.status === 429) return Math.min(Math.max(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 20_000, 5_000), 10 * 60_000);

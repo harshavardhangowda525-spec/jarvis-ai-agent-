@@ -449,6 +449,26 @@ if (!["0", "false", "no", "off"].includes(String(appEnv.GOOGLE_BRIDGE ?? "").toL
   } else say("  (Google backup brain: install Gemini CLI to use your Antigravity / Google AI plan when Claude runs out —  npm install -g @google/gemini-cli  then run  gemini  once and Login with Google.)");
 }
 
+// ---- 4d. Codex on this PC (your ChatGPT plan) — the brain after Google ------------------------------------
+// Installed (npm i -g @openai/codex, then `codex login`) → started here. CODEX_BRIDGE=off turns it off.
+const CODEX_PORT = 11514;
+let codexUrl = "", codexKey = "";
+if (!["0", "false", "no", "off"].includes(String(appEnv.CODEX_BRIDGE ?? "").toLowerCase())) {
+  const w = spawnSync(process.platform === "win32" ? "where codex" : "command -v codex", { shell: true, encoding: "utf8", timeout: 10_000 });
+  if (w.status === 0 && w.stdout.trim()) {
+    const keyFile = path.join(EDITH, ".codex-bridge-key");
+    codexKey = fs.existsSync(keyFile) ? fs.readFileSync(keyFile, "utf8").trim() : "";
+    if (!codexKey) { codexKey = `codex_${crypto.randomBytes(24).toString("base64url")}`; fs.writeFileSync(keyFile, codexKey, { mode: 0o600 }); }
+    if (await up(`http://127.0.0.1:${CODEX_PORT}/health`)) say("  Codex bridge already running on this PC — using it.");
+    else {
+      say("  Starting the Codex bridge (Codex CLI, your ChatGPT plan)…");
+      start("codex", ["codex-bridge.mjs"], { cwd: EDITH, env: { CODEX_BRIDGE_KEY: codexKey, CODEX_BRIDGE_PORT: String(CODEX_PORT), ...(appEnv.CODEX_MODEL ? { CODEX_MODEL: appEnv.CODEX_MODEL } : {}) } });
+    }
+    if (await waitFor(`http://127.0.0.1:${CODEX_PORT}/health`, 30)) codexUrl = `http://127.0.0.1:${CODEX_PORT}`;
+    else say("  ! The Codex bridge didn't start (see the [codex] lines above).");
+  } else say("  (Codex backup brain: install it to use your ChatGPT plan after Claude and Google —  npm install -g @openai/codex  then  codex login.)");
+}
+
 // ---- 5. ULTRON runtime ------------------------------------------------------------------------------
 // ULTRON runs on OpenRouter, then this PC's Ollama. Cloud keys are lent too, for
 // anyone who picks other brains with ULTRON_AI_PROVIDER (e.g. "ollama,groq").
@@ -506,6 +526,7 @@ start("jarvis", [nextBin, "start", "-p", String(PORT)], {
     } : {}),
     ...(claudeUrl ? { CLAUDE_BRIDGE_URL: claudeUrl, CLAUDE_BRIDGE_KEY: claudeKey, CLAUDE_MODEL: appEnv.CLAUDE_MODEL || "sonnet" } : {}),
     ...(googleUrl ? { GOOGLE_BRIDGE_URL: googleUrl, GOOGLE_BRIDGE_KEY: googleKey } : {}),
+    ...(codexUrl ? { CODEX_BRIDGE_URL: codexUrl, CODEX_BRIDGE_KEY: codexKey } : {}),
     ...aiKeys.values,
     // the keys exactly where they were found (an empty line elsewhere can't hide them)
     ...keys.values,
@@ -525,13 +546,15 @@ if (await waitFor(`${local}/login`, 120)) {
   say(isPlaceholder(appEnv.YOUTUBE_API_KEY)
     ? "    Business environment: live YouTube videos are off — add the key with:  npm run set-key -- YOUTUBE_API_KEY your-key"
     : "    Business environment: YouTube key found — official videos and livestreams are on.");
-  const only = (pick) => (pick.includes("auto") ? "all providers" : pick.map((p) => (p === "ollama" ? "Ollama" : p === "claude" ? "Claude (this PC)" : p === "antigravity" ? "Google (this PC)" : p[0].toUpperCase() + p.slice(1))).join(" → "));
+  const only = (pick) => (pick.includes("auto") ? "all providers" : pick.map((p) => (p === "ollama" ? "Ollama" : p === "claude" ? "Claude (this PC)" : p === "antigravity" ? "Google (this PC)" : p === "codex" ? "Codex (this PC)" : p[0].toUpperCase() + p.slice(1))).join(" → "));
   if (claudeUrl) say(`    Claude on this PC: ${["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase()) ? "answers first for every agent" : "takes over when Groq hits its limit, and ASTON builds websites with it"} (your Claude plan's limits apply).`);
   const withModel = (pick, m) => only(pick).replace(/^Ollama\b/, `Ollama (${m})`);
   // CLAUDE_FOR_ALL_AGENTS puts Claude in front of every agent's own list (when the bridge is up)
   const claudeAll = !!claudeUrl && ["1", "true", "yes", "on"].includes(String(appEnv.CLAUDE_FOR_ALL_AGENTS ?? "").toLowerCase());
   const eff0 = (pick) => (pick.includes("claude") || pick.includes("auto") ? pick : claudeAll ? ["claude", ...pick] : claudeUrl && claudeFallback && pick.length ? [pick[0], "claude", ...pick.slice(1)] : pick);
-  const eff = (pick) => { const l = eff0(pick); if (!googleUrl || l.includes("antigravity") || l.includes("auto") || !l.length) return l; const i = l.indexOf("claude"); const at = i >= 0 ? i + 1 : 1; return [...l.slice(0, at), "antigravity", ...l.slice(at)]; };
+  const eff1 = (pick) => { const l = eff0(pick); if (!googleUrl || l.includes("antigravity") || l.includes("auto") || !l.length) return l; const i = l.indexOf("claude"); const at = i >= 0 ? i + 1 : 1; return [...l.slice(0, at), "antigravity", ...l.slice(at)]; };
+  const eff = (pick) => { const l = eff1(pick); if (!codexUrl || l.includes("codex") || l.includes("auto") || !l.length) return l; const g = l.indexOf("antigravity"), c = l.indexOf("claude"); const at = g >= 0 ? g + 1 : c >= 0 ? c + 1 : 1; return [...l.slice(0, at), "codex", ...l.slice(at)]; };
+  if (codexUrl) say("    Codex on this PC (your ChatGPT plan): answers when Claude and Google both can't.");
   if (googleUrl) say("    Google on this PC (your Antigravity plan): answers whenever Claude can't (limit reached or busy), before the free brains.");
   say(`    Brains: JARVIS ${withModel(eff(jarvisPick), model)} · EV ${only(eff(pickOf(appEnv.EV_PROVIDER, "groq,gemini")))} · DARWIN ${only(eff(pickOf(appEnv.DARWIN_PROVIDER, "groq,gemini")))} · ULTRON ${withModel(ultronPick, ultronModel)}`);
   if (claudeAsked && !claudeUrl) say("    ! You asked for Claude (CLAUDE_FOR_ALL_AGENTS / claude in a *_PROVIDER), but the Claude bridge isn't running — see the [claude] lines above. The agents are using their other brains.");

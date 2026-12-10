@@ -7,3 +7,4 @@ workspaces/
 .claude-bridge-key
 .browser-profile/
 .google-bridge-key
+.codex-bridge-key

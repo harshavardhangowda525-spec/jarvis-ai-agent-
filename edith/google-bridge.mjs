@@ -40,7 +40,7 @@ export function jsonInstructions(toolNames) {
   return `\n\n[Reply with ONLY one JSON object, no prose around it, no code fence: {"reply": "<your answer to the user, or empty while you use tools>", "tool_calls": [{"name": "<one of: ${toolNames.join(", ")}>", "arguments": { ... }}]}. Use "tool_calls": [] when you're done.]`;
 }
 
-const firstJson = (s) => {
+export const firstJson = (s) => {
   const t = String(s ?? "").replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, "");
   const i = t.indexOf("{");
   if (i < 0) return null;
@@ -61,6 +61,11 @@ export function parseGemini(stdout, stderr, toolNames) {
     if (/log ?in|auth|credential|sign ?in|unauthenticated|401/i.test(msg)) throw new BridgeError(401, `Gemini CLI isn't signed in on this PC: ${msg}`.slice(0, 300));
     throw new BridgeError(502, `Google: ${msg}`.slice(0, 300));
   }
+  return toolsFromText(text, toolNames);
+}
+
+/** A CLI's final text → { text, toolCalls } (the JSON answer when tools were offered). Pure (tested). */
+export function toolsFromText(text, toolNames) {
   if (!toolNames.length) return { text, toolCalls: [] };
   const ans = firstJson(text);
   if (!ans || typeof ans !== "object") return { text, toolCalls: [] };
@@ -106,12 +111,13 @@ async function think(body, signal) {
 
 const readBody = (req) => new Promise((resolve, reject) => { const p = []; req.on("data", (c) => p.push(c)); req.on("end", () => resolve(Buffer.concat(p).toString("utf8"))); req.on("error", reject); });
 
-function serve(KEY) {
+/** The local chat endpoint JARVIS talks to (same format as every brain). */
+export function serveBridge({ key: KEY, kind, label, model, think, busy }) {
   const keyOk = (h) => { const a = Buffer.from(String(h || "").replace(/^Bearer\s+/i, "")), b = Buffer.from(KEY); return a.length === b.length && crypto.timingSafeEqual(a, b); };
   return http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://bridge");
     const json = (code, body) => { if (!res.headersSent) { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); } else res.end(); };
-    if (url.pathname === "/health") return json(200, { ok: true, kind: "google", model: MODEL || "default", busy: running });
+    if (url.pathname === "/health") return json(200, { ok: true, kind, model: model || "default", busy: busy() });
     if (url.pathname !== "/v1/chat/completions" || req.method !== "POST") return json(404, { error: { message: "Not found" } });
     if (!keyOk(req.headers.authorization)) return json(401, { error: { message: "Invalid bridge key" } });
     let body;
@@ -121,13 +127,13 @@ function serve(KEY) {
     const t0 = Date.now();
     try {
       const r = await think(body, ac.signal);
-      console.log(`  ${new Date().toLocaleTimeString()}  ✓ Google answered in ${((Date.now() - t0) / 1000).toFixed(1)}s${r.toolCalls.length ? ` — calls ${r.toolCalls.map((c) => c.name).join(", ")}` : ""}`);
-      const model = MODEL || "gemini";
+      console.log(`  ${new Date().toLocaleTimeString()}  ✓ ${label} answered in ${((Date.now() - t0) / 1000).toFixed(1)}s${r.toolCalls.length ? ` — calls ${r.toolCalls.map((c) => c.name).join(", ")}` : ""}`);
+      const name = model || kind;
       if (body.stream) {
         res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-        for (const c of toChunks(model, r)) res.write(`data: ${JSON.stringify(c)}\n\n`);
+        for (const c of toChunks(name, r)) res.write(`data: ${JSON.stringify(c)}\n\n`);
         res.write("data: [DONE]\n\n"); res.end();
-      } else json(200, toCompletion(model, r));
+      } else json(200, toCompletion(name, r));
     } catch (e) {
       const status = e instanceof BridgeError ? e.status : 500;
       console.log(`  ${new Date().toLocaleTimeString()}  ✗ ${e.message}`);
@@ -143,6 +149,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   if (ver.status !== 0) { console.error("✗ Gemini CLI isn't installed. Install it with:  npm install -g @google/gemini-cli   then run  gemini  once and pick \"Login with Google\" (the account with your Antigravity / Google AI plan)."); process.exit(1); }
   fs.mkdirSync(path.join(WORKDIR, ".gemini"), { recursive: true });
   fs.writeFileSync(path.join(WORKDIR, ".gemini", "settings.json"), JSON.stringify({ excludeTools: CLI_TOOLS, tools: { exclude: CLI_TOOLS } }, null, 1));
-  serve(KEY).listen(PORT, "127.0.0.1", () => console.log(`  Google bridge ready at http://127.0.0.1:${PORT} (Gemini CLI ${ver.stdout.trim()}${MODEL ? `, model ${MODEL}` : ""})`));
+  serveBridge({ key: KEY, kind: "google", label: "Google", model: MODEL || "gemini", think, busy: () => running }).listen(PORT, "127.0.0.1", () => console.log(`  Google bridge ready at http://127.0.0.1:${PORT} (Gemini CLI ${ver.stdout.trim()}${MODEL ? `, model ${MODEL}` : ""})`));
 }
 void fileURLToPath;
