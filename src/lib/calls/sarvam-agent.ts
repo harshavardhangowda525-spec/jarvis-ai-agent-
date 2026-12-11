@@ -3,6 +3,10 @@ import { createHash, randomBytes } from "node:crypto";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { recordActivity } from "@/lib/activity/record";
+import { publicBase } from "@/lib/public-url";
+import { completeWithFallback } from "@/lib/ai/complete";
+import { getLiveBrain } from "@/lib/ai/brain";
+import { agentConfigs } from "@/lib/ai/agent";
 
 /**
  * Real phone calls through Sarvam's voice agent (Samvaad): JARVIS's own phone
@@ -148,7 +152,9 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
     if (duplicate) throw new CallError("Already attempted this number in the last two minutes. Check call results first.");
     return tx.agentCall.create({ data });
   }, { isolationLevel: "Serializable" });
-  const base = env.appUrl.startsWith("https://") ? env.appUrl : "";
+  // Sarvam reports the result to a public https address. On the laptop (localhost) that's the Vercel
+  // copy of JARVIS (same database) — without it the call stayed "ringing" forever.
+  const base = (env.appUrl.startsWith("https://") && !/localhost|127\.0\.0\.1/.test(env.appUrl) ? env.appUrl.replace(/\/$/, "") : "") || (await publicBase(userId).catch(() => null)) || "";
   const body = {
     app_config: {
       ...app,
@@ -217,16 +223,43 @@ export async function recordResult(callId: string, token: string, p: Payload) {
   });
   if (!saved.count) return false;
   const who = call.kind !== "business" ? "you" : call.toName || call.toNumber;
+  const report = status === "connected" ? await callReport(call.userId, call.purpose, p).catch(() => null) : null;
+  if (report) await db().agentCall.update({ where: { id: call.id }, data: { variables: { ...((p.final_agent_variables as object) ?? {}), report } } }).catch(() => {});
   void recordActivity(call.userId, {
     category: "communication", agent: "JARVIS", source: "calls",
     action: status === "connected" ? `Call with ${who} finished` : `Call to ${who}: ${status.replace("_", " ")}`,
-    result: status === "connected" ? `${Math.round(p.duration ?? 0)}s — ${call.purpose.slice(0, 150)}` : p.failure_reason ?? null,
+    result: status === "connected" ? (report ? report.slice(0, 900) : `${Math.round(p.duration ?? 0)}s — ${call.purpose.slice(0, 150)}`) : p.failure_reason ?? null,
     status: status === "connected" ? "success" : "failed",
   });
   return true;
 }
 
-/** The last few calls, newest first (for "how did the call go?"). */
+/** A call still "ringing" this long after it was placed never got a result from Sarvam. */
+export const STALE_CALL_MS = 15 * 60_000;
+
+/** "How the call went" from the transcript: outcome, what was agreed (item, price, time, payment), next steps. */
+export function transcriptText(p: Payload): string {
+  return (Array.isArray(p.interaction_transcript) ? p.interaction_transcript : []).slice(-60)
+    .map((t) => `${/user|human|customer/i.test(String(t.role)) ? "Them" : "JARVIS"}: ${String(t.en_text ?? "").slice(0, 400)}`).join("\n");
+}
+async function callReport(userId: string, purpose: string, p: Payload): Promise<string | null> {
+  const lines = transcriptText(p);
+  if (!lines) return null;
+  const pick = agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null));
+  if (!pick.configs.length) return null;
+  const vars = p.final_agent_variables ? JSON.stringify(p.final_agent_variables).slice(0, 1500) : "";
+  const out = await completeWithFallback(pick.configs,
+    "You write a short report for the boss of how a phone call JARVIS made went. Use only what's in the transcript — never invent prices, times or confirmations. Format: one line 'Outcome: …', then 2–5 short bullets (what they said, item/price/time agreed, payment/UPI/QR, anything the boss must do). Under 90 words.",
+    `Call purpose: ${purpose}\nDuration: ${Math.round(p.duration ?? 0)}s\n${vars ? `Agent notes: ${vars}\n` : ""}Transcript:\n${lines}`,
+    { maxTokens: 300, timeoutMs: 30_000 });
+  return out.trim() || null;
+}
+
+/** The last few calls, newest first (for "how did the call go?"). Calls that never reported stop showing "ringing". */
 export async function recentCalls(userId: string, take = 5) {
+  await db().agentCall.updateMany({
+    where: { userId, finishedAt: null, createdAt: { lt: new Date(Date.now() - STALE_CALL_MS) } },
+    data: { status: "failed", failure: "No result came back from Sarvam (the call ended without a report).", finishedAt: new Date() },
+  }).catch(() => {});
   return db().agentCall.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take });
 }

@@ -76,7 +76,7 @@ export const callBusinessTool: ToolDefinition<z.infer<typeof bizSchema>> = {
 
 export const callResultsTool: ToolDefinition<{ count?: number }> = {
   name: "call_results",
-  description: "How JARVIS's recent phone calls went: 'how did the call go?', 'did the café confirm my order?', 'what did they say?'.",
+  description: "How JARVIS's recent phone calls went: 'how did the call go?', 'did the café confirm my order?', 'what did they say?'. When a call has a report, give the boss that report (outcome + what was agreed); never claim more than it says. 'ringing' = still on the line.",
   schema: z.object({ count: z.number().int().min(1).max(10).optional() }),
   inputSchema: { type: "object", properties: { count: { type: "integer", description: "How many recent calls (default 5)." } } },
   agentScope: "jarvis",
@@ -86,7 +86,7 @@ export const callResultsTool: ToolDefinition<{ count?: number }> = {
     return {
       data: calls.map((c) => ({
         to: c.kind !== "business" ? "you" : c.toName || c.toNumber, purpose: c.purpose, status: c.status, seconds: c.durationSec, failure: c.failure,
-        at: c.createdAt.toISOString(), details: c.variables, transcript: Array.isArray(c.transcript) ? (c.transcript as { role: string; en_text: string }[]).slice(-12) : null,
+        at: c.createdAt.toISOString(), report: (c.variables as { report?: string } | null)?.report ?? null, details: c.variables, transcript: Array.isArray(c.transcript) ? (c.transcript as { role: string; en_text: string }[]).slice(-12) : null,
       })),
       summary: calls.length ? `Last call: ${calls[0].status.replace("_", " ")}.` : "No calls yet.",
     };
