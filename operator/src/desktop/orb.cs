@@ -683,7 +683,7 @@ public static class Ears {
     if (Muted || MicRec.On) return;
     string g = e.Result.Grammar == null ? "" : e.Result.Grammar.Name;
     float conf = e.Result.Confidence;
-    if (g == "open" && conf >= 0.55f) { waiting = false; JvOverlay.Emit("openup"); return; }
+    if (g == "open" && conf >= 0.55f) { waiting = false; JvOverlay.Emit("openup\t" + e.Result.Text.Replace("\t", " ")); return; } // the words: "wake up" greets, "open up" opens the dashboard
     if (g == "wake" && conf >= 0.6f) { Listen(); return; }
     if (g == "summon" && conf >= 0.7f && !waiting) { JvOverlay.Emit("summon"); return; }
     if (g == "cmd" && conf >= 0.5f && e.Result.Words.Count > 1) { Send(e.Result); return; }

@@ -1,0 +1,2 @@
+/** "Pull up what we did yesterday" / "what went on yesterday" / "yesterday's recap" → the recall screen. Pure (tested); the orb has the same rule. */
+export const isRecall = (t: string) => /\b(what (did )?(we|i) (do|did|work(ed)? on|get done)|what (went on|happened)|pull up|bring up|show (me )?|recap|summari[sz]e|catch me up on)\b.{0,40}\byesterday\b|\byesterday'?s (recap|summary|work|dashboards?|numbers)\b/i.test(String(t || ""));

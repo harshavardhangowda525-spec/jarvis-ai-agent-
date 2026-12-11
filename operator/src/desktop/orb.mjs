@@ -19,6 +19,12 @@ import { hands as sharedHands } from "./worker.mjs";
 /** "Jarvis open up" and friends. Pure (tested). */
 export const isOpenUp = (t) => /\b(open\s*(it\s*)?up|open (the |your )?(dashboard|console|command cent(er|re))|show (me )?(the |your )?dashboard)\b/i.test(t)
   || /^\s*((hey|okay|ok)\s+)?(jarvis[\s,.!]*)?wake\s*up([\s,.!]*jarvis)?([\s,.!\u2014\u2013-]*(daddy'?s|dad'?s|i'?m|im|boss'?s?)\s+home)?[\s.!]*$/i.test(t);
+/** "Jarvis, wake up" (also counts as "open up" while asleep): the orb greets you. Pure (tested). */
+export const isWakeUp = (t) => /\bwake\s*up\b/i.test(String(t || "")) && isOpenUp(t);
+/** What the orb says when you wake it. ORB_WAKE_GREETING overrides it. */
+export const wakeGreeting = (env = process.env) => String(env.ORB_WAKE_GREETING || "").trim() || "At your service, sir. May I know what we're working on today?";
+/** "Pull up what we did yesterday" / "what went on yesterday" / "yesterday's recap". Pure (tested). */
+export const isRecall = (t) => /\b(what (did )?(we|i) (do|did|work(ed)? on|get done)|what (went on|happened)|pull up|bring up|show (me )?|recap|summari[sz]e|catch me up on)\b.{0,40}\byesterday\b|\byesterday'?s (recap|summary|work|dashboards?|numbers)\b/i.test(String(t || ""));
 /** "That's it for today" / "turn yourself off" / "shut down the laptop" → shut the laptop down. Pure (tested). */
 export const isDoneForToday = (t) => /\b(that'?s (it|all) for (today|the day|tonight)|(i'?m|we'?re) done for (today|the day|tonight)|call it a day|turn (yourself|urself) off|turn off (yourself|urself)|shut (yourself|urself) (down|off)|shut down (yourself|urself)|switch (yourself|urself) off|(shut|turn|switch|power) (it )?(down|off) (the |my |this )?(laptop|computer|pc|system)|(shut|turn|switch|power) (the |my |this )?(laptop|computer|pc|system) (down|off))\b/i.test(t);
 export const isCancelShutdown = (t) => /\b(cancel|stop|abort|don'?t)\b.{0,20}\b(shut\s*down|shutdown|turning off|power off)\b/i.test(t);
@@ -129,7 +135,7 @@ export class CornerOrb {
     if (ev === "ears") { log.info("[orb] the mic went quiet — listening again"); return; }
     // asleep: only "Jarvis, wake up / open up" counts
     if (this.asleep) {
-      if (ev === "openup" || (ev === "heard" && isOpenUp(command(a[0] || "")))) return this.openUp();
+      if (ev === "openup" || (ev === "heard" && isOpenUp(command(a[0] || "")))) return this.openUp(a[0] || "");
       return;
     }
     if (ev === "speech") {
@@ -160,7 +166,7 @@ export class CornerOrb {
     if (ev === "wake") { if (this.pending || this.steps.length) return; this.cancelVoice(); this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (I'll go when you stop talking)", wave: "1" }); this.idleSoon(12_000); return; }
     if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
-    if (ev === "openup" || ev === "orb-open") return this.openUp();
+    if (ev === "openup" || ev === "orb-open") return this.openUp(ev === "openup" ? a[0] || "" : "");
     if (ev === "orb-btn") return this.button(a[0]);
     if (ev === "heard") return this.heard(a[0] || "", a[1] || "");
   }
@@ -190,7 +196,8 @@ export class CornerOrb {
         return;
       }
       if (!cmd || isSmallTalk(cmd) || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
-      if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(); return; }
+      if (isRecall(cmd)) { await this.recall(); return; }
+      if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(cmd || text); return; }
       if (isForgetVoice(cmd)) { await this.forgetVoice(); return; }
       if (isLearnVoice(cmd)) { await this.startEnroll(); return; }
       // "open Compass / my CRM": straight to the CRM, signed in (no trip to the server)
@@ -275,9 +282,16 @@ export class CornerOrb {
   }
 
   /** "Jarvis, open up": the orb flies to the centre and the dashboard opens full-size. */
-  async openUp() {
+  /** "Jarvis, wake up" greets you and listens; "Jarvis, open up" opens the dashboard. */
+  async openUp(said = "") {
     const l = this.link();
     if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
+    if (isWakeUp(said)) {
+      await this.say(wakeGreeting(this.env));
+      this.h.cmd("listen");
+      if (this.speech === "vad") this.expectUntil = Date.now() + 15_000;
+      return;
+    }
     this.set("openup");
     if (!l) { await this.say("This laptop isn't connected to JARVIS yet."); return; }
     const url = `${l.url}/dashboard`;
@@ -286,6 +300,22 @@ export class CornerOrb {
     this.h.cmd("front", "JARVIS");
     await new Promise((r) => setTimeout(r, 2300));
     this.set("idle");
+  }
+
+  /** "Pull up what we did yesterday": the recall screen (liquid glass) opens full size and JARVIS sums the day up. */
+  async recall() {
+    const l = this.link();
+    if (!l) { await this.say("This laptop isn't connected to JARVIS yet."); return; }
+    this.set("openup");
+    try { (this.openImpl ?? openApp)(`${l.url}/recall`); } catch (e) { log.warn(`[orb] couldn't open the recall screen: ${e.message}`); }
+    this.h.cmd("front", "JARVIS");
+    let line = "Here's yesterday, sir.";
+    try {
+      const r = await this.go(l, "/api/recall", { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(30_000) });
+      const j = await r.json().catch(() => null);
+      if (r.ok && j?.ok && j.data?.line) line = j.data.line;
+    } catch { /* the screen still shows it */ }
+    await this.say(line);
   }
 
   // ---- laptop jobs (DesktopWorker) ----
@@ -349,7 +379,7 @@ export class CornerOrb {
       if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now())) return; this.expectUntil = 0; return this.heard(said, ""); }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
       const cmd = command(wake);
-      if (this.asleep) { if (isOpenUp(cmd) || isOpenUp(wake)) await this.openUp(); return; }
+      if (this.asleep) { if (isOpenUp(cmd) || isOpenUp(wake)) await this.openUp(wake); return; }
       if (!cmd) {
         if (this.pending || this.steps.length) return;
         this.expectUntil = Date.now() + 10_000;

@@ -19,6 +19,7 @@ import { HomeOmega, type HomePhase } from "@/components/omega/home-omega";
 import { OmegaStage } from "@/components/omega/omega-stage";
 import { CoreStage, type CoreJob } from "@/components/core/core-stage";
 import { heardForJarvis } from "@/lib/voice/addressed";
+import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
 import { inIndia, parseOpenLinkRef, parseOpenSite, pickLink, type SiteTarget } from "@/lib/open-site";
@@ -624,6 +625,9 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
         reply(`Shut down your laptop? Say "yes" to confirm — it will power off ${spokenDelay(power.delaySec)} later, and you can still say "cancel shutdown".`);
         return;
       }
+
+      // ===== "Pull up what we did yesterday" → the liquid-glass recall screen (dashboards burst out of the orb) =====
+      if (isRecall(t)) { reply("Pulling up yesterday, sir."); router.push("/recall"); return; }
 
       // ===== "What did I do yesterday?" / "last week" / "on September 25" → the briefing =====
       const hist = briefingRequest(t, browserTz());
