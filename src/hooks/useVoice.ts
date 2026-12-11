@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { playClip } from "@/lib/voice/play-clip";
 import { takeSentences } from "@/lib/voice/sentences";
 import { ULTRON_FX, buildUltronFx, type UltronFxChain } from "@/lib/voice/ultron-fx";
 import { isVoiceSilent, muteIntent, onVoiceSilent, setVoiceSilent, takeWakeGreeting } from "@/lib/voice/silence";
@@ -625,7 +626,7 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
   const speakBrowser = useCallback((text: string): Promise<void> => {
     return new Promise<void>((resolve) => {
       const synth = typeof window !== "undefined" ? window.speechSynthesis : undefined;
-      if (!synth || typeof SpeechSynthesisUtterance === "undefined") { resolve(); return; }
+      if (!synth || typeof SpeechSynthesisUtterance === "undefined") { setError("No speech output available."); resolve(); return; }
       try {
         synth.cancel();
         const voices = synth.getVoices();
@@ -645,14 +646,25 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
         if (pick) { u.voice = pick; u.lang = pick.lang; }
         u.rate = prof.rate;
         u.pitch = prof.pitch;
-        u.onend = () => resolve();
-        u.onerror = () => resolve();
-        synth.speak(u);
-      } catch {
-        resolve();
-      }
+        let done = false;
+        const finish = (error = false) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          if (cancelPlaybackRef.current === cancel) cancelPlaybackRef.current = null;
+          if (error) setError("Speech unavailable. Allow audio and check your output device.");
+          resolve();
+        };
+        const cancel = () => finish();
+        const timer = setTimeout(() => { finish(true); synth.cancel(); }, Math.max(15000, text.length * 180));
+        cancelPlaybackRef.current = cancel;
+        u.onstart = () => { if (!done) setStatusBoth("speaking"); };
+        u.onend = cancel;
+        u.onerror = () => finish(true);
+        try { synth.speak(u); } catch { finish(true); }
+      } catch { setError("Browser speech unavailable."); resolve(); }
     });
-  }, []);
+  }, [setStatusBoth]);
 
   // Warm up the browser voice list (Chrome loads it async) so the right voice
   // is picked on the very first spoken reply.
@@ -716,10 +728,6 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
     return () => { clearInterval(id); off(); };
   }, [setStatusBoth, stopSpeaking]);
 
-  // Each speak() takes a number; only the LATEST one may hand the mic back
-  // when it finishes — otherwise an earlier reply ending would re-open the mic
-  // while a newer one is still playing, and the mic would hear it.
-  const speakSeqRef = useRef(0);
   /** Decode a TTS clip and store its loudness every 30ms (best-effort, async). */
   const trackEnvelope = useCallback((blob: Blob, url: string) => {
     const Offline = typeof window !== "undefined" ? (window.OfflineAudioContext || (window as any).webkitOfflineAudioContext) : null;
@@ -787,64 +795,35 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
   }, []);
   useEffect(() => () => { const f = fxRef.current; fxRef.current = null; f?.chain?.stop(); void f?.ctx.close().catch(() => {}); }, []);
 
-  const speak = useCallback(
-    async (text: string): Promise<void> => {
-      if (!enabledRef.current || mutedRef.current || silentRef.current) return; // muted: reply on screen only
-      const el = audioElRef.current;
-      if (!el || !text.trim()) return;
-      const seq = ++speakSeqRef.current;
-      const latest = () => seq === speakSeqRef.current;
-      // Pause the recognizer while JARVIS speaks so it doesn't hear its own voice.
-      setTranscript("");
-      if (browserSTTRef.current) pauseRecognition();
-      try {
-        setStatusBoth("speaking");
-        const res = await fetch("/api/voice/tts", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, agent: profileRef.current }),
-          signal: timeout(TTS_TIMEOUT_MS),
-        }).catch(() => null);
-        // No server voice configured (or the request failed) → speak with the
-        // free built-in browser voice instead of going silent.
-        if (!res || !res.ok) {
-          await speakBrowser(text);
-          if (!latest()) return;
-          if (enabledRef.current && !mutedRef.current && statusRef.current === "speaking") setStatusBoth("listening");
-          if (browserSTTRef.current && enabledRef.current && !mutedRef.current) startRecognition();
-          return;
-        }
-        if (!latest()) return; // a newer reply took over while this one loaded
-        const blob = await res.blob();
-        stopSpeaking();
-        const url = URL.createObjectURL(blob);
-        trackEnvelope(blob, url);
-        el.src = url;
-        await prepareOutput();
-        await new Promise<void>((resolve) => {
-          const done = () => {
-            el.removeEventListener("ended", done);
-            el.removeEventListener("error", done);
-            resolve();
-          };
-          el.addEventListener("ended", done);
-          el.addEventListener("error", done);
-          el.play().catch(() => done());
-        });
-      } catch {
-        fail("Could not play the reply.", "error");
-      } finally {
-        if (latest()) {
-          if (enabledRef.current && !mutedRef.current && statusRef.current === "speaking") {
-            setStatusBoth("listening");
-          }
-          // Resume the free recognizer once JARVIS has finished speaking.
-          if (browserSTTRef.current && enabledRef.current && !mutedRef.current) startRecognition();
-        }
+  const playReply = useCallback(async (blob: Blob | null, text: string, live: () => boolean) => {
+    if (!live()) return;
+    const el = audioElRef.current;
+    const ok = blob && el && await playClip(el, blob, cancelPlaybackRef, prepareOutput, trackEnvelope,
+      () => { if (live()) setStatusBoth("speaking"); }).catch(() => false);
+    if (!ok && live()) await speakBrowser(text);
+  }, [prepareOutput, trackEnvelope, setStatusBoth, speakBrowser]);
+
+  const speak = useCallback(async (text: string): Promise<void> => {
+    if (!enabledRef.current || mutedRef.current || silentRef.current || !text.trim()) return;
+    stopSpeaking();
+    const gen = speechGenRef.current;
+    const live = () => gen === speechGenRef.current && enabledRef.current && !mutedRef.current && !silentRef.current;
+    setTranscript("");
+    if (browserSTTRef.current) pauseRecognition();
+    setStatusBoth("processing");
+    try {
+      const blob = await fetch("/api/voice/tts", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, agent: profileRef.current }), signal: timeout(TTS_TIMEOUT_MS),
+      }).then(r => r.ok ? r.blob() : null).catch(() => null);
+      await playReply(blob, text, live);
+    } finally {
+      if (live()) {
+        if (["speaking", "processing"].includes(statusRef.current)) setStatusBoth("listening");
+        if (browserSTTRef.current) startRecognition();
       }
-    },
-    [fail, setStatusBoth, stopSpeaking, speakBrowser, pauseRecognition, startRecognition, trackEnvelope, prepareOutput],
-  );
+    }
+  }, [setStatusBoth, stopSpeaking, playReply, pauseRecognition, startRecognition]);
 
   /**
    * Speak a reply WHILE it streams in: each finished sentence is sent to TTS
@@ -865,31 +844,12 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
     let serverTts = true;
     let chain: Promise<void> = Promise.resolve();
 
-    const playBlob = (blob: Blob) => new Promise<void>((resolve) => {
-      const el = audioElRef.current;
-      if (!el) { resolve(); return; }
-      if (el.src) URL.revokeObjectURL(el.src);
-      const url = URL.createObjectURL(blob);
-      trackEnvelope(blob, url);
-      el.src = url;
-      const done = () => {
-        el.removeEventListener("ended", done);
-        el.removeEventListener("error", done);
-        if (cancelPlaybackRef.current === done) cancelPlaybackRef.current = null;
-        resolve();
-      };
-      cancelPlaybackRef.current = done; // stopSpeaking (barge-in) ends it
-      el.addEventListener("ended", done);
-      el.addEventListener("error", done);
-      void prepareOutput().then(() => el.play()).catch(() => done());
-    });
-
     const enqueue = (text: string) => {
       if (!started) {
         started = true;
         setTranscript("");
         if (browserSTTRef.current) pauseRecognition(); // don't hear our own voice
-        setStatusBoth("speaking");
+        setStatusBoth("processing");
       }
       // Start fetching this sentence's audio now, in parallel with playback.
       const audio: Promise<Blob | null> = serverTts
@@ -904,8 +864,10 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
         if (!live()) return;
         const blob = await audio;
         if (!live()) return;
-        if (blob) await playBlob(blob);
-        else { serverTts = false; await speakBrowser(text); } // free browser voice
+        if (!blob) serverTts = false;
+        await playReply(blob, text, live);
+        if (live() && statusRef.current === "speaking") setStatusBoth("processing");
+
       });
     };
 
@@ -925,12 +887,12 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
         buf = "";
         chain.then(() => {
           if (!started || !live()) return;
-          if (statusRef.current === "speaking") setStatusBoth("listening");
+          if (["speaking", "processing"].includes(statusRef.current)) setStatusBoth("listening");
           if (browserSTTRef.current) startRecognition();
         });
       },
     };
-  }, [setStatusBoth, speakBrowser, startRecognition, pauseRecognition, stopSpeaking, trackEnvelope, prepareOutput]);
+  }, [setStatusBoth, playReply, startRecognition, pauseRecognition, stopSpeaking]);
 
   // ---- "mute" / "unmute" — the same in every agent, and shared between them
   useEffect(() => {

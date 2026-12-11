@@ -34,6 +34,10 @@ const bizSchema = z.object({
   phone: z.string().min(6).max(30).describe("The business's phone number, exactly as found (from web search / Maps)."),
   name: z.string().min(1).max(120).describe("The business's name, e.g. 'Third Wave Coffee, Indiranagar'."),
   purpose: z.string().min(5).max(500).describe("Exactly what to say/ask, written for the business, e.g. 'I'd like to order one large cappuccino for pickup in 20 minutes under the name Harsha. Could you confirm the price and when it'll be ready?'"),
+  restaurant: z.enum(["enquiry", "availability", "reservation"]).optional(),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).optional(),
+  party_size: z.number().int().positive().max(200).optional(),
   order_item: z.string().max(120).optional().describe("When ORDERING: just the item, e.g. 'cappuccino' or 'masala dosa'. JARVIS then follows its ordering script: asks if it's available, places the order, asks the price, and asks them to WhatsApp the payment QR/UPI to the user."),
   quantity: z.string().max(40).optional().describe("When ordering: how many / what size, e.g. 'one', 'two large'."),
   language: z.enum(["English", "Hindi", "Kannada", "Tamil", "Telugu", "Malayalam", "Marathi", "Bengali", "Gujarati", "Punjabi", "Odia"]).optional().describe("Language to start in; default English."),
@@ -44,16 +48,27 @@ export const callBusinessTool: ToolDefinition<z.infer<typeof bizSchema>> = {
   description:
     "Phone a business FOR the user from JARVIS's own number (Sarvam voice agent) — order food or coffee, book a table, ask opening hours or prices. " +
     "First find the business and its phone number (web search), then tell the user the name, number and exactly what you'll say, and only call once they say yes (confirmed=true). " +
+    "For restaurant calls set restaurant to enquiry, availability or reservation. Confirm local date (YYYY-MM-DD), time (HH:mm), party_size and venue before reserving. No charges or binding terms. Never claim a booking without explicit evidence from call_results. " +
     "For ORDERS pass order_item (+ quantity): the agent opens 'Hello, am I speaking with …? I'm JARVIS, <user>'s AI personal assistant. I'd like to order … — is that available?', places the order, asks the price and asks them to WhatsApp the payment QR/UPI to the user, who pays. " +
     "The agent always says it's an AI assistant calling for the user. It never gives card details or pays on the call.",
   schema: bizSchema,
-  inputSchema: { type: "object", properties: { phone: { type: "string" }, name: { type: "string" }, purpose: { type: "string" }, order_item: { type: "string" }, quantity: { type: "string" }, language: { type: "string" }, confirmed: { type: "boolean" } }, required: ["phone", "name", "purpose", "confirmed"] },
+  inputSchema: { type: "object", properties: { phone: { type: "string" }, name: { type: "string" }, purpose: { type: "string" }, restaurant: { type: "string", enum: ["enquiry", "availability", "reservation"] }, date: { type: "string" }, time: { type: "string" }, party_size: { type: "integer" }, order_item: { type: "string" }, quantity: { type: "string" }, language: { type: "string" }, confirmed: { type: "boolean" } }, required: ["phone", "name", "purpose", "confirmed"] },
   agentScope: "jarvis",
   activityLabel: "Calling a business",
   async execute(i, ctx) {
     if (!i.confirmed) throw new ToolError("Ask the user to confirm the business and what to say before calling.");
+    if (i.restaurant && i.order_item) throw new ToolError("Keep food orders separate from table enquiries.");
+    if (i.restaurant && i.restaurant !== "enquiry" && (!i.date || !i.time || !i.party_size))
+      throw new ToolError("Confirm the restaurant's local date, time and number of guests.");
+    if (i.restaurant && i.date && new Date(i.date + "T00:00:00Z").toJSON()?.slice(0, 10) !== i.date)
+      throw new ToolError("Check the reservation date.");
+    const purpose = i.restaurant ? [
+      i.restaurant === "reservation" ? "Please reserve a table only if free and non-binding" :
+        i.restaurant === "availability" ? "Please check table availability only, without booking" : "I have an enquiry only, no booking",
+      i.party_size && "for " + i.party_size + " guests", i.date, i.time, ". " + i.purpose,
+    ].filter(Boolean).join(" ") : i.purpose;
     return wrap(async () => {
-      const c = await placeCall(ctx.userId, { kind: "business", to: i.phone, toName: i.name, purpose: i.purpose, ownerName: await ownerName(ctx.userId), language: i.language, order: i.order_item ? { item: i.order_item, quantity: i.quantity } : null });
+      const c = await placeCall(ctx.userId, { kind: "business", restaurant: !!i.restaurant, to: i.phone, toName: i.name, purpose, ownerName: await ownerName(ctx.userId), language: i.language, order: i.order_item ? { item: i.order_item, quantity: i.quantity } : null });
       return { data: { calling: i.name, number: c.toNumber, note: "The result (and what they said) comes in when the call ends — ask me 'how did the call go?'." }, summary: `Calling ${i.name}.` };
     });
   },
