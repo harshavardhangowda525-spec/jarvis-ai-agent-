@@ -31,16 +31,21 @@ export const isSmallTalk = (t: string) => /^(thank(s| you)( (so|very) much| a lo
 export function wakeText(t: string): string | null {
   const s = String(t || "").replace(WAKE_VARIANTS, "Jarvis");
   const i = s.search(/\bJarvis\b/);
-  if (i < 0 || s.slice(0, i).trim().split(/\s+/).filter(Boolean).length > 3) return null;
-  return s.slice(i).trim();
+  if (i < 0) return null;
+  const before = s.slice(0, i).trim().split(/\s+/).filter(Boolean).length;
+  if (before > 12) return null;
+  if (before <= 3) return s.slice(i).trim();
+  // "play my song, Jarvis" → keep the whole command
+  const rest = (s.slice(0, i) + s.slice(i + 6)).replace(/\s+/g, " ").replace(/^[\s,.!?:-]+|[\s,.!?:-]+$/g, "");
+  return rest ? `Jarvis, ${rest}` : "Jarvis";
 }
 
 /** How long after JARVIS finished speaking you can answer without saying "Jarvis". */
-export const FOLLOW_UP_MS = 8_000;
+export const FOLLOW_UP_MS = 15_000;
 /** Follow-ups only count inside a conversation YOU started by saying "Jarvis" (or tapping the mic) this recently. */
-export const SESSION_MS = 30_000;
+export const SESSION_MS = 90_000;
 /** A follow-up without "Jarvis" longer than this is someone talking in the room, not an answer. */
-const MAX_FOLLOW_UP_WORDS = 18;
+const MAX_FOLLOW_UP_WORDS = 30;
 
 // common words of the languages a TV/video in the room tends to be in (Whisper writes them out as text)
 const FOREIGN_WORD = /^(el|la|los|las|un|una|que|de|del|y|en|es|no|para|por|con|pero|muy|ahora|vamos|tener|estábamos|hacer|caer|crédito|su|ver|como|qué|está|estoy|ainda|não|nao|você|voce|uma|um|os|as|do|da|dos|das|em|com|mas|isso|isto|então|aqui|adiós|adios|hola|bueno|vale|tchau|olá|oui|non|je|tu|il|elle|nous|vous|les|des|est|et|mais|pas|ça|c'est|der|die|das|und|ist|nicht|ich|du|ja|nein)$/i;

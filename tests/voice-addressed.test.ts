@@ -20,8 +20,9 @@ describe("dashboard voice: only what's said to JARVIS", () => {
     expect(heardForJarvis("okay", now - 4000, now)).toBeNull();
     expect(heardForJarvis("thanks Jarvis", null, now)).toBeNull();
   });
-  it("only counts 'Jarvis' near the start, not mentioned mid-sentence", () => {
-    expect(wakeText("I was telling my friend about how jarvis works")).toBeNull();
+  it("counts 'Jarvis' anywhere in a normal sentence, not deep in a long ramble", () => {
+    expect(wakeText("can you just go ahead and play my song jarvis")).toBe("Jarvis, can you just go ahead and play my song");
+    expect(wakeText("so I was telling my friend the other day at the office all about how jarvis works")).toBeNull();
     expect(wakeText("hey jar vis what's next")).toBe("Jarvis what's next");
   });
 });
@@ -39,14 +40,14 @@ describe("phantom speech from the room (log of 11 Dec)", () => {
     expect(heardForJarvis(t, spokeAt, soon, inChat)).toBeNull();
   });
   it("drops a long ramble that isn't an answer", () => {
-    expect(heardForJarvis("i am looking at the the home of the home as shri. i was like, i was just getting you know, like the whole thing over there", spokeAt, soon, inChat)).toBeNull();
+    expect(heardForJarvis("i am looking at the the home of the home as shri. i was like, i was just getting you know, like the whole thing over there and then we went to the other place and it was all fine", spokeAt, soon, inChat)).toBeNull();
   });
   it("no follow-ups unless you started the conversation recently", () => {
-    expect(heardForJarvis("And uh, you guys are in the hands of your friends.", spokeAt, soon, { calledAt: spokeAt - 60_000 })).toBeNull();
+    expect(heardForJarvis("And uh, you guys are in the hands of your friends.", spokeAt, soon, { calledAt: spokeAt - 120_000 })).toBeNull();
     expect(heardForJarvis("open settings", spokeAt, soon, { calledAt: null })).toBeNull();
   });
-  it("window closes 8 s after JARVIS finished", () => {
-    expect(heardForJarvis("open settings", spokeAt, spokeAt + 9_000, inChat)).toBeNull();
+  it("window closes 15 s after JARVIS finished", () => {
+    expect(heardForJarvis("open settings", spokeAt, spokeAt + 16_000, inChat)).toBeNull();
     expect(heardForJarvis("open settings", spokeAt, soon, inChat)).toBe("open settings");
   });
   it("still takes your real commands", () => {
