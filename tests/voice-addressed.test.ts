@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { heardForJarvis, isNoise, wakeText, FOLLOW_UP_MS } from "@/lib/voice/addressed";
+import { heardForJarvis, looksForeign, isNoise, wakeText, FOLLOW_UP_MS } from "@/lib/voice/addressed";
 
 describe("dashboard voice: only what's said to JARVIS", () => {
   const now = 1_000_000;
@@ -23,5 +23,38 @@ describe("dashboard voice: only what's said to JARVIS", () => {
   it("only counts 'Jarvis' near the start, not mentioned mid-sentence", () => {
     expect(wakeText("I was telling my friend about how jarvis works")).toBeNull();
     expect(wakeText("hey jar vis what's next")).toBe("Jarvis what's next");
+  });
+});
+
+describe("phantom speech from the room (log of 11 Dec)", () => {
+  const spokeAt = 1_000_000;
+  const soon = spokeAt + 3_000;
+  const inChat = { calledAt: spokeAt - 10_000 };
+  it.each([
+    "Enrique ahora vamos a tener el costo estrellado. A ver, no estábamos a hacer la casca de la",
+    "Ainda não. Ainda não. Ainda não. Ainda não.",
+    "Adiós.",
+    "y la sexto ahora va a caer y un crédito rojo y que el crédito de su cliente",
+  ])("drops foreign speech even right after JARVIS spoke: %s", (t) => {
+    expect(heardForJarvis(t, spokeAt, soon, inChat)).toBeNull();
+  });
+  it("drops a long ramble that isn't an answer", () => {
+    expect(heardForJarvis("i am looking at the the home of the home as shri. i was like, i was just getting you know, like the whole thing over there", spokeAt, soon, inChat)).toBeNull();
+  });
+  it("no follow-ups unless you started the conversation recently", () => {
+    expect(heardForJarvis("And uh, you guys are in the hands of your friends.", spokeAt, soon, { calledAt: spokeAt - 60_000 })).toBeNull();
+    expect(heardForJarvis("open settings", spokeAt, soon, { calledAt: null })).toBeNull();
+  });
+  it("window closes 8 s after JARVIS finished", () => {
+    expect(heardForJarvis("open settings", spokeAt, spokeAt + 9_000, inChat)).toBeNull();
+    expect(heardForJarvis("open settings", spokeAt, soon, inChat)).toBe("open settings");
+  });
+  it("still takes your real commands", () => {
+    expect(heardForJarvis("Jarvis, just go ahead and play up my song on Spotify.", null, soon)).toMatch(/^Jarvis/);
+    expect(heardForJarvis("Jarvis, what's going on inside you?", null, soon)).toMatch(/^Jarvis/);
+    expect(heardForJarvis("Hey Jarvis, navigate me to settings", null, soon)).toMatch(/^Jarvis/);
+    expect(heardForJarvis("no, the second one", spokeAt, soon, inChat)).toBe("no, the second one");
+    expect(looksForeign("play my song on Spotify")).toBe(false);
+    expect(looksForeign("no, not that one")).toBe(false);
   });
 });

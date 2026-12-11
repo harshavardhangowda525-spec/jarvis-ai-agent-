@@ -35,19 +35,52 @@ export function wakeText(t: string): string | null {
   return s.slice(i).trim();
 }
 
-/** How long after JARVIS spoke (or you tapped the mic) you can carry on without saying "Jarvis". */
-export const FOLLOW_UP_MS = 15_000;
+/** How long after JARVIS finished speaking you can answer without saying "Jarvis". */
+export const FOLLOW_UP_MS = 8_000;
+/** Follow-ups only count inside a conversation YOU started by saying "Jarvis" (or tapping the mic) this recently. */
+export const SESSION_MS = 30_000;
+/** A follow-up without "Jarvis" longer than this is someone talking in the room, not an answer. */
+const MAX_FOLLOW_UP_WORDS = 18;
+
+// common words of the languages a TV/video in the room tends to be in (Whisper writes them out as text)
+const FOREIGN_WORD = /^(el|la|los|las|un|una|que|de|del|y|en|es|no|para|por|con|pero|muy|ahora|vamos|tener|estábamos|hacer|caer|crédito|su|ver|como|qué|está|estoy|ainda|não|nao|você|voce|uma|um|os|as|do|da|dos|das|em|com|mas|isso|isto|então|aqui|adiós|adios|hola|bueno|vale|tchau|olá|oui|non|je|tu|il|elle|nous|vous|les|des|est|et|mais|pas|ça|c'est|der|die|das|und|ist|nicht|ich|du|ja|nein)$/i;
+
+/** Spanish / Portuguese / French / German speech (from a video, TV, people nearby) — not you talking to JARVIS. */
+export function looksForeign(text: string): boolean {
+  const t = String(text || "").toLowerCase();
+  if (/[ñ¿¡ãõç]/.test(t)) return true;
+  const words = t.replace(/[^\p{L}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+  if (!words.length) return false;
+  const hits = words.filter((w) => FOREIGN_WORD.test(w)).length;
+  // English shares a few ("no", "a"), so it takes a real share of them
+  return hits >= 2 ? hits / words.length >= 0.25 : words.length <= 2 && hits === 1 && !/^no$/.test(words[0]);
+}
+
+export type HeardOptions = {
+  /** when you last said "Jarvis…" or tapped the mic on — follow-ups only inside that conversation */
+  calledAt?: number | null;
+};
 
 /**
  * What the dashboard should do with something it heard: the text to send, or null to ignore it.
- * `activeAt` = when JARVIS last spoke / finished speaking or you last turned the mic on.
+ * `activeAt` = when JARVIS last finished speaking (or you turned the mic on).
+ * A follow-up without "Jarvis" has to be: right after JARVIS spoke, inside a conversation you started,
+ * short, and in a language you talk to JARVIS in. Accepting one never extends the conversation —
+ * otherwise JARVIS answering background speech kept the door open forever.
  */
-export function heardForJarvis(text: string, activeAt: number | null, now = Date.now()): string | null {
+export function heardForJarvis(text: string, activeAt: number | null, now = Date.now(), opts: HeardOptions = {}): string | null {
   const t = String(text || "").replace(/\s+/g, " ").trim();
   if (!t || isNoise(t) || isSmallTalk(t)) return null;
   const called = wakeText(t);
-  if (called) return /^Jarvis[\s,.!?:-]*$/i.test(called) ? called : isSmallTalk(called.replace(/^Jarvis[\s,.!?:-]*/i, "")) ? null : called;
-  const inConversation = activeAt != null && now - activeAt <= FOLLOW_UP_MS;
-  if (!inConversation || isSmallTalk(t)) return null;
+  if (called) {
+    const rest = called.replace(/^Jarvis[\s,.!?:-]*/i, "");
+    if (!rest) return called;
+    if (isSmallTalk(rest) || isNoise(rest) || looksForeign(rest)) return null;
+    return called;
+  }
+  if (activeAt == null || now - activeAt > FOLLOW_UP_MS) return null;
+  const calledAt = opts.calledAt === undefined ? activeAt : opts.calledAt;
+  if (calledAt == null || now - calledAt > SESSION_MS) return null;
+  if (looksForeign(t) || t.split(" ").length > MAX_FOLLOW_UP_WORDS) return null;
   return t;
 }

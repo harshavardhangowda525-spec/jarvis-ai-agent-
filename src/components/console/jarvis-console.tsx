@@ -224,13 +224,16 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
 
   // when JARVIS last spoke or you turned the mic on: a follow-up within a few seconds needs no "Jarvis"
   const voiceActiveAtRef = useRef<number | null>(null);
+  // when YOU last said "Jarvis…" or tapped the mic — follow-ups without "Jarvis" only count inside that
+  const voiceCalledAtRef = useRef<number | null>(null);
   const voice = useVoice({
     // only what's said TO JARVIS: "Jarvis, …", or a follow-up right after it spoke / you tapped the mic —
     // never the room (people talking, a video, speech-to-text inventing "Gracias." from noise)
     onTranscript: (t) => {
-      const said = heardForJarvis(t, voiceActiveAtRef.current);
+      const said = heardForJarvis(t, voiceActiveAtRef.current, Date.now(), { calledAt: voiceCalledAtRef.current });
       if (!said) { console.info(`[voice] ignored (not said to JARVIS): "${t.slice(0, 80)}"`); return; }
-      voiceActiveAtRef.current = Date.now();
+      // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
+      if (/^Jarvis\b/i.test(said)) voiceCalledAtRef.current = Date.now();
       sendRef.current(said);
     },
     autoListen: true,
@@ -242,11 +245,10 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   // Emails being sent open in the liquid-glass compose popup and type out live.
   const emails = useEmailPopups();
   // NIOS board watcher: new official notices pop up here and are spoken.
-  useEffect(() => { if (voice.status === "speaking") voiceActiveAtRef.current = Date.now(); }, [voice.status]);
   // JARVIS finished speaking → the follow-up window starts now; unmuting the mic opens it too
   const prevVoiceStatus = useRef(voice.status);
   useEffect(() => { if (prevVoiceStatus.current === "speaking" && voice.status !== "speaking") voiceActiveAtRef.current = Date.now(); prevVoiceStatus.current = voice.status; }, [voice.status]);
-  useEffect(() => { if (!voice.muted) voiceActiveAtRef.current = Date.now(); }, [voice.muted]);
+  useEffect(() => { if (!voice.muted) { voiceActiveAtRef.current = Date.now(); voiceCalledAtRef.current = Date.now(); } }, [voice.muted]);
   const nios = useNiosWatch({ speak: (t) => { if (voiceStarted && !voice.muted && voice.enabled) { try { voice.speak(t); } catch { /* ignore */ } } } });
   // EV daily content: today's post + Reel. The hook keeps the pipeline moving
   // while JARVIS is open and tells us when something real changes.
