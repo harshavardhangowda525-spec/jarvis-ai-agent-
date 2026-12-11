@@ -115,12 +115,22 @@ export function agentApp(kind: "me" | "alert" | "business", e: NodeJS.ProcessEnv
     : { app_id: g("SARVAM_APP_ID"), app_version: Number(g("SARVAM_APP_VERSION")) || 1 };
 }
 
+/** Your Sarvam ordering agent — used for every order call (and restaurant table calls). */
+export const ORDER_AGENT = { app_id: "Conversatio-a91caafa-adee", app_version: 4 };
+/** Which agent places orders: SARVAM_ORDER_APP_ID/VERSION (or the older SARVAM_RESTAURANT_*) if set, else ORDER_AGENT. Pure (tested). */
+export function orderApp(e: NodeJS.ProcessEnv = process.env): { app_id: string; app_version: number } {
+  const g = (k: string) => (e[k] ?? "").trim();
+  const id = g("SARVAM_ORDER_APP_ID") || g("SARVAM_RESTAURANT_APP_ID");
+  const ver = Number(g("SARVAM_ORDER_APP_VERSION") || g("SARVAM_RESTAURANT_APP_VERSION"));
+  return id ? { app_id: id, app_version: Number.isSafeInteger(ver) && ver >= 1 ? ver : 1 } : { ...ORDER_AGENT };
+}
+
 /** Place a call now. Returns the call record. */
 export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; restaurant?: boolean; order?: Order | null }) {
-  const app = i.restaurant ? { app_id: v("SARVAM_RESTAURANT_APP_ID") || "Conversatio-a91caafa-adee", app_version: Number(v("SARVAM_RESTAURANT_APP_VERSION") || "4") } : agentApp(i.kind);
-  if (i.restaurant && (!app.app_id || !Number.isSafeInteger(app.app_version) || app.app_version < 1))
-    throw new CallError("Configure SARVAM_RESTAURANT_APP_ID and SARVAM_RESTAURANT_APP_VERSION before calling.");
-  const cfg = callsConfigured(i.restaurant);
+  // placing an order (or a restaurant table call) → ONLY the ordering agent
+  const ordering = i.kind === "business" && (!!i.restaurant || !!i.order?.item?.trim());
+  const app = ordering ? orderApp() : agentApp(i.kind);
+  const cfg = callsConfigured(ordering);
   if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
   const to = e164(i.to);
   if (!to) throw new CallError("That doesn't look like a phone number.");

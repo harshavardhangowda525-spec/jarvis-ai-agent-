@@ -8,7 +8,7 @@ Restart the dashboard and Windows helper after switching branches. Enable voice 
 
 ## Sarvam
 
-Restaurant mode uses Conversatio-a91caafa-adee v4. Override with SARVAM_RESTAURANT_APP_ID and SARVAM_RESTAURANT_APP_VERSION. Keep the existing SARVAM_AGENT_API_KEY, SARVAM_ORG_ID, SARVAM_WORKSPACE_ID, SARVAM_CONNECTION_ID and SARVAM_AGENT_PHONE_NUMBER in the local environment. Verify the published agent accepts task, caller_for, business_name and call_kind and that its script refuses deposits, charges and binding conditions. Jarvis cannot enforce what an external voice agent says. The existing webhook requires a public HTTPS app URL. Localhost alone cannot receive Sarvam results. A connected call is not proof of a booking. Use call_results to inspect provider evidence.
+Every order call (and restaurant mode) uses only the ordering agent Conversatio-a91caafa-adee v4. Override with SARVAM_ORDER_APP_ID and SARVAM_ORDER_APP_VERSION. Keep the existing SARVAM_AGENT_API_KEY, SARVAM_ORG_ID, SARVAM_WORKSPACE_ID, SARVAM_CONNECTION_ID and SARVAM_AGENT_PHONE_NUMBER in the local environment. Verify the published agent accepts task, caller_for, business_name and call_kind and that its script refuses deposits, charges and binding conditions. Jarvis cannot enforce what an external voice agent says. The existing webhook requires a public HTTPS app URL. Localhost alone cannot receive Sarvam results. A connected call is not proof of a booking. Use call_results to inspect provider evidence.
 
 ## Swiggy
 

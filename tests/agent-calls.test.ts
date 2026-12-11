@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeAll } from "vitest";
 vi.mock("server-only", () => ({}));
-import { e164, opener, callsConfigured, orderOpener, orderScript, spokenNumber, unknownVariables, agentApp } from "@/lib/calls/sarvam-agent";
+import { e164, opener, callsConfigured, orderOpener, orderScript, spokenNumber, unknownVariables, agentApp, orderApp, ORDER_AGENT } from "@/lib/calls/sarvam-agent";
 
 describe("phone numbers", () => {
   it("cleans what people type", () => {
@@ -70,5 +70,15 @@ describe("two Sarvam agents: one orders, one calls you", () => {
     expect(agentApp("me", e)).toEqual({ app_id: "me-agent", app_version: 2 });
     expect(agentApp("alert", e)).toEqual({ app_id: "me-agent", app_version: 2 });
     expect(agentApp("me", { SARVAM_APP_ID: "order-agent", SARVAM_APP_VERSION: "3" } as unknown as NodeJS.ProcessEnv)).toEqual({ app_id: "order-agent", app_version: 3 });
+  });
+});
+
+describe("orders always use the Sarvam ordering agent", () => {
+  it("defaults to Conversatio-a91caafa-adee v4", () => {
+    expect(orderApp({} as NodeJS.ProcessEnv)).toEqual({ app_id: "Conversatio-a91caafa-adee", app_version: 4 });
+    expect(orderApp({ SARVAM_APP_ID: "general", SARVAM_APP_VERSION: "9" } as never)).toEqual(ORDER_AGENT);
+  });
+  it("can be overridden", () => {
+    expect(orderApp({ SARVAM_ORDER_APP_ID: "x", SARVAM_ORDER_APP_VERSION: "5" } as never)).toEqual({ app_id: "x", app_version: 5 });
   });
 });
