@@ -265,7 +265,11 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
     setStatusBoth("processing");
     try {
       const form = new FormData();
-      form.append("audio", blob, "speech.webm");
+      // a 16 kHz WAV when the browser can make one: JARVIS on the laptop can then check it's YOUR voice
+      // (once it has learned it) and read it offline; otherwise the original recording
+      const wav = await toWav16k(blob).catch(() => null);
+      if (wav) { form.append("audio", wav, "speech.wav"); form.append("speaker", "1"); }
+      else form.append("audio", blob, "speech.webm");
       const res = await fetch("/api/voice/stt", { method: "POST", body: form, signal: timeout(STT_TIMEOUT_MS) });
       const json = await res.json();
       if (!res.ok) {
@@ -290,6 +294,12 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
         return;
       }
       const text: string = (json.data?.text ?? "").trim();
+      // JARVIS knows your voice and this wasn't you (someone else in the room, a video): ignore it
+      if (json.data?.me === false) {
+        console.info(`[voice] ignored another voice (${json.data?.score ?? "?"}): "${text.slice(0, 80)}"`);
+        if (enabledRef.current && !mutedRef.current) setStatusBoth("listening");
+        return;
+      }
       if (text) {
         deliver(text);
         // Fallback re-arm: if the consumer doesn't move the mic to "speaking"
@@ -1031,4 +1041,27 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
     /** Typed text: handles "mute" / "unmute" like the spoken words. True = it was one. */
     command: (text: string) => muteCmdRef.current(text),
   };
+}
+
+
+/** A recording → 16 kHz mono 16-bit WAV (what JARVIS's voice check and offline speech recognition read). */
+async function toWav16k(blob: Blob): Promise<Blob | null> {
+  if (typeof window === "undefined" || typeof OfflineAudioContext === "undefined") return null;
+  const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctx) return null;
+  const ctx = new Ctx();
+  try {
+    const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
+    const rate = 16000, frames = Math.max(1, Math.ceil(decoded.duration * rate));
+    const off = new OfflineAudioContext(1, frames, rate);
+    const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+    const pcm = (await off.startRendering()).getChannelData(0);
+    const buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf);
+    const str = (o: number, x: string) => { for (let i = 0; i < x.length; i++) v.setUint8(o + i, x.charCodeAt(i)); };
+    str(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); str(8, "WAVE"); str(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+    v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, pcm.length * 2, true);
+    for (let i = 0; i < pcm.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, pcm[i])) * 0x7fff, true);
+    return new Blob([buf], { type: "audio/wav" });
+  } finally { void ctx.close().catch(() => {}); }
 }

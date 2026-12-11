@@ -66,6 +66,7 @@ describe("JARVIS's voice: even loudness", () => {
 
 import { getDb, isDbConfigured } from "@/lib/db";
 import { beforeAll, afterAll } from "vitest";
+process.env.JARVIS_CALLS = "on"; // these tests cover calling (off by default since "all phone calling off")
 const d = isDbConfigured ? describe : describe.skip;
 d("fix-echo: the report reaches JARVIS and it calls only you (integration)", () => {
   let userId = "";

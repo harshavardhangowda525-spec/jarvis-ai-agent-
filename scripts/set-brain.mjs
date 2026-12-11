@@ -44,6 +44,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const before = fs.readFileSync(FILE, "utf8");
   fs.writeFileSync(`${FILE}.before-brain-switch`, before);
   fs.writeFileSync(FILE, switchBrain(before, to));
-  console.log(`JARVIS's main brain is now ${to === "claude" ? "Claude on this PC" : `${to} (Gemini as backup), Claude off`}. Restart JARVIS (start-jarvis.cmd).`);
+  console.log(`JARVIS's main brain is now ${to === "claude" ? "Claude on this PC (Groq, then Gemini, as the backup)" : `${to} (Gemini as backup), Claude off`}. Restart JARVIS (start-jarvis.cmd).`);
   console.log("(Your previous settings are saved in .env.local.before-brain-switch.)");
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { getDb, isDbConfigured } from "@/lib/db";
 import { cleanNumber, inQuiet, messageText } from "@/lib/phone/service";
+process.env.JARVIS_CALLS = "on"; // these tests cover calling (off by default since "all phone calling off")
 
 describe("phone calls: pure helpers", () => {
   it("accepts real-looking numbers only", () => {

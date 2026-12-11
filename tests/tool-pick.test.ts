@@ -27,3 +27,11 @@ describe("small AI plans (Groq free): only the tools a message needs", () => {
     expect(c.length).toBeLessThan(6000);
   });
 });
+
+import { pickToolsLean } from "@/lib/ai/tool-pick";
+describe("tool pick: the lean retry after 'request too large'", () => {
+  it("keeps only what the message is about plus a few basics", () => {
+    const tools = ["get_time", "memory", "tasks", "navigate", "computer_task", "swiggy", "spotify", "crm_leads", "razorpay_summary", "call_me", "notes"].map((name) => ({ name }));
+    expect(pickToolsLean(tools, "order a small coffee on swiggy").map((t) => t.name).sort()).toEqual(["computer_task", "get_time", "memory", "navigate", "swiggy", "tasks"]);
+  });
+});

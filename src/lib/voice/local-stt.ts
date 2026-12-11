@@ -3,6 +3,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { VOICE_DIR } from "./local-tts";
+import { isNoise } from "./addressed";
 
 /**
  * Speech-to-text on this laptop, free and offline: Whisper (the same local AI engine JARVIS's own voice
@@ -45,7 +46,7 @@ export function cleanWhisper(t: string): string {
   const s = String(t || "").replace(/\[(?:[^\]]*)\]|\((?:[^)]*)\)|♪+|\*[^*]*\*/g, " ").replace(/\s+/g, " ").trim();
   // "Thank you. Thank you." / "Bye. Thanks for watching!" → nothing was really said
   const parts = s.split(/[.!?,;]+/).map((x) => x.trim()).filter(Boolean);
-  if (!parts.length || parts.every((x) => FILLER.test(x))) return "";
+  if (!parts.length || parts.every((x) => FILLER.test(x)) || isNoise(s)) return "";
   if (/^(thank you for watching|please subscribe|subtitles by)/i.test(s)) return "";
   return s;
 }

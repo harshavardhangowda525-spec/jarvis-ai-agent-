@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { getDb, isDbConfigured } from "@/lib/db";
 import { spokenUpdate, ownerOpener, saidYes, saidNo } from "@/lib/calls/owner";
+process.env.JARVIS_CALLS = "on"; // these tests cover calling (off by default since "all phone calling off")
 
 describe("JARVIS calling you (pure)", () => {
   it("turns updates into something to say", () => {

@@ -14,7 +14,7 @@ import { allowNullOptionals, dropNullArgs, isToolCallRejection, VALIDATES_TOOL_A
 import { env } from "@/lib/env";
 import { buildSystemPrompt } from "./prompt";
 import { availableTools, getTool } from "@/lib/tools/registry";
-import { pickTools, stripSchema } from "./tool-pick";
+import { pickTools, pickToolsLean, stripSchema } from "./tool-pick";
 import type { ToolContext, ToolDefinition } from "@/lib/tools/types";
 import { ToolError } from "@/lib/tools/types";
 import { getDb } from "@/lib/db";
@@ -273,8 +273,11 @@ export async function* runAgent(
     type: "timing", provider: cfg.provider, model: cfg.model,
     setupMs: Math.max(0, setupMs), firstWordMs: firstWordAt ? firstWordAt - startedAt : null, totalMs: Date.now() - startedAt,
   });
+  // Groq's "request too large" (its free plan's per-minute allowance): the same brain once more, leaner
+  let shrinkNext = false;
   for (let i = 0; i < chain.length; i++) {
     const cfg = chain[i];
+    const shrink = shrinkNext; shrinkNext = false;
     // The local (Ollama) brain re-reads everything it's sent on a CPU, so give it
     // a short recent history and a tighter reply budget. Cloud gets a longer
     // (but still bounded) window: less to read = a faster first word and fewer
@@ -285,7 +288,7 @@ export async function* runAgent(
     const total = input.historyTotal ?? input.history.length;
     const s: SharedCtx = {
       system: tight ? systemLean : system,
-      tools: tight ? pickTools(tools, input.message, input.history.filter((m) => m.role === "user").map((m) => String(m.content))) : tools,
+      tools: tight ? (shrink ? pickToolsLean(tools, input.message) : pickTools(tools, input.message, input.history.filter((m) => m.role === "user").map((m) => String(m.content)))) : tools,
       tight, ctx, activityQueue, model: cfg.model, provider: cfg.provider,
       // Spoken answers are short; a CPU writes only a few tokens a second.
       // Groq free counts the reserved answer space against its 8,000 tokens a minute too
@@ -302,7 +305,7 @@ export async function* runAgent(
       ...input,
       history: local
         ? trimHistoryForLocal(input.history, env.ollamaHistory, 1200, total)
-        : tight ? trimHistoryForLocal(input.history, 4, 800, total)
+        : tight ? (shrink ? trimHistoryForLocal(input.history, 1, 400, total) : trimHistoryForLocal(input.history, 4, 800, total))
         : trimHistoryForLocal(input.history, 16, 2000, total),
     };
     let committed = false;
@@ -326,6 +329,10 @@ export async function* runAgent(
     } catch (err) {
       // one short line (the next provider usually answers); no stack trace / headers dump
       const why = String((err as { status?: number })?.status ?? "") + " " + String((err as Error)?.message ?? err).replace(/\s+/g, " ").slice(0, 160);
+      if (tight && !shrink && !committed && (err as { status?: number })?.status === 413) {
+        console.warn(`[agent] ${cfg.provider} said the request was too large — retrying with fewer tools and less history`);
+        shrinkNext = true; i--; continue;
+      }
       console.warn(`[agent] ${cfg.provider} (${cfg.model}) skipped: ${why.trim()}${i + 1 < chain.length ? " — trying the next brain" : ""}`);
       const park = parkFor(err, cfg.provider);
       if (park) parkedUntil.set(parkKey(cfg), Date.now() + park);

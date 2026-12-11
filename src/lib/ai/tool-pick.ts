@@ -38,3 +38,10 @@ export function stripSchema(o: unknown): unknown {
   if (o && typeof o === "object") return Object.fromEntries(Object.entries(o as Record<string, unknown>).filter(([k]) => k !== "description" && k !== "examples").map(([k, v]) => [k, stripSchema(v)]));
   return o;
 }
+
+/** The smallest useful set (a retry after "request too large"): what THIS message is about + a few basics. Pure (tested). */
+export function pickToolsLean<T extends { name: string }>(tools: T[], message: string): T[] {
+  const want = new Set(["get_time", "memory", "tasks", "navigate", "computer_task"]);
+  for (const [re, names] of GROUPS) if (re.test(message)) for (const n of names) want.add(n);
+  return tools.filter((t) => want.has(t.name));
+}
