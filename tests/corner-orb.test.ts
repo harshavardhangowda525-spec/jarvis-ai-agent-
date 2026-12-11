@@ -11,7 +11,7 @@ function fakeHands() {
       on: (f: (ev: string, a: string[]) => void) => { listener = f; return () => {}; },
       cmd: (...p: unknown[]) => { cmds.push(p); },
       card: (c: Record<string, unknown>) => { cards.push(c); },
-      play: vi.fn(async (_file: string) => {}),
+      play: vi.fn(async (_file: string | null, start?: () => void, _text?: string) => { start?.(); return true; }),
     },
   };
 }
@@ -140,9 +140,9 @@ describe("corner orb: which JARVIS it talks to", () => {
     const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_LOCAL_URL: "http://localhost:3000" } as never });
     orb.start();
     f.emit("heard", "jarvis what's the weather", "");
-    for (let i = 0; i < 30 && !f.cmds.some((c) => c[0] === "speak"); i++) await tick();
+    for (let i = 0; i < 30 && !f.h.play.mock.calls.length; i++) await tick();
     expect(urls).toContain("https://jarvis.example/api/desktop/ask");
-    expect(f.cmds).toContainEqual(["speak", "It's 28 degrees and sunny."]);
+    expect(f.h.play.mock.calls[0]).toEqual([null, expect.any(Function), "It's 28 degrees and sunny."]);
   });
 });
 
@@ -217,5 +217,45 @@ describe("corner orb: listening with Windows speech recognition on", () => {
     f.emit("heard", "", "UklGRg==");
     for (let i = 0; i < 30 && !f.h.play.mock.calls.length; i++) await tick();
     expect(f.cards.some((c) => /didn't catch that/.test(String(c.text)))).toBe(true);
+  });
+});
+
+describe("desktop speech lifecycle", () => {
+  it("awaits the native fallback before listening when no server is linked", async () => {
+    const f = fakeHands();
+    const orb = new CornerOrb({ handsImpl:f.h, link:()=>null, env:{} });
+    let finish!: (ok:boolean)=>void;
+    f.h.play.mockImplementationOnce(async (_,start) => { start?.(); return new Promise<boolean>(resolve=>{finish=resolve;}); });
+    const task = orb.summon();
+    await tick();
+    expect(orb.state).toBe("speaking");
+    expect(f.cmds).not.toContainEqual(["listen"]);
+    finish(true);
+    await task;
+    expect(f.cmds).toContainEqual(["listen"]);
+    expect(orb.state).toBe("idle");
+  });
+  it("falls back once on decoder failure and returns to idle", async () => {
+    const f = fakeHands();
+    const orb = new CornerOrb({ handsImpl:f.h, link, fetchImpl:async()=>new Response(new Uint8Array([1]),{headers:{"content-type":"audio/wav"}}) });
+    f.h.play.mockResolvedValueOnce(false);
+    await orb.say("Testing");
+    expect(f.h.play.mock.calls[0][0]).toMatch(/\.wav$/);
+    expect(f.h.play.mock.calls[1][2]).toBe("Testing");
+    expect(orb.state).toBe("idle");
+  });
+  it("does not replay an interrupted greeting or resume its microphone", async () => {
+    const f = fakeHands();
+    const orb = new CornerOrb({ handsImpl:f.h, link:()=>null, env:{} });
+    let finish!: (ok:boolean)=>void;
+    f.h.play.mockImplementationOnce(async () => new Promise<boolean>(r=>{finish=r;}));
+    const old=orb.summon();
+    await tick();
+    await orb.say("New reply");
+    finish(false);
+    await old;
+    expect(f.h.play).toHaveBeenCalledTimes(2);
+    expect(f.cmds).not.toContainEqual(["listen"]);
+    expect(orb.state).toBe("idle");
   });
 });

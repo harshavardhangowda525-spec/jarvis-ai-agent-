@@ -83,7 +83,7 @@ export class CornerOrb {
     this.h = handsImpl ?? sharedHands();
     this.fetch = fetchImpl; this.link = () => orbLink(link, env); this.platform = platform; this.tmp = tmp; this.env = env;
     this.openImpl = open;
-    this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
+    this.voiceTurn = 0; this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
     this.speech = null; this.onStop = () => {}; this.active = false; this.openCompass = null;
     this.asleep = false; this.heardBuf = []; this.meetsOpened = new Set(); this.timers = []; this.enrolling = null; this.quiet = false; this.inCall = false;
   }
@@ -149,7 +149,7 @@ export class CornerOrb {
     }
     if (ev === "orb-click") {
       if (this.pending) return;
-      this.h.cmd("stopplay");
+      this.cancelVoice();
       // no Windows speech recognition → record what you say and let JARVIS's own speech-to-text read it
       if (this.speech !== true) { this.recording = !this.recording; this.h.cmd("rec", this.recording ? "start" : "stop"); if (this.recording) this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (click again when you're done)", wave: "1" }); return; }
       // already listening → a click means "I'm done, go"
@@ -157,7 +157,7 @@ export class CornerOrb {
       this.h.cmd("listen"); return;
     }
     if (ev === "rec-done") { this.recording = false; return; }
-    if (ev === "wake") { if (this.pending || this.steps.length) return; this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (I'll go when you stop talking)", wave: "1" }); this.idleSoon(12_000); return; }
+    if (ev === "wake") { if (this.pending || this.steps.length) return; this.cancelVoice(); this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (I'll go when you stop talking)", wave: "1" }); this.idleSoon(12_000); return; }
     if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
     if (ev === "openup" || ev === "orb-open") return this.openUp();
@@ -210,33 +210,56 @@ export class CornerOrb {
   }
 
   /** Speak (JARVIS's voice from the server, played on the laptop) with the subtitle beside the orb. */
-  async say(text, steps = [], popup = null) {
-    const card = popupCard(popup, text);
-    this.set("speaking", card ?? { mode: "speaking", tag: "VOICE", text: subtitle(text), steps, wave: "1" });
-    let spoke = false;
-    try {
-      const file = await this.tts(subtitle(text, 600));
-      if (file) { await this.h.play(file); spoke = true; fs.rm(file, { force: true }, () => {}); }
-    } catch (e) { log.warn(`[orb] voice: ${e.message} — using Windows' voice`); }
-    // never silent: Windows' own voice reads it out if JARVIS's voice couldn't
-    if (!spoke) this.h.cmd("speak", subtitle(text, 600).replace(/[\t\r\n]+/g, " "));
-    // a pop-up stays up long enough to read (or until the next thing)
-    if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(card ? 25_000 : 4500); }
+  cancelVoice() {
+    this.voiceTurn++;
+    this.voiceAbort?.abort();
+    this.voiceAbort = null;
+    this.h.cmd("stopplay");
   }
 
-  /** "Orb": the orb comes up, asks what you need (out loud), then listens for your command. */
+  async say(text, steps = [], popup = null, greetingOnly = false) {
+    this.cancelVoice();
+    const turn = this.voiceTurn;
+    const current = () => this.voiceTurn === turn;
+    const card = popupCard(popup, text);
+    const line = subtitle(text, 600).replace(/[\t\r\n]+/g, " ");
+    const display = card ?? { mode: "speaking", tag: "VOICE", text: subtitle(text), steps };
+    this.set("thinking", display);
+    const started = () => { if (current()) this.set("speaking", card ?? { ...display, wave: "1" }); };
+    let file, played = false;
+    this.voiceAbort = new AbortController();
+    try {
+      file = greetingOnly && this.greetFile && fs.existsSync(this.greetFile)
+        ? this.greetFile : await this.tts(line, this.voiceAbort.signal);
+      if (!current()) return;
+      if (file) {
+        played = (await this.h.play(file, started)) === true;
+        if (greetingOnly && played) this.greetFile = file;
+      }
+    } catch { if (current()) log.warn("[orb] server audio unavailable, trying Windows voice"); }
+    finally {
+      if (current()) this.voiceAbort = null;
+      if (file && !(greetingOnly && played)) {
+        if (file === this.greetFile) this.greetFile = null;
+        fs.rm(file, { force: true }, () => {});
+      }
+    }
+    if (!current()) return;
+    if (!played && line) {
+      try { played = await this.h.play(null, started, line); } catch { played = false; }
+    }
+    if (!current()) return;
+    if (!played) log.warn("[orb] no speech output. Check Windows voice and playback device.");
+    this.set("idle", display);
+    this.idleSoon(card ? 25_000 : 4500);
+  }
+
+  /** Listen only once the greeting or its Windows fallback finishes. */
   async summon() {
     if (this.pending || this.steps.length || this.busy) return;
-    this.h.cmd("stopplay");
-    const text = greeting(this.env);
-    this.set("speaking", { mode: "speaking", tag: "VOICE", text, wave: "1" });
-    try {
-      // the greeting is made once and reused, so the orb answers straight away
-      if (!this.greetFile || !fs.existsSync(this.greetFile)) this.greetFile = await this.tts(text);
-      if (this.greetFile) await this.h.play(this.greetFile);
-    } catch (e) { log.warn(`[orb] voice: ${e.message}`); this.h.cmd("speak", text); await new Promise((r) => setTimeout(r, 2200)); }
-    // listen only after it finished talking, so it doesn't hear itself
-    this.h.cmd("listen");
+    const turn = this.voiceTurn + 1;
+    await this.say(greeting(this.env), [], null, true);
+    if (turn === this.voiceTurn) this.h.cmd("listen");
   }
 
   /** Shut the laptop down (Windows' own shutdown, with a 30 s grace so "cancel shutdown" still works). */
@@ -447,13 +470,17 @@ export class CornerOrb {
     const j = await r.json().catch(() => null);
     return r.ok && j?.ok ? String(j.data?.text || "").trim() || null : null;
   }
-  async tts(text) {
+  async tts(text, signal) {
     const l = this.link(); if (!l) return null;
-    const r = await this.go(l, "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: AbortSignal.timeout(Number(this.env.ORB_VOICE_TIMEOUT_MS) || 90_000) });
+    const timeout = AbortSignal.timeout(Number(this.env.ORB_VOICE_TIMEOUT_MS) || 12000);
+    const r = await this.go(l, "/api/voice/tts", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ text, agent: "jarvis" }), signal: signal && AbortSignal.any ? AbortSignal.any([signal, timeout]) : timeout });
     if (!r.ok) { const j = await r.json().catch(() => null); throw new Error(j?.error || `voice ${r.status}`); }
-    const ext = /wav/i.test(r.headers.get("content-type") || "") ? "wav" : "mp3";
+    const bytes = Buffer.from(await r.arrayBuffer());
+    const type = r.headers.get("content-type") || "";
+    if (!bytes.length || /json|text\//i.test(type)) throw new Error("Invalid speech audio");
+    const ext = bytes.toString("ascii", 0, 4) === "RIFF" || /wav/i.test(type) ? "wav" : "mp3";
     const file = path.join(this.tmp, `jarvis-orb-${process.pid}-${++this.n}.${ext}`);
-    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
+    fs.writeFileSync(file, bytes);
     return file;
   }
 }
