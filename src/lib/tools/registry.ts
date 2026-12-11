@@ -45,6 +45,8 @@ import { darwinMessageTool } from "./darwin/message";
 import { darwinMapTool } from "./darwin/map";
 import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool } from "./crm";
 import { saveContactTool } from "./personal";
+import { spotifyTool } from "./spotify";
+import { swiggyTool } from "./swiggy";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
 import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
@@ -116,6 +118,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   computerTaskTool as ToolDefinition,
   sarvamCallMeTool as ToolDefinition,
   callBusinessTool as ToolDefinition,
+  spotifyTool as ToolDefinition,
+  swiggyTool as ToolDefinition,
   callResultsTool as ToolDefinition,
   whatsappSendTool as ToolDefinition,
   whatsappInboxTool as ToolDefinition,

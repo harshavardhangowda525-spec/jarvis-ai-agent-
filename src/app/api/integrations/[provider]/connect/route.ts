@@ -8,6 +8,7 @@ import {
   requestOrigin,
 } from "@/lib/integrations/providers";
 import { fail, handleError } from "@/lib/api";
+import { beginSpotify } from "@/lib/integrations/spotify-auth";
 import { randomUUID } from "node:crypto";
 
 export const runtime = "nodejs";
@@ -20,6 +21,10 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest, { params }: { params: { provider: string } }) {
   try {
     const user = await requireUser();
+    if (params.provider==="spotify") {
+      if (req.headers.get("host")!=="localhost:3000" || !isProviderConfigured("spotify")) return fail("Configure Spotify and connect from localhost:3000.");
+      return beginSpotify(user.id);
+    }
     const provider = getProvider(params.provider);
     if (!provider) return fail("Unknown integration.", 404);
     if (!isProviderConfigured(provider.id)) {

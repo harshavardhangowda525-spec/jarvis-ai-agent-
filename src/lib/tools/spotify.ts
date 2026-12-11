@@ -1,0 +1,119 @@
+import "server-only";
+import { z } from "zod";
+import { access } from "@/lib/integrations/grants";
+import { ToolError, type ToolDefinition } from "./types";
+
+const actions = ["current","devices","pause","resume","skip","volume","track","playlist","transfer"] as const;
+const schema=z.object({action:z.enum(actions),query:z.string().trim().min(1).max(200).optional(),
+  device:z.string().trim().min(1).max(100).optional(),volume:z.number().int().min(0).max(100).optional()});
+type Input=z.infer<typeof schema>;
+type Device={id:string|null;name:string;type:string;is_active:boolean;is_restricted:boolean;supports_volume?:boolean;volume_percent?:number};
+type Playlist={name:string;uri:string};
+type State={device?:Device;item?:{uri:string;name:string;artists?:{name:string}[]};context?:{uri:string};is_playing?:boolean};
+const busy = new Set<string>();
+const cooldown = new Map<string,number>();
+const norm=(s:string)=>s.trim().toLowerCase();
+const title=(s:State|null)=>({playing:s?.is_playing??false,song:s?.item?.name??null,artists:s?.item?.artists?.map(a=>a.name),device:s?.device?.name,volume:s?.device?.volume_percent});
+function api(uid:string) {
+  let current=access(uid,"spotify");
+  return async (path:string,method="GET",body?:object) => {
+    const wait=(cooldown.get(uid)??0)-Date.now();
+    if (wait>0) throw new ToolError("Spotify rate limit. Wait "+Math.ceil(wait/1000)+" seconds.");
+    cooldown.delete(uid);
+    const send=(token:string)=>fetch("https://api.spotify.com/v1/"+path,{method,redirect:"error",cache:"no-store",
+      signal:AbortSignal.timeout(9000),headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},
+      body:body?JSON.stringify(body):undefined});
+    const token=await current;
+    let r=await send(token);
+    if (r.status===401) {
+      current=access(uid,"spotify",token);
+      r=await send(await current);
+    }
+    if (r.status===429) {
+      const seconds=Math.max(1,Number(r.headers.get("retry-after"))||30);
+      cooldown.set(uid,Date.now()+seconds*1000);
+      throw new ToolError("Spotify is rate limited. Wait "+seconds+" seconds.");
+    }
+    if (r.status===403) throw new ToolError("Spotify denied control. Check Premium, app access and device restrictions.");
+    if (r.status===404) throw new ToolError("Open Spotify on the target device and start a track there first.");
+    if (!r.ok) throw new ToolError("Spotify request failed ("+r.status+"). Playback is unconfirmed.");
+    return r.status===204 ? null : r.json();
+  };
+}
+function choose(devices:Device[],requested?:string) {
+  const usable=devices.filter(d=>d.id && !d.is_restricted);
+  const key=norm(requested||"");
+  let matches=key?usable.filter(d=>norm(d.name)===key):usable.filter(d=>d.is_active);
+  if (!matches.length && /^(my )?(laptop|pc|computer|desktop)$/.test(key)) matches=usable.filter(d=>norm(d.type)==="computer");
+  if (!key && !matches.length && usable.length===1) matches=usable;
+  if (matches.length!==1) throw new ToolError(usable.length?"Choose a Spotify device by name: "+usable.map(d=>d.name).join(", "):"Open Spotify on a controllable device first.");
+  return matches[0];
+}
+async function playlist(call:ReturnType<typeof api>,query?:string) {
+  const key=norm(query||"").replace(/^my /,"").replace(/ playlist$/,"");
+  const favorite=!key || /^favou?rites?$/.test(key);
+  const configured=process.env.SPOTIFY_FAVORITE_PLAYLIST_ID?.trim();
+  if (favorite && configured && /^[a-zA-Z0-9]{22}$/.test(configured)) return "spotify:playlist:"+configured;
+  const list:Playlist[]=[];
+  for (let offset=0;offset<500;offset+=50) {
+    const page=await call("me/playlists?limit=50&offset="+offset);
+    list.push(...page.items.filter((v:Playlist|null)=>v?.name && v?.uri));
+    if (!page.next) break;
+  }
+  const matches=list.filter(v=>favorite?/^(my )?favou?rites?( playlist)?$/.test(norm(v.name)):norm(v.name)===norm(query||"") || norm(v.name)===key);
+  if (matches.length!==1) throw new ToolError("Which saved playlist? Give its exact name. "+list.slice(0,5).map(x=>x.name).join(", "));
+  return matches[0].uri;
+}
+async function control(uid:string,i:Input) {
+  const act=i.action;
+  if (act==="volume" && i.volume===undefined) throw new ToolError("Specify a volume from 0 to 100.");
+  if (act==="track" && (!i.query || /^(this|that)( song| track)?$/i.test(i.query))) throw new ToolError("Which song or artist?");
+  const call=api(uid);
+  const read=():Promise<State|null>=>call("me/player");
+  if (act==="current") return title(await read());
+  const devices=async():Promise<Device[]> => (await call("me/player/devices")).devices;
+  if (act==="devices") return (await devices()).map(d=>({name:d.name,type:d.type,active:d.is_active,restricted:d.is_restricted}));
+  const [profile,available,before]=await Promise.all([call("me"),devices(),act==="skip"?read():null]);
+  // Newer development apps omit product. The playback endpoint then enforces eligibility.
+  if (profile.product && profile.product!=="premium") throw new ToolError("Spotify Premium is required for playback.");
+  const d=choose(available,i.device);
+  if (act==="volume" && d.supports_volume===false) throw new ToolError("This device does not support volume control.");
+  if (!d.is_active && (act==="pause" || act==="skip" || act==="volume")) throw new ToolError("Start playback on "+d.name+" first.");
+  const device="device_id="+encodeURIComponent(d.id!);
+  let uri:string|undefined;
+  if (act==="track") {
+    const found=await call("search?type=track&limit=1&q="+encodeURIComponent(i.query!));
+    uri=found.tracks?.items?.[0]?.uri;
+    if (!uri) throw new ToolError("No matching track found.");
+  }
+  if (act==="playlist") uri=await playlist(call,i.query);
+  if (act==="transfer" || (act==="resume" && !d.is_active)) {
+    await call("me/player","PUT",{device_ids:[d.id],play:true});
+  } else if (act==="skip") await call("me/player/next?"+device,"POST");
+  else if (act==="volume") await call("me/player/volume?volume_percent="+i.volume+"&"+device,"PUT");
+  else if (act==="pause") await call("me/player/pause?"+device,"PUT");
+  else await call("me/player/play?"+device,"PUT",act==="track"?{uris:[uri]}:act==="playlist"?{context_uri:uri}:undefined);
+  for (const ms of [150,450,900]) {
+    await new Promise(resolve=>setTimeout(resolve,ms));
+    const s=await read();
+    if (!s?.device || s.device.id!==d.id) continue;
+    const verified=act==="pause"?s.is_playing===false:act==="volume"?s.device.volume_percent===i.volume:
+      s.is_playing===true && (act==="skip"?!!before?.item?.uri && !!s.item?.uri && s.item.uri!==before.item.uri:
+        act==="track"?s.item?.uri===uri:act==="playlist"?s.context?.uri===uri:true);
+    if (verified) return {verified:true,...title(s)};
+  }
+  throw new ToolError("Spotify accepted the command but the new playback state is unconfirmed. Check current playback before repeating it.");
+}
+export const spotifyTool:ToolDefinition<Input>={
+  name:"spotify",agentScope:"jarvis",activityLabel:"Checking Spotify",schema,
+  description:"Use for music playback. current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command.",
+  inputSchema:{type:"object",properties:{action:{type:"string",enum:[...actions]},query:{type:"string"},device:{type:"string"},volume:{type:"integer",minimum:0,maximum:100}},required:["action"]},
+  async execute(input,ctx) {
+    const write=!["current","devices"].includes(input.action);
+    if (write && busy.has(ctx.userId)) throw new ToolError("A Spotify command is already running.");
+    if (write) busy.add(ctx.userId);
+    try { return {data:await control(ctx.userId,input)}; }
+    catch (e) { if (e instanceof ToolError) throw e; throw new ToolError("Spotify unavailable. Check playback before repeating a command."); }
+    finally { if (write) busy.delete(ctx.userId); }
+  },
+};
