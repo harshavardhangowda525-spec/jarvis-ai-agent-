@@ -40,7 +40,7 @@ export async function POST(req: NextRequest) {
       let wav = cache.get(key);
       if (!wav) {
         try { wav = await synthesize(key, () => localTts(text, "en")); if (text.length <= 80) remember(key, wav); }
-        catch (e) { console.warn("[tts] American voice failed, using the backup voice:"); }
+        catch { console.warn("[tts] American voice failed, using the backup voice."); }
       }
       if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": "jarvis-american" } });
     }
@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       let wav = cache.get(key);
       if (!wav) {
         try { wav = await synthesize(key, () => sarvamTts(text, l)); if (text.length <= 80) remember(key, wav); }
-        catch (e) { console.warn("[tts] Sarvam failed, using the backup voice:"); }
+        catch { console.warn("[tts] Sarvam failed, using the backup voice."); }
       }
       if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": `sarvam-${l}` } });
     }
@@ -67,7 +67,7 @@ export async function POST(req: NextRequest) {
       let wav = cache.get(key);
       if (!wav) {
         try { wav = await synthesize(key, () => localTts(text, localVoiceAvailable(l) ? l : "en")); }
-        catch (e) { return fail( "JARVIS's voice failed.", 502); }
+        catch { return fail("JARVIS's voice failed.", 502); }
         if (text.length <= 80) remember(key, wav);
       }
       return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": `jarvis-local-${l}` } });

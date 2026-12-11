@@ -142,7 +142,8 @@ export function createOverlay({ onStop = () => {}, platform = process.platform, 
       const id = `v${++n}`;
       const t = setTimeout(() => { played.delete(id); send("stopplay"); resolve(false); }, 120_000);
       played.set(id, { started, finish(ok) { clearTimeout(t); resolve(ok); } });
-      send(narration ? "narrate" : "play", id, narration || file);
+      if (narration) start().stdin.write("narrate\t" + id + "\t" + narration.replace(/[\r\n\t]/g, " ").slice(0, 600) + "\n");
+      else send("play", id, file);
     }),
   };
 }

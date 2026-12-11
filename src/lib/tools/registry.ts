@@ -45,6 +45,7 @@ import { darwinMessageTool } from "./darwin/message";
 import { darwinMapTool } from "./darwin/map";
 import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool } from "./crm";
 import { saveContactTool } from "./personal";
+import { swiggyTool } from "./swiggy";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
 import { niosTool } from "./nios";
@@ -113,6 +114,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   computerTaskTool as ToolDefinition,
   sarvamCallMeTool as ToolDefinition,
   callBusinessTool as ToolDefinition,
+  swiggyTool as ToolDefinition,
   callResultsTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,
   saveContactTool as ToolDefinition,
@@ -151,6 +153,7 @@ export function availableTools(agent?: "ev" | "darwin" | "mike" | "robin" | "ast
   const googleReady = isProviderConfigured("google");
   return ALL_TOOLS.filter((t) => {
     // Agent-scoped tools (EV's) only surface for their agent.
+    if (t.name === "swiggy" && process.env.JARVIS_SWIGGY !== "1") return false;
     if (t.agentScope) return t.agentScope === (agent ?? "jarvis");
     // RUBIN stays on sales: its own tools plus a few basics (smaller requests, isolated context)
     if (agent === "robin" && !ROBIN_BASICS.has(t.name)) return false;
@@ -176,11 +179,12 @@ export function getTool(name: string): ToolDefinition | undefined {
 
 /** Metadata for the UI (Settings → capabilities, system status). */
 export function toolCatalog() {
+  const available = new Set(availableTools().map(t => t.name));
   return ALL_TOOLS.map((t) => ({
     name: t.name,
     description: t.description,
     requiresConfirmation: !!t.requiresConfirmation,
     requiresCapability: t.requiresCapability ?? null,
-    available: availableTools().some((a) => a.name === t.name),
+    available: available.has(t.name),
   }));
 }
