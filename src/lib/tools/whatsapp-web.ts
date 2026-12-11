@@ -15,7 +15,7 @@ export const whatsappSendTool: ToolDefinition<z.infer<typeof sendSchema>> = {
   name: "whatsapp_send",
   description:
     "Send a WhatsApp message FROM THE USER'S OWN NUMBER via WhatsApp Web on their laptop: 'WhatsApp Ravi the meet link', 'message the client on WhatsApp'. " +
-    "Only to people who already know the user (clients, contacts, someone they're working with) — never cold or bulk messages to leads; refuse those. " +
+    "Only to people who already know the user (clients, contacts, someone they're working with). Messages to LEADS go through outreach_draft → the user approves → outreach_send (paced, with an opt-out), never this tool. " +
     "Show the user the recipient and exact text first and send only after they say yes (confirmed=true). Daily cap applies.",
   schema: sendSchema,
   inputSchema: { type: "object", properties: { to: { type: "string" }, text: { type: "string" }, name: { type: "string" }, confirmed: { type: "boolean" } }, required: ["to", "text", "confirmed"] },

@@ -49,6 +49,7 @@ import { spotifyTool } from "./spotify";
 import { swiggyTool } from "./swiggy";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
+import { outreachDraftTool, outreachSendTool, outreachStatusTool, instagramConnectTool } from "./outreach";
 import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
 import { compassSummaryTool, compassCrmTool, compassOpenTool } from "./compass-summary";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
@@ -124,6 +125,10 @@ const ALL_TOOLS: ToolDefinition[] = [
   whatsappSendTool as ToolDefinition,
   whatsappInboxTool as ToolDefinition,
   whatsappConnectTool as ToolDefinition,
+  outreachDraftTool as ToolDefinition,
+  outreachSendTool as ToolDefinition,
+  outreachStatusTool as ToolDefinition,
+  instagramConnectTool as ToolDefinition,
   quotationPrepareTool as ToolDefinition,
   quotationWhatsAppTool as ToolDefinition,
   compassSummaryTool as ToolDefinition,

@@ -56,6 +56,11 @@ export async function askToOpen(userId: string) {
 
 /** The laptop checks in (every few seconds): its state, what it sent, new chats → the next messages to send. */
 export async function deviceCheckIn(userId: string, r: { loggedIn: boolean; needsQr: boolean; sent?: WaSent[]; inbox?: WaInbox[] }) {
+  // outreach (approved by you): one message per few minutes joins the queue; results and STOP replies go back to it
+  const outreach = await import("@/lib/outreach/service").catch(() => null);
+  if (outreach && r.loggedIn) await outreach.releaseWhatsAppOutreach(userId).catch((e) => console.warn("[outreach] release:", (e as Error).message));
+  if (outreach && r.sent?.length) await outreach.whatsappOutreachResults(userId, r.sent).catch(() => {});
+  if (outreach) for (const m of r.inbox ?? []) await outreach.optOutByReply(userId, m.chat, m.text).catch(() => false);
   const s = await load(userId);
   const today = dayKey();
   if (s.day !== today) { s.day = today; s.count = 0; }

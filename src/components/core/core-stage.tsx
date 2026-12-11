@@ -30,7 +30,7 @@ const STATE_WORD: Record<OrbState, string> = {
   executing: "EXECUTING", error: "ATTENTION", offline: "OFFLINE",
 };
 const AGENTS = ["ULTRON", "EV", "MIKE", "RUBIN", "ASTON", "FRIDAY"];
-const PIPE: [string, string][] = [["new", "NEW"], ["contacted", "REACHED"], ["interested", "KEEN"], ["meeting", "MEET"], ["won", "WON"]];
+const PIPE: [string, string][] = [["new", "NEW"], ["called", "CALLED"], ["interested", "KEEN"], ["demo_booked", "DEMO"], ["won", "WON"]];
 const ago = (iso: string) => {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
   return s < 60 ? "now" : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;

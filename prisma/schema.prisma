@@ -79,6 +79,7 @@ model User {
   gateCredentials     GateCredential[]
   gateSecurity        GateSecurity?
   faceTemplates       FaceTemplate[]
+  outreach            OutreachMessage[]
 
   @@index([email])
 }
@@ -1783,9 +1784,10 @@ model Prospect {
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
-  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  events ProspectEvent[]
-  calls  ProspectCall[]
+  user     User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  events   ProspectEvent[]
+  calls    ProspectCall[]
+  outreach OutreachMessage[]
 
   @@unique([userId, phoneKey])
   @@unique([userId, placeId])
@@ -2100,4 +2102,32 @@ model AgentCall {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+/// Outreach to leads from your own WhatsApp / Instagram (no APIs: WhatsApp Web and Instagram in
+/// JARVIS's browser on your laptop). JARVIS drafts one personal message per lead; nothing goes out
+/// until you approve it; approved ones go out slowly (one every few minutes, a daily cap).
+model OutreachMessage {
+  id         String    @id @default(cuid())
+  userId     String
+  prospectId String?
+  /// whatsapp | instagram
+  channel    String
+  /// a phone number (WhatsApp) or an Instagram handle
+  to         String
+  name       String
+  text       String    @db.Text
+  /// draft | approved | sending | sent | failed | skipped
+  status     String    @default("draft")
+  error      String?
+  jobId      String?
+  sentAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  prospect Prospect? @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+
+  @@index([userId, status, channel])
+  @@index([userId, channel, sentAt])
 }

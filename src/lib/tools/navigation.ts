@@ -21,12 +21,13 @@ const DESTINATIONS = {
   trading: "/dashboard/trading",
   crm: "/dashboard/crm",
   portal: "/dashboard/portal",
+  outreach: "/dashboard/outreach",
   agent_tasks: "/dashboard/jobs",
 } as const;
 
 const schema = z.object({
   destination: z
-    .enum(["home", "chat", "tasks", "notes", "memory", "settings", "integrations", "mike", "darwin", "rubin", "ev", "aston", "friday", "demos", "teleprompter", "crm", "portal", "agent_tasks", "intel", "trading"])
+    .enum(["home", "chat", "tasks", "notes", "memory", "settings", "integrations", "mike", "darwin", "rubin", "ev", "aston", "friday", "demos", "teleprompter", "crm", "portal", "outreach", "agent_tasks", "intel", "trading"])
     .describe("Which section of the app to open."),
 });
 
@@ -46,7 +47,7 @@ export const navigationTool: ToolDefinition<z.infer<typeof schema>> = {
     properties: {
       destination: {
         type: "string",
-        enum: ["home", "chat", "tasks", "notes", "memory", "settings", "integrations", "mike", "darwin", "rubin", "ev", "aston", "friday", "demos", "teleprompter", "crm", "portal", "agent_tasks", "intel", "trading"],
+        enum: ["home", "chat", "tasks", "notes", "memory", "settings", "integrations", "mike", "darwin", "rubin", "ev", "aston", "friday", "demos", "teleprompter", "crm", "portal", "outreach", "agent_tasks", "intel", "trading"],
       },
     },
     required: ["destination"],
