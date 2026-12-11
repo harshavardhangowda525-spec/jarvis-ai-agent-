@@ -132,7 +132,8 @@ export function orderApp(e: NodeJS.ProcessEnv = process.env): { app_id: string; 
 /** Place a call now. Returns the call record. */
 export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; restaurant?: boolean; order?: Order | null }) {
   // placing an order (or a restaurant table call) → ONLY the ordering agent
-  const ordering = i.kind === "business" && (!!i.restaurant || !!i.order?.item?.trim());
+  // every call to a business (orders, tables, enquiries) → ONLY your ordering agent, never Sarvam's default
+  const ordering = i.kind === "business";
   const app = ordering ? orderApp() : agentApp(i.kind);
   const cfg = callsConfigured(ordering);
   if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
