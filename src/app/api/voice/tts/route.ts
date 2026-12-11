@@ -1,3 +1,4 @@
+import { singleFlight } from "@/lib/voice/single-flight";
 import { NextRequest } from "next/server";
 import { callerUser } from "@/lib/calls/device-auth";
 import { getVoiceProvider } from "@/lib/voice/elevenlabs";
@@ -12,6 +13,7 @@ import { sarvamAvailable, sarvamTts } from "@/lib/voice/sarvam";
 import { voiceStudioAvailable, voiceStudioTts } from "@/lib/voice/voicestudio";
 
 // short lines repeat a lot (fillers, "Hello? Can you hear me?") — keep the last few ready
+const synthesize = singleFlight<Buffer>();
 const cache = new Map<string, Buffer>();
 const remember = (k: string, b: Buffer) => { if (b.length > 600_000) return; cache.set(k, b); if (cache.size > 60) cache.delete(cache.keys().next().value as string); };
 
@@ -49,8 +51,8 @@ export async function POST(req: NextRequest) {
       const key = `kokoro|${text}`;
       let wav = cache.get(key);
       if (!wav) {
-        try { wav = await localTts(text, "en"); if (text.length <= 80) remember(key, wav); }
-        catch (e) { console.warn("[tts] American voice failed, using the backup voice:", (e as Error).message); }
+        try { wav = await synthesize(key, () => localTts(text, "en")); if (text.length <= 80) remember(key, wav); }
+        catch { console.warn("[tts] American voice failed, using the backup voice."); }
       }
       if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": "jarvis-american" } });
     }
@@ -61,8 +63,8 @@ export async function POST(req: NextRequest) {
       const key = `sarvam|${l}|${text}`;
       let wav = cache.get(key);
       if (!wav) {
-        try { wav = await sarvamTts(text, l); if (text.length <= 80) remember(key, wav); }
-        catch (e) { console.warn("[tts] Sarvam failed, using the backup voice:", (e as Error).message); }
+        try { wav = await synthesize(key, () => sarvamTts(text, l)); if (text.length <= 80) remember(key, wav); }
+        catch { console.warn("[tts] Sarvam failed, using the backup voice."); }
       }
       if (wav) return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": `sarvam-${l}` } });
     }
@@ -77,8 +79,8 @@ export async function POST(req: NextRequest) {
       const key = `${l}|${text}`;
       let wav = cache.get(key);
       if (!wav) {
-        try { wav = await localTts(text, localVoiceAvailable(l) ? l : "en"); }
-        catch (e) { return fail((e as Error).message || "JARVIS's voice failed.", 502); }
+        try { wav = await synthesize(key, () => localTts(text, localVoiceAvailable(l) ? l : "en")); }
+        catch { return fail("JARVIS's voice failed.", 502); }
         if (text.length <= 80) remember(key, wav);
       }
       return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store", "X-Voice": `jarvis-local-${l}` } });

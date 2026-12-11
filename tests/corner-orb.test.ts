@@ -223,7 +223,7 @@ describe("corner orb: listening with Windows speech recognition on", () => {
 describe("desktop speech lifecycle", () => {
   it("awaits the native fallback before listening when no server is linked", async () => {
     const f = fakeHands();
-    const orb = new CornerOrb({ handsImpl:f.h, link:()=>null, env:{} });
+    const orb = new CornerOrb({ handsImpl:f.h as never, link:()=>null, env:{} as never });
     let finish!: (ok:boolean)=>void;
     f.h.play.mockImplementationOnce(async (_,start) => { start?.(); return new Promise<boolean>(resolve=>{finish=resolve;}); });
     const task = orb.summon();
@@ -237,7 +237,7 @@ describe("desktop speech lifecycle", () => {
   });
   it("falls back once on decoder failure and returns to idle", async () => {
     const f = fakeHands();
-    const orb = new CornerOrb({ handsImpl:f.h, link, fetchImpl:async()=>new Response(new Uint8Array([1]),{headers:{"content-type":"audio/wav"}}) });
+    const orb = new CornerOrb({ handsImpl:f.h as never, link, fetchImpl:async()=>new Response(new Uint8Array([1]),{headers:{"content-type":"audio/wav"}}) });
     f.h.play.mockResolvedValueOnce(false);
     await orb.say("Testing");
     expect(f.h.play.mock.calls[0][0]).toMatch(/\.wav$/);
@@ -246,7 +246,7 @@ describe("desktop speech lifecycle", () => {
   });
   it("does not replay an interrupted greeting or resume its microphone", async () => {
     const f = fakeHands();
-    const orb = new CornerOrb({ handsImpl:f.h, link:()=>null, env:{} });
+    const orb = new CornerOrb({ handsImpl:f.h as never, link:()=>null, env:{} as never });
     let finish!: (ok:boolean)=>void;
     f.h.play.mockImplementationOnce(async () => new Promise<boolean>(r=>{finish=r;}));
     const old=orb.summon();

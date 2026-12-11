@@ -46,10 +46,10 @@ export async function ownerFirstName(userId: string): Promise<string> {
 }
 export function ownerPhone(): string | null { return e164(v("JARVIS_OWNER_PHONE") || v("ICOS_MY_PHONE")); }
 
-export function callsConfigured(): { ok: true } | { ok: false; missing: string[] } {
+export function callsConfigured(restaurant = false): { ok: true } | { ok: false; missing: string[] } {
   const missing = [
     !agentKey() && "SARVAM_AGENT_API_KEY",
-    ...["SARVAM_ORG_ID", "SARVAM_WORKSPACE_ID", "SARVAM_APP_ID", "SARVAM_APP_VERSION", "SARVAM_CONNECTION_ID", "SARVAM_AGENT_PHONE_NUMBER"].filter((k) => !v(k)),
+    ...["SARVAM_ORG_ID", "SARVAM_WORKSPACE_ID", ...(restaurant ? [] : ["SARVAM_APP_ID", "SARVAM_APP_VERSION"]), "SARVAM_CONNECTION_ID", "SARVAM_AGENT_PHONE_NUMBER"].filter((k) => !v(k)),
   ].filter(Boolean) as string[];
   return missing.length ? { ok: false, missing } : { ok: true };
 }
@@ -116,8 +116,11 @@ export function agentApp(kind: "me" | "alert" | "business", e: NodeJS.ProcessEnv
 }
 
 /** Place a call now. Returns the call record. */
-export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; order?: Order | null }) {
-  const cfg = callsConfigured();
+export async function placeCall(userId: string, i: { kind: "me" | "alert" | "business"; to: string; toName?: string | null; purpose: string; ownerName: string; language?: string; restaurant?: boolean; order?: Order | null }) {
+  const app = i.restaurant ? { app_id: v("SARVAM_RESTAURANT_APP_ID") || "Conversatio-a91caafa-adee", app_version: Number(v("SARVAM_RESTAURANT_APP_VERSION") || "4") } : agentApp(i.kind);
+  if (i.restaurant && (!app.app_id || !Number.isSafeInteger(app.app_version) || app.app_version < 1))
+    throw new CallError("Configure SARVAM_RESTAURANT_APP_ID and SARVAM_RESTAURANT_APP_VERSION before calling.");
+  const cfg = callsConfigured(i.restaurant);
   if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
   const to = e164(i.to);
   if (!to) throw new CallError("That doesn't look like a phone number.");
@@ -128,15 +131,21 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
   }
   const order = i.kind === "business" && i.order?.item?.trim() ? i.order : null;
   const token = randomBytes(24).toString("base64url");
-  const call = await db().agentCall.create({ data: { userId, kind: i.kind, toNumber: to, toName: i.toName ?? null, purpose: i.purpose.slice(0, 500), tokenHash: hash(token) } });
+  const data = { userId, kind: i.kind, toNumber: to, toName: i.toName ?? null, purpose: i.purpose.slice(0, 500), tokenHash: hash(token) };
+  const call = i.kind !== "business" ? await db().agentCall.create({ data }) : await db().$transaction(async tx => {
+    const duplicate = await tx.agentCall.findFirst({ where: { userId, kind: "business", toNumber: to,
+      createdAt: { gte: new Date(Date.now() - 120000) } }, select: { id: true } });
+    if (duplicate) throw new CallError("Already attempted this number in the last two minutes. Check call results first.");
+    return tx.agentCall.create({ data });
+  }, { isolationLevel: "Serializable" });
   const base = env.appUrl.startsWith("https://") ? env.appUrl : "";
   const body = {
     app_config: {
-      ...agentApp(i.kind),
+      ...app,
       connection_config: { connection_id: v("SARVAM_CONNECTION_ID"), agent_phone_number: e164(v("SARVAM_AGENT_PHONE_NUMBER")) ?? v("SARVAM_AGENT_PHONE_NUMBER") },
       // your Sarvam agent can use these in its prompt: {{task}}, {{caller_for}}, {{call_kind}}, {{business_name}}
       agent_variables: {
-        task: order ? orderScript({ ownerName: i.ownerName, toName: i.toName, order, payTo: ownerPhone() }) : i.purpose,
+        task: order ? orderScript({ ownerName: i.ownerName, toName: i.toName, order, payTo: ownerPhone() }) : i.purpose + (i.restaurant ? " Never accept charges, deposits, penalties or binding terms. Ask for details and stop if required." : ""),
         caller_for: i.ownerName, call_kind: order ? "order" : i.kind, business_name: i.toName ?? "",
         ...(order ? { order_item: what(order), pay_to_whatsapp: ownerPhone() ?? "" } : {}),
       },
@@ -154,7 +163,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
     j = (await res.json().catch(() => ({}))) as typeof j;
     // Sarvam refuses variables your agent doesn't define — drop exactly those and try once more
     const unknown = res.status === 422 ? unknownVariables(j.error?.data?.details) : [];
-    if (unknown.length) {
+    if (unknown.length && !(i.restaurant && unknown.includes("task"))) {
       const vars = body.app_config.agent_variables as Record<string, unknown>;
       for (const k of unknown) delete vars[k];
       if (!Object.keys(vars).length) delete (body.app_config as { agent_variables?: unknown }).agent_variables;
@@ -162,15 +171,16 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
       j = (await res.json().catch(() => ({}))) as typeof j;
     }
   } catch {
-    await db().agentCall.update({ where: { id: call.id }, data: { status: "failed", failure: "Sarvam was unreachable.", finishedAt: new Date() } });
+    await db().agentCall.updateMany({ where: { id: call.id, finishedAt: null }, data: { status: "failed", failure: "Sarvam was unreachable.", finishedAt: new Date() } });
     throw new CallError("I couldn't reach Sarvam to place the call — check the internet connection.");
   }
   if (!res.ok || !j.attempt_id) {
     const why = j.error?.data?.details || j.error?.message || `HTTP ${res.status}`;
-    await db().agentCall.update({ where: { id: call.id }, data: { status: "failed", failure: String(why).slice(0, 300), finishedAt: new Date() } });
+    await db().agentCall.updateMany({ where: { id: call.id, finishedAt: null }, data: { status: "failed", failure: String(why).slice(0, 300), finishedAt: new Date() } });
     throw new CallError(res.status === 401 || res.status === 403 ? "Sarvam refused the call — the voice-agent API key looks wrong." : `Sarvam couldn't place the call: ${String(why).slice(0, 160)}`);
   }
-  const placed = await db().agentCall.update({ where: { id: call.id }, data: { attemptId: j.attempt_id, status: "ringing" } });
+  await db().agentCall.updateMany({ where: { id: call.id, finishedAt: null }, data: { attemptId: j.attempt_id, status: "ringing" } });
+  const placed = await db().agentCall.findUniqueOrThrow({ where: { id: call.id } });
   void recordActivity(userId, { category: "communication", agent: "JARVIS", source: "calls", action: i.kind !== "business" ? "Called you" : `Called ${i.toName || to}`, result: i.purpose.slice(0, 200), status: "info" });
   return placed;
 }
@@ -186,15 +196,16 @@ export async function recordResult(callId: string, token: string, p: Payload) {
   if (!call || call.tokenHash !== hash(token)) return false;
   if (call.attemptId && p.attempt_id && call.attemptId !== p.attempt_id) return false;
   const status = ["connected", "no_answer", "busy", "failed"].includes(String(p.status)) ? String(p.status) : "failed";
-  await db().agentCall.update({
-    where: { id: call.id },
+  const saved = await db().agentCall.updateMany({
+    where: { id: call.id, finishedAt: null, ...(p.attempt_id ? { OR: [{ attemptId: null }, { attemptId: p.attempt_id }] } : {}) },
     data: {
-      status, durationSec: typeof p.duration === "number" ? p.duration : null, failure: p.failure_reason ? String(p.failure_reason).slice(0, 300) : null,
+      attemptId: p.attempt_id || call.attemptId, status, durationSec: typeof p.duration === "number" ? p.duration : null, failure: p.failure_reason ? String(p.failure_reason).slice(0, 300) : null,
       transcript: Array.isArray(p.interaction_transcript) ? p.interaction_transcript.slice(0, 200).map((t) => ({ role: String(t.role), en_text: String(t.en_text).slice(0, 1000) })) : undefined,
       variables: p.final_agent_variables && typeof p.final_agent_variables === "object" ? (p.final_agent_variables as object) : undefined,
       finishedAt: new Date(),
     },
   });
+  if (!saved.count) return false;
   const who = call.kind !== "business" ? "you" : call.toName || call.toNumber;
   void recordActivity(call.userId, {
     category: "communication", agent: "JARVIS", source: "calls",
