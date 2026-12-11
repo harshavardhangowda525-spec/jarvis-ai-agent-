@@ -82,7 +82,8 @@ export function createOverlay({ onStop = () => {}, platform = process.platform, 
         const [ev, id, ans] = parts;
         if (ev === "stop") onStop?.();
         // the corner orb's events (orb.cs): wake / heard / openup / orb-click / orb-btn / speech / played …
-        if (ev === "played" && played.has(id)) { played.get(id)(); played.delete(id); }
+        if (ev === "playing") played.get(id)?.started?.();
+        if (ev === "played" && played.has(id)) { played.get(id).finish(ans !== "error"); played.delete(id); }
         if (!["res", "shot", "shoterr", "answer", "ready"].includes(ev)) for (const f of listeners) { try { f(ev, parts.slice(1)); } catch { /* a listener's bug never stops the hands */ } }
         if (ev === "answer" && waiting.has(id)) { waiting.get(id)(ans === "yes"); waiting.delete(id); }
         if (ev === "res" && ops.has(id)) {
@@ -136,12 +137,12 @@ export function createOverlay({ onStop = () => {}, platform = process.platform, 
     /** The glass card beside the orb (JSON on one line; JSON escapes tabs / newlines). */
     card: (c) => { const q = start(); if (q) q.stdin.write(`card\t${JSON.stringify(c ?? { mode: "none" })}\n`); },
     /** Play a voice file (in the temp folder) on the laptop's speakers; resolves when it's done. */
-    play: (file) => new Promise((resolve) => {
-      if (!start()) return resolve();
+    play: (file, started, narration) => new Promise((resolve) => {
+      if (!start()) return resolve(false);
       const id = `v${++n}`;
-      const t = setTimeout(() => { played.delete(id); resolve(); }, 120_000);
-      played.set(id, () => { clearTimeout(t); resolve(); });
-      send("play", id, file);
+      const t = setTimeout(() => { played.delete(id); send("stopplay"); resolve(false); }, 120_000);
+      played.set(id, { started, finish(ok) { clearTimeout(t); resolve(ok); } });
+      send(narration ? "narrate" : "play", id, narration || file);
     }),
   };
 }

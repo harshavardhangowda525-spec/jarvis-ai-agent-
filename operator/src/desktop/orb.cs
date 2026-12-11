@@ -120,6 +120,14 @@ public static class JvOrb {
     if (cmd == "listen") { Ears.Listen(); return true; }
     if (cmd == "mute" && p.Length > 1) { Ears.Muted = p[1] == "1"; return true; }
 #endif
+    if (cmd == "narrate" && p.Length > 2) {
+#if SPEECH
+      Voice.Speak(p[2], p[1]);
+#else
+      JvOverlay.Emit("played\t" + p[1] + "\terror");
+#endif
+      return true;
+    }
     if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
     if (cmd == "stopplay") { Voice.Stop(); return true; }
     if (cmd == "rec" && p.Length > 1) { if (p[1] == "start") MicRec.Start(false); else MicRec.Stop(); return true; }
@@ -419,7 +427,13 @@ public static class MicRec {
 public static class Voice {
   [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
   static readonly object gate = new object();
+  static int generation;
+#if SPEECH
+  static volatile SpeechSynthesizer active;
+#endif
   public static void Play(string id, string path) {
+    int turn = generation;
+    bool ok = false;
     // only JARVIS's own temp voice files
     string full = Path.GetFullPath(path), tmp = Path.GetFullPath(Path.GetTempPath());
     if (!full.StartsWith(tmp, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(full).StartsWith("jarvis-orb-")) { JvOverlay.Emit("played\t" + id + "\terror"); return; }
@@ -430,26 +444,49 @@ public static class Voice {
 #endif
         try {
           mciSendString("close jvvoice", null, 0, IntPtr.Zero);
-          int r = mciSendString("open \"" + full + "\" type mpegvideo alias jvvoice", null, 0, IntPtr.Zero);
-          if (r == 0) mciSendString("play jvvoice wait", null, 0, IntPtr.Zero);
+          string driver = Path.GetExtension(full).ToLowerInvariant() == ".wav" ? "waveaudio" : "mpegvideo";
+          if (turn == generation && mciSendString("open \"" + full + "\" type " + driver + " alias jvvoice", null, 0, IntPtr.Zero) == 0 && turn == generation) {
+            JvOverlay.Emit("playing\t" + id);
+            ok = mciSendString("play jvvoice wait", null, 0, IntPtr.Zero) == 0;
+          }
           mciSendString("close jvvoice", null, 0, IntPtr.Zero);
         } catch (Exception) { }
 #if SPEECH
         Thread.Sleep(250); Ears.Muted = false;
 #endif
       }
-      JvOverlay.Emit("played\t" + id);
+      JvOverlay.Emit("played\t" + id + (ok ? "" : "\terror"));
     });
     th.IsBackground = true; th.Start();
   }
-  public static void Stop() { try { mciSendString("stop jvvoice", null, 0, IntPtr.Zero); } catch (Exception) { } }
+  public static void Stop() {
+    Interlocked.Increment(ref generation);
+#if SPEECH
+    try { if (active != null) active.SpeakAsyncCancelAll(); } catch (Exception) { }
+#endif
+    try { mciSendString("stop jvvoice", null, 0, IntPtr.Zero); } catch (Exception) { } }
 #if SPEECH
   /** Backup voice: Windows' own speech, when JARVIS's voice couldn't be fetched. */
-  public static void Speak(string text) {
+  public static void Speak(string text, string id = null) {
+    int turn = generation; bool ok = false;
     Thread th = new Thread(delegate () {
       lock (gate) {
         Ears.Muted = true;
-        try { using (SpeechSynthesizer s = new SpeechSynthesizer()) { s.Rate = 1; s.SetOutputToDefaultAudioDevice(); s.Speak(text); } } catch (Exception) { }
+        try {
+          using (SpeechSynthesizer s = new SpeechSynthesizer()) {
+            s.Rate = 1; s.SetOutputToDefaultAudioDevice();
+            using (ManualResetEvent done = new ManualResetEvent(false)) {
+              s.SpeakCompleted += delegate(object sender, SpeakCompletedEventArgs e) { ok = !e.Cancelled && e.Error == null; done.Set(); };
+              s.SpeakStarted += delegate { if (id != null) JvOverlay.Emit("playing\t" + id); };
+              active = s;
+              if (turn == generation) {
+                s.SpeakAsync(text);
+                if (turn != generation || !done.WaitOne(110000)) s.SpeakAsyncCancelAll();
+              }
+            }
+          }
+        } catch (Exception) { ok = false; }
+        finally { active = null; if (id != null) JvOverlay.Emit("played\t" + id + (ok ? "" : "\terror")); }
         Thread.Sleep(250); Ears.Muted = false;
       }
     });

@@ -52,7 +52,7 @@ export class CornerOrb {
     this.h = handsImpl ?? sharedHands();
     this.fetch = fetchImpl; this.link = () => orbLink(link, env); this.platform = platform; this.tmp = tmp; this.env = env;
     this.openImpl = open;
-    this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
+    this.turn = 0; this.state = "idle"; this.steps = []; this.pending = null; this.n = 0; this.busy = false; this.idleTimer = null;
     this.speech = null; this.onStop = () => {}; this.active = false;
   }
 
@@ -86,6 +86,7 @@ export class CornerOrb {
     }
     if (ev === "orb-click") {
       if (this.pending) return;
+      this.turn++;
       this.h.cmd("stopplay");
       // no Windows speech recognition → record what you say and let JARVIS's own speech-to-text read it
       if (this.speech !== true) { this.recording = !this.recording; this.h.cmd("rec", this.recording ? "start" : "stop"); if (this.recording) this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (click again when you're done)", wave: "1" }); return; }
@@ -138,30 +139,39 @@ export class CornerOrb {
 
   /** Speak (JARVIS's voice from the server, played on the laptop) with the subtitle beside the orb. */
   async say(text, steps = []) {
-    this.set("speaking", { mode: "speaking", tag: "VOICE", text: subtitle(text), steps, wave: "1" });
-    let spoke = false;
+    const turn = ++this.turn;
+    this.h.cmd("stopplay");
+    const line = subtitle(text, 600).replace(/[\t\r\n]+/g, " ");
+    const card = { mode: "speaking", tag: "VOICE", text: subtitle(text), steps: steps ?? [] };
+    this.set("thinking", card);
+    const start = () => { if (turn === this.turn) this.set("speaking", { ...card, wave: "1" }); };
+    let file, played = false;
     try {
-      const file = await this.tts(subtitle(text, 600));
-      if (file) { await this.h.play(file); spoke = true; fs.rm(file, { force: true }, () => {}); }
-    } catch (e) { log.warn(`[orb] voice: ${e.message} — using Windows' voice`); }
-    // never silent: Windows' own voice reads it out if JARVIS's voice couldn't
-    if (!spoke) this.h.cmd("speak", subtitle(text, 600).replace(/[\t\r\n]+/g, " "));
-    if (this.state === "speaking") { this.h.cmd("orb", "idle"); this.idleSoon(4500); }
+      file = steps === null && this.greetFile && fs.existsSync(this.greetFile) ? this.greetFile : await this.tts(line);
+      if (turn !== this.turn) return;
+      if (file) {
+        played = (await this.h.play(file, start)) !== false;
+        if (played && steps === null) this.greetFile = file;
+      }
+    } catch { log.warn("[orb] server voice unavailable"); }
+    finally {
+      if (file && (!played || steps !== null)) fs.rm(file, { force: true }, () => {});
+    }
+    if (turn !== this.turn) return;
+    if (!played && line) {
+      const ok = await this.h.play(null, start, line).catch(() => false);
+      if (ok === false) log.warn("[orb] check Windows speech pack and default output device");
+    }
+    if (turn !== this.turn) return;
+    this.set("idle", card);
+    this.idleSoon(4500);
   }
 
-  /** "Orb": the orb comes up, asks what you need (out loud), then listens for your command. */
   async summon() {
     if (this.pending || this.steps.length || this.busy) return;
-    this.h.cmd("stopplay");
-    const text = greeting(this.env);
-    this.set("speaking", { mode: "speaking", tag: "VOICE", text, wave: "1" });
-    try {
-      // the greeting is made once and reused, so the orb answers straight away
-      if (!this.greetFile || !fs.existsSync(this.greetFile)) this.greetFile = await this.tts(text);
-      if (this.greetFile) await this.h.play(this.greetFile);
-    } catch (e) { log.warn(`[orb] voice: ${e.message}`); this.h.cmd("speak", text); await new Promise((r) => setTimeout(r, 2200)); }
-    // listen only after it finished talking, so it doesn't hear itself
-    this.h.cmd("listen");
+    const next = this.turn + 1;
+    await this.say(greeting(this.env), null);
+    if (this.turn === next) this.h.cmd("listen");
   }
 
   /** Shut the laptop down (Windows' own shutdown, with a 30 s grace so "cancel shutdown" still works). */

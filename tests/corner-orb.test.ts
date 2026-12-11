@@ -11,7 +11,7 @@ function fakeHands() {
       on: (f: (ev: string, a: string[]) => void) => { listener = f; return () => {}; },
       cmd: (...p: unknown[]) => { cmds.push(p); },
       card: (c: Record<string, unknown>) => { cards.push(c); },
-      play: vi.fn(async (_file: string) => {}),
+      play: vi.fn(async (_file: string | null, started?: () => void, _line?: string) => { started?.(); return true; }),
     },
   };
 }
@@ -140,9 +140,9 @@ describe("corner orb: which JARVIS it talks to", () => {
     const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_LOCAL_URL: "http://localhost:3000" } as never });
     orb.start();
     f.emit("heard", "jarvis what's the weather", "");
-    for (let i = 0; i < 30 && !f.cmds.some((c) => c[0] === "speak"); i++) await tick();
+    for (let i = 0; i < 30 && !f.h.play.mock.calls.length; i++) await tick();
     expect(urls).toContain("https://jarvis.example/api/desktop/ask");
-    expect(f.cmds).toContainEqual(["speak", "It's 28 degrees and sunny."]);
+    expect(f.h.play.mock.calls[0]).toEqual([null, expect.any(Function), "It's 28 degrees and sunny."]);
   });
 });
 
