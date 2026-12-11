@@ -30,7 +30,7 @@ export async function createProject(userId: string, o: { name: string; brief: st
   for (let i = 2; await db().astonProject.findUnique({ where: { userId_slug: { userId, slug } } }); i++) slug = `${base}-${i}`;
   const dir = path.join(projectsRoot(), slug);
   await fs.mkdir(path.join(dir, "versions"), { recursive: true });
-  const p = await db().astonProject.create({ data: { userId, name: o.name.slice(0, 80), client: o.client ?? null, slug, dir, brief: o.brief.slice(0, 12_000), style: o.style ?? null, previewToken: newToken(), testKey: randomBytes(12).toString("hex") } });
+  const p = await db().astonProject.create({ data: { userId, name: o.name.slice(0, 80), client: o.client ?? null, slug, dir, brief: o.brief.slice(0, 80_000), style: o.style ?? null, previewToken: newToken(), testKey: randomBytes(12).toString("hex") } });
   await writeMetadata(p.id);
   return p;
 }
