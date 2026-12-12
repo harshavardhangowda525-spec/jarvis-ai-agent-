@@ -42,6 +42,7 @@ export async function POST(req: Request) {
     const did: string[] = [];
     let popup: Popup | null = null;
     let navigate: string | null = null;
+    let openUrl: string | null = null;
     try {
       for await (const ev of runAgent({
         userId: user.id, timezone: profile?.timezone ?? "UTC", assistantName: profile?.assistantName ?? "JARVIS",
@@ -51,6 +52,8 @@ export async function POST(req: Request) {
         if (ev.type === "done") reply = ev.text;
         // a page to show (calendar, map, studio, recall…): the orb opens it on the laptop
         if (ev.type === "navigate" && typeof ev.path === "string" && ev.path.startsWith("/dashboard")) navigate = ev.path;
+        // a web page to open (search, YouTube, a link): the orb opens it on the laptop at once
+        if (ev.type === "open" && /^https?:\/\//.test(ev.url)) openUrl = ev.url;
         if (ev.type === "error") error = ev.message;
         if (ev.type === "tool" && ev.status === "ok" && ev.summary) did.push(ev.summary.slice(0, 160));
         if (ev.type === "tool" && ev.status === "ok" && ev.popup) popup = ev.popup; // the last job's pop-up
@@ -66,6 +69,6 @@ export async function POST(req: Request) {
       }).catch(() => {});
     }
     if (!popup && !error) popup = summaryPopup(text, reply);
-    return ok({ reply, did: did.slice(0, 6), error, popup, navigate });
+    return ok({ reply, did: did.slice(0, 6), error, popup, navigate, openUrl });
   } catch (e) { return handleError(e); }
 }

@@ -265,6 +265,7 @@ export class CornerOrb {
         const l = this.link();
         if (l) { try { (this.openImpl ?? openApp)(`${l.url}${r.navigate}`); this.h.cmd("front", "JARVIS"); } catch (e) { log.warn(`[orb] couldn't open ${r.navigate}: ${e.message}`); } }
       }
+      if (typeof r.openUrl === "string" && /^https?:\/\//.test(r.openUrl)) { try { (this.openImpl ?? openApp)(r.openUrl); } catch (e) { log.warn(`[orb] couldn't open ${r.openUrl}: ${e.message}`); } }
       const did = (r.did ?? []).slice(0, 4).map((t) => ({ t: subtitle(t, 70), s: "done" }));
       await this.say(r.reply || "Done.", did, r.popup);
     } catch (e) {

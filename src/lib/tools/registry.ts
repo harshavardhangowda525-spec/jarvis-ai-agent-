@@ -21,6 +21,7 @@ import { notesTool } from "./notes";
 import { navigationTool } from "./navigation";
 import { instagramQueueTool } from "./instagram-queue";
 import { niftyTradeTool } from "./nifty";
+import { quickOpenTool } from "./quick";
 import { scriptWriteTool, scriptOpenTool } from "./scripts";
 import { geoNearbyTool, geoFocusTool } from "./geo";
 import { openLinkTool } from "./openLink";
@@ -93,6 +94,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   navigationTool as ToolDefinition,
   instagramQueueTool as ToolDefinition,
   niftyTradeTool as ToolDefinition,
+  quickOpenTool as ToolDefinition,
   scriptWriteTool as ToolDefinition,
   scriptOpenTool as ToolDefinition,
   geoNearbyTool as ToolDefinition,
