@@ -52,7 +52,8 @@ export async function createQuotation(userId: string, leadId: string, q: QuoteIn
     const quantity = Math.max(0.01, Number(it.quantity ?? 1));
     return { service: (svc?.name ?? it.service).trim().slice(0, 120), description: (it.description ?? svc?.description ?? null)?.slice(0, 1000) ?? null, quantity, unitPrice: round2(unitPrice), amount: round2(quantity * unitPrice), position };
   });
-  const taxPct = q.taxPct ?? settings.taxPct;
+  // JARVIS never adds GST on its own — only a tax % the user explicitly gives for this quotation.
+  const taxPct = q.taxPct ?? 0;
   const t = totals(items, q.discount ?? 0, taxPct);
   const now = new Date();
   const validUntil = new Date(now.getTime() + Math.max(1, q.validityDays ?? settings.quoteValidityDays) * 86_400_000);

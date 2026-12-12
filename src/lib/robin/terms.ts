@@ -4,9 +4,10 @@ export function quoteTerms(companyName: string, valid: string): string[] {
   return [
     `Validity: this quotation is valid until ${valid}. After that, prices and timelines may change.`,
     "Scope: only the services and deliverables listed above are included. Anything outside this scope is quoted and billed separately.",
-    "Third-party charges are not included: domain, hosting, paid plugins/themes, app-store fees, SMS/WhatsApp/email API costs, payment-gateway fees, stock media and ad spend are billed at actuals or paid directly by the client.",
+    "Third-party charges not listed above are not included: domain, hosting, paid plugins/themes, app-store fees, SMS/WhatsApp/email API costs, payment-gateway fees, stock media and ad spend are billed at actuals or paid directly by the client.",
+    "Renewals: domain and hosting listed above cover only the period stated. Renewals are billed at the provider's renewal price at that time.",
     "Payment: 50% advance to start the work, balance before final handover / go-live, unless agreed otherwise in writing. Work starts only after the advance is received.",
-    "Taxes: GST and other government taxes are extra where applicable, unless shown in the total above.",
+    "Taxes: no GST is added to the prices in this quotation.",
     "Content & approvals: the client provides content (text, images, logos, logins) on time. Delays in content or approvals extend the timeline by the same period.",
     "Revisions: up to 2 rounds of revisions per deliverable are included. Further changes or new features are billed as a change request.",
     "Timelines: delivery dates are estimates from the day the advance and all content are received.",

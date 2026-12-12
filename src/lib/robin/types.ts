@@ -99,7 +99,7 @@ export interface RobinSettings {
   reminderEmail: string;
 }
 export const DEFAULT_SETTINGS: RobinSettings = {
-  autoImport: true, currency: "INR", taxPct: 18, quoteValidityDays: 15,
+  autoImport: true, currency: "INR", taxPct: 0, quoteValidityDays: 15,
   paymentTerms: "50% advance to start, 50% on delivery.",
   companyName: "Infinity Web & Apps", companyPhone: "", companyEmail: "", companyAddress: "",
   morningReport: true,
