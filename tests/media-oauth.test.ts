@@ -116,3 +116,21 @@ it("honours rate limits, missing devices and Premium restrictions",async()=>{
   http.mockResolvedValueOnce(new Response(null,{status:429,headers:{"Retry-After":"21"}}));
   await expect(execute({action:"current"})).rejects.toThrow(/21 seconds/);
 });
+it("Spotify 503 from a sleeping device: wakes it, retries, and plays",async()=>{
+  await saveGrant(uid,"spotify",grant,"client");
+  const calls:string[]=[];let failedOnce=false;let active=false;
+  http.mockImplementation(async(url:string,init:RequestInit={})=>{
+    const m=init.method??"GET";calls.push(m+" "+url.replace("https://api.spotify.com/v1/",""));
+    if (url.endsWith("/devices")) return Response.json({devices:[{...device,is_active:active}]});
+    if (url.endsWith("/me")) return Response.json({product:"premium"});
+    if (url.includes("search?")) return Response.json({tracks:{items:[{uri:"spotify:track:x"}]}});
+    if (m==="PUT" && url.endsWith("/me/player")) { active=true; return new Response(null,{status:204}); }
+    if (m==="PUT" && url.includes("/play")) { if (!failedOnce) { failedOnce=true; return new Response(null,{status:503}); } return new Response(null,{status:204}); }
+    return Response.json({device,is_playing:true,item:{uri:"spotify:track:x",name:"Example"}});
+  });
+  const {data}=await execute({action:"track",query:"Example"});
+  expect(data).toMatchObject({verified:true});
+  const i=calls.findIndex((c)=>c==="PUT me/player");
+  expect(i).toBeGreaterThan(-1);
+  expect(calls.findIndex((c)=>c.startsWith("PUT me/player/play"))).toBeGreaterThan(i);
+});

@@ -29,6 +29,11 @@ function api(uid:string) {
       current=access(uid,"spotify",token);
       r=await send(await current);
     }
+    // Spotify's player answers 502/503 now and then (a device waking up, a busy server): try twice more
+    for (let n=0;n<2 && (r.status===502 || r.status===503 || r.status===500);n++) {
+      await new Promise(resolve=>setTimeout(resolve,700*(n+1)));
+      r=await send(await current);
+    }
     if (r.status===429) {
       const seconds=Math.max(1,Number(r.headers.get("retry-after"))||30);
       cooldown.set(uid,Date.now()+seconds*1000);
@@ -36,6 +41,7 @@ function api(uid:string) {
     }
     if (r.status===403) throw new ToolError("Spotify denied control. Check Premium, app access and device restrictions.");
     if (r.status===404) throw new ToolError("Open Spotify on the target device and start a track there first.");
+    if (r.status>=500) throw new ToolError("Spotify's servers didn't answer ("+r.status+") — usually the device is asleep. Open Spotify on the laptop or phone (play anything once), then ask again.");
     if (!r.ok) throw new ToolError("Spotify request failed ("+r.status+"). Playback is unconfirmed.");
     return r.status===204 ? null : r.json();
   };
@@ -87,6 +93,11 @@ async function control(uid:string,i:Input) {
     if (!uri) throw new ToolError("No matching track found.");
   }
   if (act==="playlist") uri=await playlist(call,i.query);
+  // a device that isn't the active one yet: wake it first (Spotify often answers 503 when told to play on it directly)
+  if (!d.is_active && (act==="track" || act==="playlist")) {
+    await call("me/player","PUT",{device_ids:[d.id],play:false});
+    await new Promise(resolve=>setTimeout(resolve,600));
+  }
   if (act==="transfer" || (act==="resume" && !d.is_active)) {
     await call("me/player","PUT",{device_ids:[d.id],play:true});
   } else if (act==="skip") await call("me/player/next?"+device,"POST");
