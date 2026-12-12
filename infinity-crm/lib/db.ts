@@ -36,6 +36,15 @@ async function connect() {
   }
   if (!url) throw Error("No database configured");
   const sql = postgres(url, {
+    // the app passes jsonb values already as JSON text: send them as-is (default would encode them twice)
+    types: {
+      json: {
+        to: 114,
+        from: [114, 3802],
+        serialize: (x: unknown) => (typeof x === "string" ? x : JSON.stringify(x)),
+        parse: (x: string) => JSON.parse(x),
+      },
+    } as never,
     prepare: false,
     max: 4,
     ssl: env.DB_SSL === "require" ? "require" : "verify-full",

@@ -107,10 +107,27 @@ export function convert(
         else if (k === "value") x.value = Number(v.replace(/[₹, ]/g, ""));
         else if (k === "stage") {
           x.stage = stages.findIndex((a) => norm(a) === norm(v));
-          if (x.stage < 0)
-            x.stage =
-              ({ new: 0, won: 10, client: 10, followup: 3 } as any)[norm(v)] ??
-              -1;
+          if (x.stage < 0) {
+            // common status words from other CRMs / sheets; anything unknown becomes New Lead (kept in custom)
+            const n = norm(v);
+            const syn: [RegExp, number][] = [
+              [/^(new|fresh|open|lead|notcontacted|nottouched|pending|todo)$/, 0],
+              [/contacted|called|attempt|messaged|dm|whatsapp|emailed|reachedout|tried/, 1],
+              [/notreach|noanswer|noresponse|unreachable|switchedoff|notpicking|busy|ringing|noreply/, 2],
+              [/follow|callback|callagain|later|reminder|recontact/, 3],
+              [/veryinterest|highlyinterest|hot/, 5],
+              [/interest|warm|positive|keen/, 4],
+              [/meeting|appointment|visit|scheduled/, 6],
+              [/demo|presentation/, 7],
+              [/quot|proposal|estimate|pricesent/, 8],
+              [/negotiat|discuss|consider/, 9],
+              [/won|client|converted|closed(won)?$|customer|paid|signed|onboard|active/, 10],
+              [/notinterest|rejected|declined|cold|nointerest|dnd/, 11],
+              [/lost|dead|closedlost|dropped|invalid|junk|spam|wrong/, 12],
+            ];
+            x.stage = syn.find(([re]) => re.test(n))?.[1] ?? 0;
+            if (norm(stages[x.stage]) !== n) extra["Original status"] = v;
+          }
         } else if (k === "due") x.due = parseDate(v);
         else if (["last", "delivery", "renewal", "deadline"].includes(k)) {
           parseDate(v);
@@ -127,8 +144,19 @@ export function convert(
         x.error = "Invalid " + h;
       }
     }
+    // a phone the CRM can't read isn't a reason to lose the lead: keep it as written, in custom
+    if (info.phone && !/^\d{7,15}$/.test(String(info.phone).replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, ""))) {
+      extra["Phone (as written)"] = info.phone;
+      delete info.phone;
+    }
     if (Object.keys(extra).length) info.custom = extra;
-    const p = schema.safeParse(x);
+    let p = schema.safeParse(x);
+    if (!p.success && p.error.issues.some((i) => i.path.join(".") === "info.phone")) {
+      extra["Phone (as written)"] = info.phone;
+      delete info.phone;
+      info.custom = extra;
+      p = schema.safeParse(x);
+    }
     if (!p.success)
       x.error = p.error.issues
         .map((i) => i.path.join(".") + " invalid")

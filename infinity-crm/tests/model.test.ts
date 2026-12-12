@@ -23,10 +23,8 @@ for (const sample of [
 }
 test("invalid dates and fields", () => {
   for (const x of [
-    { phone: "bad" },
     { email: "bad" },
     { due: "31/02/2026" },
-    { stage: "unknown" },
   ])
     assert(
       convert(
@@ -50,3 +48,17 @@ test("signature matches receiver", () =>
     sign("secret", "12", "{}"),
     createHmac("sha256", "secret").update("12.{}").digest("hex"),
   ));
+
+test("odd stage names and phones never drop a lead", () => {
+  const [a, b, c] = convert(
+    [{ name: "a", stage: "Called - no answer" }, { name: "b", stage: "Something custom", phone: "bad" }, { name: "c", stage: "Interested" }],
+    { name: "name", stage: "stage", phone: "phone" },
+    [],
+  ) as any[];
+  assert(!a.error && !b.error && !c.error);
+  assert.equal(a.stage, 1);
+  assert.equal(b.stage, 0);
+  assert.equal(b.info.custom["Original status"], "Something custom");
+  assert.equal(b.info.custom["Phone (as written)"], "bad");
+  assert.equal(c.stage, 4);
+});
