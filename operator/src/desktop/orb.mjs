@@ -109,6 +109,9 @@ export class CornerOrb {
     // your daily schedule: JARVIS says each block a few minutes before it starts (ORB_SCHEDULE=off turns it off)
     // founder videos → Instagram at 5 PM: the laptop's JARVIS checks your content folder every minute (CONTENT_AUTOPOST=off stops it)
     if (this.env.CONTENT_AUTOPOST !== "off") this.timers.push(setInterval(() => { const l = this.link(); if (l) void this.fetch(`${l.url}/api/content/tick`, { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(9 * 60_000) }).catch(() => {}); }, 60_000).unref?.() ?? 0);
+    // business autopilot: health check, morning brief, weekly report, reminders, updates (ORB_AUTOPILOT=off stops it)
+    if (this.env.ORB_AUTOPILOT !== "off") this.timers.push(setInterval(() => { void this.opsTick().catch((e) => log.warn(`[orb] autopilot: ${e.message}`)); }, 5 * 60_000).unref?.() ?? 0);
+    if (this.env.ORB_AUTOPILOT !== "off") setTimeout(() => { void this.opsTick().catch((e) => log.warn(`[orb] autopilot: ${e.message}`)); }, 45_000).unref?.();
     // reply desk: new WhatsApp / portal messages get a drafted reply; shown here when you're at the laptop (ORB_REPLIES=off stops it)
     if (this.env.ORB_REPLIES !== "off") this.timers.push(setInterval(() => { void this.replyTick().catch((e) => log.warn(`[orb] replies: ${e.message}`)); }, 60_000).unref?.() ?? 0);
     if (this.env.ORB_SCHEDULE !== "off") this.timers.push(setInterval(() => { void this.scheduleTick().catch((e) => log.warn(`[orb] schedule: ${e.message}`)); }, 30_000).unref?.() ?? 0);
@@ -150,6 +153,35 @@ export class CornerOrb {
       const a = await this.api("/api/desktop/replies", { id: next.id, action: yes ? "send" : "skip" });
       await this.say(yes ? a.note : "Okay, I won't send that one.");
     } finally { this.replying = false; }
+  }
+
+  /** Autopilot (every 5 min): due jobs run on the server; here the cards are shown and SEND / SKIP asked — when you're at the laptop. */
+  async opsTick() {
+    const l = this.link();
+    if (!l || this.inCall || this.opsRunning) return;
+    this.opsRunning = true;
+    try {
+      const r = await this.go(l, "/api/ops/tick", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(280_000) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.ok) return;
+      const { cards = [], asks = [] } = j.data ?? {};
+      if (!cards.length && !asks.length) return;
+      if (this.busy || this.pending || this.steps.length || this.enrolling || this.replying) return;
+      const idle = await (this.idleImpl ?? idleSeconds)().catch(() => 0);
+      if (idle > 120) return; // waits until you're back
+      if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
+      for (const c of cards.slice(0, 3)) {
+        await this.say(c.say, [], { kind: c.kind, head: c.head, accent: c.accent, title: c.title, rows: c.rows, items: c.items ?? [] });
+      }
+      if (cards.length) await this.api("/api/ops/answer", { action: "shown", count: Math.min(3, cards.length) }).catch(() => {});
+      const a = asks[0];
+      if (!a || this.busy || this.pending) return;
+      await this.say(`${a.title}. Shall I send this?`);
+      if (this.speech === "vad") this.expectUntil = Date.now() + 120_000;
+      const yes = await this.approve(`${a.head} — ${subtitle(a.who, 60)}`, `WhatsApp: "${subtitle(a.text, 420)}"`);
+      const res = await this.api("/api/ops/answer", { id: a.id, action: yes ? "send" : "skip" });
+      await this.say(yes ? res.note : "Okay, skipped.");
+    } finally { this.opsRunning = false; }
   }
 
   /** Schedule reminders that are due (each comes once): the orb comes up and JARVIS says it. */

@@ -31,7 +31,7 @@ async function leadFor(userId: string, name: string, phone?: string) {
  * discount noted. Never fails the quotation: if the portal can't take it, the reason comes back.
  */
 type Q = { number: string; items: { service: string; description: string | null; quantity: number; unitPrice: number }[]; discount: number; total: number; currency: string; validUntil?: Date | string | null };
-async function toPortal(userId: string, business: string, q: Q): Promise<{ drafted: boolean; number?: string; note: string }> {
+export async function toPortal(userId: string, business: string, q: Q): Promise<{ drafted: boolean; number?: string; note: string }> {
   try {
     const { portalUrl } = await import("@/lib/portal/service");
     if (!portalUrl()) return { drafted: false, note: "Client Portal isn't connected — no proposal made." };

@@ -33,7 +33,7 @@ const infoOf = (l: Lead): Record<string, unknown> => { if (typeof l.info === "st
 const brief = (l: Lead) => { const i = infoOf(l); return { id: l.id, name: l.name, stage: STAGES[l.stage] ?? l.stage, value: Number(l.value) || 0, phone: i.phone ?? i.whatsapp ?? null, email: i.email ?? null, contact: i.contact ?? null, category: i.category ?? null, notes: i.notes ?? null, updated: l.updated_at }; };
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 
-async function call<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+export async function compassCall<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const c = compassApi();
   if (!c) throw new ToolError("Infinity Compass isn't connected — add INFINITY_CRM_TOKEN and INFINITY_CRM_SERVICE_ID to .env.local and restart JARVIS.");
   let lastErr: unknown;
@@ -74,7 +74,7 @@ export function pickLead(q: string, leads: { id: string; name: string }[]): { id
 }
 
 async function findLead(q: string) {
-  const all = await call<Lead[]>("GET", "leads");
+  const all = await compassCall<Lead[]>("GET", "leads");
   const hit = pickLead(q, all);
   if (!hit) throw new ToolError(`"${q}" isn't in Infinity Compass.`);
   if (Array.isArray(hit)) throw new ToolError(`Which one — ${hit.map((h) => h.name).join(", ")}?`);
@@ -112,7 +112,7 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
     const details = () => Object.fromEntries(Object.entries({ phone: i.phone, email: i.email, contact: i.contact, category: i.category, notes: i.notes }).filter(([, v]) => v != null && v !== ""));
     switch (i.action) {
       case "leads": {
-        let all = (await call<Lead[]>("GET", "leads")).map(brief);
+        let all = (await compassCall<Lead[]>("GET", "leads")).map(brief);
         const st = i.stage != null ? stageOf(i.stage) : null;
         if (st != null) all = all.filter((l) => l.stage === STAGES[st]);
         if (i.query) { const w = norm(i.query); all = all.filter((l) => norm(`${l.name} ${l.category ?? ""} ${l.contact ?? ""}`).includes(w)); }
@@ -125,17 +125,17 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
         return { data: { ...brief(l), details: infoOf(l) }, summary: `${l.name} — ${STAGES[l.stage]}.` };
       }
       case "followups": {
-        const f = await call<{ id: string; lead: string; due: string; info: { note?: string } }[]>("GET", "followups");
-        const names = new Map((await call<Lead[]>("GET", "leads")).map((l) => [l.id, l.name]));
+        const f = await compassCall<{ id: string; lead: string; due: string; info: { note?: string } }[]>("GET", "followups");
+        const names = new Map((await compassCall<Lead[]>("GET", "leads")).map((l) => [l.id, l.name]));
         return { data: f.map((x) => ({ id: x.id, lead: names.get(x.lead) ?? x.lead, due: x.due, note: (typeof x.info === "string" ? "" : x.info?.note) ?? "" })), summary: `${f.length} follow-up${f.length === 1 ? "" : "s"} today.` };
       }
       case "priority": {
-        const p = (await call<Lead[]>("GET", "priority")).map(brief);
+        const p = (await compassCall<Lead[]>("GET", "priority")).map(brief);
         return { data: p, summary: `${p.length} priority lead${p.length === 1 ? "" : "s"}.` };
       }
       case "summary": {
-        const [rev, owed] = await Promise.all([call<{ collected: number; outstanding: number; pipeline: number }>("GET", "revenue"), call<unknown[]>("GET", "outstanding")]);
-        const all = await call<Lead[]>("GET", "leads");
+        const [rev, owed] = await Promise.all([compassCall<{ collected: number; outstanding: number; pipeline: number }>("GET", "revenue"), compassCall<unknown[]>("GET", "outstanding")]);
+        const all = await compassCall<Lead[]>("GET", "leads");
         const byStage = Object.fromEntries(STAGES.map((s, n) => [s, all.filter((l) => l.stage === n).length]).filter(([, c]) => c));
         return { data: { leads: all.length, by_stage: byStage, ...rev, clients_owing: owed.length }, summary: `Compass: ${all.length} leads, ₹${rev.pipeline.toLocaleString("en-IN")} pipeline, ₹${rev.collected.toLocaleString("en-IN")} collected, ₹${rev.outstanding.toLocaleString("en-IN")} outstanding.` };
       }
@@ -143,7 +143,7 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
         const name = (i.name ?? i.query)?.trim();
         if (!name) throw new ToolError("What's the business name?");
         const st = i.stage != null ? stageOf(i.stage) : 0;
-        const r = await call<Lead>("POST", "leads", { name, stage: st ?? 0, value: i.value ?? 0, info: details() });
+        const r = await compassCall<Lead>("POST", "leads", { name, stage: st ?? 0, value: i.value ?? 0, info: details() });
         return { data: brief(r), summary: `Added ${r.name} to Compass as ${STAGES[r.stage]}.` };
       }
       case "update_lead": {
@@ -154,26 +154,26 @@ export const compassTool: ToolDefinition<z.infer<typeof schema>> = {
         const patch: Record<string, unknown> = { info: details() };
         if (st != null) patch.stage = st;
         if (i.value != null) patch.value = i.value;
-        const r = await call<Lead>("POST", `leads/${l.id}`, patch);
+        const r = await compassCall<Lead>("POST", `leads/${l.id}`, patch);
         const changed = [st != null ? `stage → ${STAGES[st]}` : "", i.value != null ? `value → ₹${i.value}` : "", ...Object.keys(details())].filter(Boolean);
         return { data: brief(r), summary: `Updated ${r.name}: ${changed.join(", ") || "no change"}.` };
       }
       case "note": {
         if (!i.query || !(i.note ?? i.notes)) throw new ToolError("Which lead, and what's the note?");
         const l = await findLead(i.query);
-        await call("POST", "activities", { lead: l.id, note: i.note ?? i.notes });
+        await compassCall("POST", "activities", { lead: l.id, note: i.note ?? i.notes });
         return { data: { lead: l.name, note: i.note ?? i.notes }, summary: `Noted on ${l.name}.` };
       }
       case "follow_up": {
         if (!i.query || !i.due) throw new ToolError("Which lead, and when?");
         if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(\.\d+)?([+-]\d{2}:\d{2}|Z)$/.test(i.due)) throw new ToolError("Give the follow-up time as an ISO date-time with offset, e.g. 2026-12-15T11:00:00+05:30.");
         const l = await findLead(i.query);
-        const r = await call<{ id: string; due: string }>("POST", "followups", { lead: l.id, due: i.due, note: i.note ?? "Follow-up" });
+        const r = await compassCall<{ id: string; due: string }>("POST", "followups", { lead: l.id, due: i.due, note: i.note ?? "Follow-up" });
         return { data: { lead: l.name, due: r.due, id: r.id }, summary: `Follow-up with ${l.name} set for ${i.due}.` };
       }
       case "complete_follow_up": {
         if (!i.followup_id) throw new ToolError("Which follow-up? (get the id from followups)");
-        await call("POST", `followups/${i.followup_id}/complete`, {});
+        await compassCall("POST", `followups/${i.followup_id}/complete`, {});
         return { data: { done: true }, summary: "Follow-up marked done." };
       }
     }
