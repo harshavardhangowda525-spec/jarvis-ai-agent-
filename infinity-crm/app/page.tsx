@@ -1,0 +1,1758 @@
+"use client";
+import { useState, useEffect, useRef } from "react";
+import {
+  LayoutDashboard,
+  Users,
+  Columns3,
+  Clock3,
+  BriefcaseBusiness,
+  Wallet,
+  ChartNoAxesCombined,
+  FileUp,
+  Settings,
+  Search,
+  Plus,
+  LogOut,
+  Download,
+  Bell,
+  Menu,
+  X,
+  Orbit,
+  Phone,
+  Mail,
+  MessageCircle,
+  CalendarPlus,
+  Check,
+  ArrowRight,
+} from "lucide-react";
+import { motion, MotionConfig } from "framer-motion";
+import { createClient } from "@supabase/supabase-js";
+import {
+  Dashboard,
+  Brand,
+  Mesh,
+  Migration,
+  Countdown,
+  download,
+} from "./widgets";
+import {
+  day,
+  display,
+  stamp,
+  accounts,
+  report,
+  intelligence,
+  score,
+  total,
+  money,
+  phone,
+  stages,
+  signals,
+  services,
+} from "../lib/model";
+import { fields, csv } from "../lib/csv";
+const pages = [
+  "Overview",
+  "Leads",
+  "Pipeline",
+  "Follow-ups",
+  "Clients",
+  "Revenue",
+  "Reports",
+  "Import CSV",
+  "Jarvis",
+  "Settings",
+];
+const icons = [
+  LayoutDashboard,
+  Users,
+  Columns3,
+  Clock3,
+  BriefcaseBusiness,
+  Wallet,
+  ChartNoAxesCombined,
+  FileUp,
+  Orbit,
+  Settings,
+];
+const labels = [
+  "Cold outreach",
+  "Follow-up",
+  "Meeting confirmation",
+  "Quotation reminder",
+  "Payment reminder",
+];
+const defaults = {
+  targets: [30, 20, 20],
+  prob: [5, 10, 3, 20, 40, 60, 65, 70, 75, 85, 100, 0, 0],
+  minutes: ["1440", "60", "15", "0"],
+  payments: false,
+  renewals: false,
+  templates: [
+    "Hi {name}, could we show you a quick website or automation idea for your business?",
+    "Hi {name}, would you have five minutes to discuss the next step?",
+    "Hi {name}, can you confirm our scheduled meeting?",
+    "Hi {name}, did you have any questions about our quotation?",
+    "Hi {name}, could you confirm the expected payment date?",
+  ],
+};
+const fresh = () => ({ name: "", stage: 0, value: 0, info: {} });
+const iso = (s: string) => new Date(s + ":00+05:30").toISOString();
+const formLabels: any = {
+  name: "Business name",
+  value: "Estimated value (₹)",
+  last: "Last contacted",
+  google: "Google Business Profile",
+  service: "Service requirements",
+  assigned: "Assigned to",
+  deadline: "Payment deadline",
+  delivery: "Delivery deadline",
+  maintenance: "Monthly maintenance (₹)",
+  period: "Maintenance period",
+  agreed: "Agreed value (₹)",
+  progress: "Progress (%)",
+  cost: "Project cost (₹)",
+  renewal: "Renewal date",
+};
+export default function App() {
+  const [filter, setFilter] = useState("");
+  const [cfg, C] = useState<any>(),
+    [d, D] = useState<any>(),
+    [ready, R] = useState(false),
+    [page, P] = useState("Overview"),
+    [error, E] = useState(""),
+    [toast, T] = useState(""),
+    [busy, B] = useState(false),
+    [menu, U] = useState(false),
+    [pal, K] = useState(false),
+    [term, Q] = useState(""),
+    [stage, G] = useState(-1),
+    [sort, H] = useState("Newest"),
+    [selected, V] = useState<string[]>([]),
+    [edit, A] = useState<any>(),
+    [task, J] = useState<any>(),
+    [period, W] = useState(1),
+    [s, S] = useState<any>(defaults),
+    [install, I] = useState<any>(),
+    [guide, Y] = useState(false),
+    [secret, Z] = useState(""),
+    [offline, O] = useState(false),
+    [tab, F] = useState("All"),
+    [tokenScopes, L] = useState(["leads:read"]);
+  const auth = useRef<any>(null),
+    pending = useRef(false),
+    seeded = useRef(false),
+    request = useRef(0);
+  async function api(path: string, b?: any) {
+    const token = (await auth.current?.auth.getSession())?.data?.session
+      ?.access_token;
+    const r = await fetch("/api/" + path, {
+      method: b ? "POST" : "GET",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+      },
+      body: b ? JSON.stringify(b) : undefined,
+      cache: "no-store",
+    });
+    if (path.startsWith("documents/") && r.ok) return r.blob();
+    const v = await r.json();
+    if (!r.ok) {
+      if (r.status === 401) {
+        D(null);
+        A(null);
+        J(null);
+        Z("");
+      }
+      throw Error(v.error);
+    }
+    return v;
+  }
+  function notify(t: string) {
+    T(t);
+    setTimeout(() => T(""), 3600);
+  }
+  async function sync(initial = false) {
+    const seq = ++request.current;
+    try {
+      const data = await api("state");
+      if (seq !== request.current) return;
+      D(data);
+      O(false);
+      if (!seeded.current) {
+        S({ ...defaults, ...data.settings });
+        seeded.current = true;
+        const id = new URLSearchParams(location.search).get("lead");
+        if (id) A(data.leads.find((l: any) => l.id === id));
+      }
+    } catch (e: any) {
+      if (!initial || e.message !== "Sign in required") E(e.message);
+    } finally {
+      R(true);
+    }
+  }
+  async function run(path: string, b: any) {
+    if (pending.current) return;
+    pending.current = true;
+    B(true);
+    E("");
+    try {
+      const r = await api(path, b);
+      await sync();
+      notify("Saved");
+      return r;
+    } catch (e: any) {
+      E(e.message);
+    } finally {
+      B(false);
+      pending.current = false;
+    }
+  }
+  useEffect(() => {
+    let stopped = false;
+    api("config")
+      .then((c) => {
+        if (stopped) return;
+        C(c);
+        if (!c.local && c.url && c.key)
+          auth.current = createClient(c.url, c.key);
+        sync(true);
+      })
+      .catch((e) => {
+        E(e.message);
+        R(true);
+      });
+    if ("serviceWorker" in navigator)
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    function key(e: KeyboardEvent) {
+      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        Q("");
+        K(true);
+      }
+      if (e.key === "Escape") {
+        K(false);
+        A(null);
+        J(null);
+        U(false);
+        Y(false);
+      }
+    }
+    function prompt(e: any) {
+      e.preventDefault();
+      I(e);
+    }
+    function online() {
+      sync();
+    }
+    function off() {
+      O(true);
+    }
+    window.addEventListener("keydown", key);
+    window.addEventListener("beforeinstallprompt", prompt);
+    window.addEventListener("online", online);
+    window.addEventListener("offline", off);
+    return () => {
+      stopped = true;
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("beforeinstallprompt", prompt);
+      window.removeEventListener("online", online);
+      window.removeEventListener("offline", off);
+    };
+  }, []);
+  useEffect(() => {
+    if (!d?.actor) return;
+    const interval = setInterval(() => {
+      if (navigator.onLine && !document.hidden) sync();
+    }, 60000);
+    const client = auth.current,
+      channel = client
+        ?.channel("workspace")
+        .on(
+          "postgres_changes",
+          {
+            event: "INSERT",
+            schema: "public",
+            table: "audit_logs",
+            filter: "org=eq." + d.org,
+          },
+          () => sync(),
+        )
+        .subscribe();
+    return () => {
+      clearInterval(interval);
+      if (channel) client.removeChannel(channel);
+    };
+  }, [d?.actor]);
+  async function login(e: any) {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    E("");
+    B(true);
+    try {
+      if (cfg.local) await api("login", { password: f.get("password") });
+      else {
+        const { error } = await auth.current.auth.signInWithPassword(
+          Object.fromEntries(f),
+        );
+        if (error) throw error;
+      }
+      await sync();
+    } catch (err: any) {
+      E(err.message);
+    } finally {
+      B(false);
+    }
+  }
+  if (!ready)
+    return (
+      <div className="loading">
+        <Brand />
+      </div>
+    );
+  if (!d)
+    return (
+      <main className="login">
+        <Mesh />
+        <form className="card" onSubmit={login}>
+          <Brand />
+          <h2>Sign in to your workspace</h2>
+          <p>
+            Infinity Web & Apps ·{" "}
+            {cfg?.local ? "Local workspace" : "Private access"}
+          </p>
+          {!cfg?.local && (
+            <input name="email" type="email" placeholder="Email" required />
+          )}
+          <input
+            type="password"
+            name="password"
+            placeholder="Password"
+            autoComplete="current-password"
+            required
+          />
+          <button className="primary" disabled={busy}>
+            Sign in <ArrowRight />
+          </button>
+          <p role="alert">{error}</p>
+        </form>
+      </main>
+    );
+  const owner = d.role === "owner",
+    leads: any[] = d.leads,
+    clients = accounts(d),
+    find = (id: string) => leads.find((l) => l.id === id);
+  function go(p: string, n = -1) {
+    setFilter("");
+    P(p);
+    G(n);
+    U(false);
+    K(false);
+    Q("");
+    V([]);
+    F("All");
+    Z("");
+    window.scrollTo(0, 0);
+  }
+  function open(id?: string) {
+    K(false);
+    A(id ? find(id) : fresh());
+  }
+  function taskFor(type: string, lead = "", id = "") {
+    K(false);
+    A(null);
+    J({
+      type,
+      lead,
+      id,
+      note: "",
+      due: stamp(Date.now() + 3600000),
+      kind: "Call",
+    });
+  }
+  const list = leads
+    .filter(
+      (l) =>
+        (stage < 0 || l.stage === stage) &&
+        (page !== "Clients" || l.stage === 10) &&
+        (tab !== "Hot" || score(l).n >= 75) &&
+        (tab !== "High" || l.info.priority === "High") &&
+        JSON.stringify(l).toLowerCase().includes(filter.toLowerCase()),
+    )
+    .sort((a, b) =>
+      sort === "Value"
+        ? b.value - a.value
+        : sort === "Score"
+          ? score(b).n - score(a).n
+          : sort === "Name"
+            ? a.name.localeCompare(b.name)
+            : 0,
+    );
+  const due = d.followups
+    .filter((f: any) => !f.completed)
+    .sort((a: any, b: any) => +new Date(a.due) - +new Date(b.due));
+  const nav = pages.map((p, i) => {
+    const Icon = icons[i];
+    return !owner && [7, 8].includes(i) ? null : (
+      <button
+        key={p}
+        onClick={() => go(p)}
+        className={page === p ? "active" : ""}
+      >
+        <Icon />
+        {p}
+      </button>
+    );
+  });
+  const actions = (l: any) => (
+    <div className="actions" onClick={(e) => e.stopPropagation()}>
+      {l.info.phone && (
+        <a title="Call" href={"tel:" + l.info.phone}>
+          <Phone />
+        </a>
+      )}
+      {(l.info.whatsapp || l.info.phone) && (
+        <a
+          title="WhatsApp"
+          href={
+            "https://wa.me/" +
+            (phone(l.info.whatsapp || l.info.phone).length === 10 ? "91" : "") +
+            phone(l.info.whatsapp || l.info.phone)
+          }
+          target="_blank"
+          rel="noreferrer"
+        >
+          <MessageCircle />
+        </a>
+      )}
+      {l.info.email && (
+        <a title="Email" href={"mailto:" + l.info.email}>
+          <Mail />
+        </a>
+      )}
+      <button
+        type="button"
+        title="Schedule meeting"
+        onClick={() => taskFor("meetings", l.id)}
+      >
+        <CalendarPlus />
+      </button>
+    </div>
+  );
+  const item = (l: any) => (
+    <div key={l.id} className="record">
+      <input
+        type="checkbox"
+        aria-label={"Select " + l.name}
+        checked={selected.includes(l.id)}
+        onChange={() =>
+          V(
+            selected.includes(l.id)
+              ? selected.filter((x) => x !== l.id)
+              : [...selected, l.id],
+          )
+        }
+      />
+      <button onClick={() => open(l.id)} className="name">
+        {l.name}
+        <small>{l.info.contact || l.info.category || l.info.phone}</small>
+      </button>
+      <span className="chip">{stages[l.stage]}</span>
+      <span>
+        {score(l).n} · {score(l).label}
+      </span>
+      <b>{money(l.value)}</b>
+      {actions(l)}
+    </div>
+  );
+  const commands: any = {
+    "Add new lead": () => open(),
+    "Schedule follow-up": () => taskFor("followups"),
+    "Record payment": () => taskFor("payments"),
+    "View hot leads": () => {
+      go("Leads");
+      F("Hot");
+    },
+    "Today's business report": () => go("Reports"),
+  };
+  const modal = (children: any, close: () => void) => (
+    <div
+      className="shade"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <motion.div
+        initial={{ opacity: 0, y: 15 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="modal card"
+        role="dialog"
+        aria-modal
+      >
+        <button className="close" aria-label="Close" onClick={close}>
+          <X />
+        </button>
+        {children}
+      </motion.div>
+    </div>
+  );
+  const saveEdit = async (e: any) => {
+    e.preventDefault();
+    if (
+      await run("leads" + (edit.id ? "/" + edit.id : ""), {
+        ...edit,
+        due: edit.due ? iso(edit.due) : undefined,
+      })
+    )
+      A(null);
+  };
+  const info = (k: string, v: any) =>
+    A({ ...edit, info: { ...edit.info, [k]: v } });
+  const change = (k: string, v: any) => J({ ...task, [k]: v });
+  const input = (k: string) => {
+    const top = ["name", "value", "due"].includes(k),
+      attrs = {
+        value:
+          (top ? edit[k] : edit.info[k]) ?? (k === "agreed" ? edit.value : ""),
+        onChange: (e: any) =>
+          top ? A({ ...edit, [k]: e.target.value }) : info(k, e.target.value),
+      };
+    return (
+      <label key={k}>
+        {formLabels[k] || k}
+        {k === "priority" ? (
+          <select {...attrs}>
+            {["", "High", "Normal", "Low"].map((v) => (
+              <option key={v}>{v}</option>
+            ))}
+          </select>
+        ) : [
+            "notes",
+            "history",
+            "requirements",
+            "feedback",
+            "quotation",
+          ].includes(k) ? (
+          <textarea {...attrs} />
+        ) : (
+          <input
+            {...attrs}
+            required={k === "name"}
+            list={k === "service" ? "services" : undefined}
+            type={
+              k === "due"
+                ? "datetime-local"
+                : ["deadline", "last", "renewal", "delivery"].includes(k)
+                  ? "date"
+                  : [
+                        "value",
+                        "progress",
+                        "cost",
+                        "agreed",
+                        "maintenance",
+                        "adjustment",
+                      ].includes(k)
+                    ? "number"
+                    : k === "email"
+                      ? "email"
+                      : "text"
+            }
+            step={k === "due" ? 60 : "any"}
+          />
+        )}
+      </label>
+    );
+  };
+  const paymentList = clients.filter((l: any) => l.balance > 0);
+  const renew = clients.filter((l: any) => l.info.renewal);
+  const next = due.find((f: any) => +new Date(f.due) > Date.now());
+  const reportData = intelligence(d);
+  async function enablePush() {
+    try {
+      if (
+        !cfg.vapid ||
+        !("PushManager" in window) ||
+        (await Notification.requestPermission()) !== "granted"
+      )
+        throw Error("Web Push unavailable or permission denied");
+      const sw = await navigator.serviceWorker.ready,
+        sub = await sw.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: cfg.vapid,
+        });
+      await run("push", sub.toJSON());
+    } catch (e: any) {
+      E(e.message);
+    }
+  }
+  return (
+    <MotionConfig reducedMotion="user">
+      <div className="shell">
+        {menu && <div className="scrim" onClick={() => U(false)} />}
+        <aside className={menu ? "show" : ""}>
+          <Brand />
+          <small>WORKSPACE</small>
+          {nav.slice(0, 7)}
+          <small>TOOLS</small>
+          {nav.slice(7)}
+          <div className="grow" />
+          <button onClick={() => (install ? install.prompt() : Y(true))}>
+            <Download />
+            Install app
+          </button>
+          <button
+            onClick={async () => {
+              if ("serviceWorker" in navigator) {
+                const sw = await navigator.serviceWorker.getRegistration();
+                const subscription = await sw?.pushManager?.getSubscription();
+                await subscription?.unsubscribe();
+              }
+              if (cfg.local) await api("logout", {});
+              else await auth.current.auth.signOut();
+              location.replace("/");
+            }}
+          >
+            <LogOut />
+            Sign out
+          </button>
+        </aside>
+        <main>
+          <header>
+            <button className="mobile" onClick={() => U(true)}>
+              <Menu />
+            </button>
+            <h2>{page}</h2>
+            <button
+              className="search"
+              onClick={() => {
+                K(true);
+                Q("");
+              }}
+            >
+              <Search />
+              <span>Search workspace</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <button aria-label="Notifications" onClick={() => go("Follow-ups")}>
+              <Bell />
+            </button>
+            <button
+              className="primary"
+              onPointerMove={(e) => {
+                if (e.pointerType === "mouse") {
+                  const box = e.currentTarget.getBoundingClientRect();
+                  e.currentTarget.style.transform =
+                    "translate(" +
+                    (e.clientX - box.left - box.width / 2) * 0.07 +
+                    "px," +
+                    (e.clientY - box.top - box.height / 2) * 0.09 +
+                    "px)";
+                }
+              }}
+              onPointerLeave={(e) => (e.currentTarget.style.transform = "")}
+              onClick={() => open()}
+            >
+              <Plus />
+              Add lead
+            </button>
+            <button className="avatar" onClick={() => go("Settings")}>
+              HG
+            </button>
+          </header>
+          {offline && (
+            <p>
+              Offline · viewing the last loaded data. Reconnect before saving.
+            </p>
+          )}
+          <motion.article
+            key={page}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+          >
+            {page === "Overview" && (
+              <Dashboard {...{ d, s, open, go, period, setPeriod: W }} />
+            )}
+            {["Leads", "Clients"].includes(page) && (
+              <>
+                <div className="tools">
+                  <input
+                    placeholder="Search names, tags, notes…"
+                    value={filter}
+                    onChange={(e) => setFilter(e.target.value)}
+                  />
+                  <select value={stage} onChange={(e) => G(+e.target.value)}>
+                    <option value={-1}>All stages</option>
+                    {stages.map((v, i) => (
+                      <option key={v} value={i}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                  <select value={tab} onChange={(e) => F(e.target.value)}>
+                    <option>All</option>
+                    <option>High</option>
+                    <option>Hot</option>
+                  </select>
+                  <select value={sort} onChange={(e) => H(e.target.value)}>
+                    {["Newest", "Score", "Name", "Value"].map((t) => (
+                      <option key={t}>{t}</option>
+                    ))}
+                  </select>
+                  <button
+                    onClick={() =>
+                      download(
+                        "leads.csv",
+                        csv(
+                          list.map((l) => ({
+                            name: l.name,
+                            stage: stages[l.stage],
+                            value: l.value,
+                            ...l.info,
+                            custom: JSON.stringify(l.info.custom),
+                            due: due.find((f: any) => f.lead === l.id)?.due,
+                          })),
+                        ),
+                      )
+                    }
+                  >
+                    Export CSV
+                  </button>
+                  {owner && (
+                    <button onClick={() => go("Import CSV")}>Import CSV</button>
+                  )}
+                </div>
+                {!!selected.length && (
+                  <div className="tools">
+                    {selected.length} selected{" "}
+                    <select
+                      value=""
+                      onChange={(e) =>
+                        run("bulk", { ids: selected, stage: +e.target.value })
+                      }
+                    >
+                      <option disabled value="">
+                        Set stage
+                      </option>
+                      {stages.map((t, i) => (
+                        <option key={t} value={i}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                    {["tags", "assigned", "priority"].map((k) => (
+                      <button
+                        key={k}
+                        onClick={() => {
+                          const v = prompt("Replace " + k);
+                          if (v)
+                            run("bulk", { ids: selected, info: { [k]: v } });
+                        }}
+                      >
+                        Set {k}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <section className="card">
+                  <h3>
+                    {list.length} {page.toLowerCase()}
+                  </h3>
+                  {list.map(item)}
+                  {!list.length && (
+                    <p>
+                      {page === "Clients"
+                        ? "Move a lead to Converted to create a client."
+                        : "Add a lead or import your existing CSV to get started."}
+                    </p>
+                  )}
+                </section>
+              </>
+            )}
+            {page === "Pipeline" && (
+              <>
+                <h2>
+                  {money(
+                    total(
+                      leads.filter((l) => l.stage < 10),
+                      "value",
+                    ),
+                  )}{" "}
+                  open ·{" "}
+                  {money(
+                    leads.reduce(
+                      (n, l) =>
+                        n +
+                        (l.stage < 10 ? (l.value * s.prob[l.stage]) / 100 : 0),
+                      0,
+                    ),
+                  )}{" "}
+                  weighted
+                </h2>
+                <div className="board">
+                  {stages.map((t, i) => (
+                    <section
+                      key={t}
+                      className="card"
+                      onDragOver={(e) => e.preventDefault()}
+                      onDrop={(e) => {
+                        const id = e.dataTransfer.getData("text/plain");
+                        if (find(id)) run("leads/" + id, { stage: i });
+                      }}
+                    >
+                      <h3>
+                        {t} <small>{s.prob[i]}%</small>
+                      </h3>
+                      {leads
+                        .filter((l) => l.stage === i)
+                        .map((l) => (
+                          <motion.button
+                            layoutId={l.id}
+                            key={l.id}
+                            draggable
+                            onDragStart={(e: any) =>
+                              e.dataTransfer.setData("text/plain", l.id)
+                            }
+                            onClick={() => open(l.id)}
+                          >
+                            {l.name}
+                            <small>
+                              {money(l.value)} · {score(l).label}
+                            </small>
+                          </motion.button>
+                        ))}
+                    </section>
+                  ))}
+                </div>
+              </>
+            )}
+            {page === "Follow-ups" && (
+              <>
+                <div className="card line">
+                  <div>
+                    <h2>Next follow-up</h2>
+                    {next
+                      ? find(next.lead)?.name + " · " + display(next.due)
+                      : "No upcoming reminders"}
+                  </div>
+                  {next && <Countdown due={next.due} />}
+                  <button
+                    className="primary"
+                    onClick={() => taskFor("followups")}
+                  >
+                    Schedule
+                  </button>
+                </div>
+                <div className="tools">
+                  {[
+                    "All",
+                    "Today",
+                    "Upcoming",
+                    "Overdue",
+                    "High priority",
+                    "Calls",
+                    "Responses",
+                    "Quotations",
+                    "Payments",
+                    "Meetings",
+                  ].map((t) => (
+                    <button
+                      key={t}
+                      className={t === tab ? "active" : ""}
+                      onClick={() => F(t)}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+                <div className="card">
+                  {tab === "Meetings"
+                    ? d.meetings
+                        .filter((m: any) => +new Date(m.due) >= Date.now())
+                        .map((m: any) => (
+                          <button
+                            className="line"
+                            key={m.id}
+                            onClick={() => open(m.lead)}
+                          >
+                            {find(m.lead)?.name} · {m.info.note}{" "}
+                            {display(m.due)}
+                          </button>
+                        ))
+                    : tab === "Payments"
+                      ? paymentList.map(item)
+                      : tab === "Quotations"
+                        ? leads.filter((l) => l.stage === 8).map(item)
+                        : tab === "Responses"
+                          ? leads
+                              .filter((l) => [1, 2, 3].includes(l.stage))
+                              .map(item)
+                          : due
+                              .filter(
+                                (f: any) =>
+                                  tab === "All" ||
+                                  (tab === "Calls" &&
+                                    /call/i.test(f.info.note)) ||
+                                  (tab === "Today" && day(f.due) === day()) ||
+                                  (tab === "Upcoming" &&
+                                    +new Date(f.due) > Date.now()) ||
+                                  (tab === "Overdue" &&
+                                    +new Date(f.due) < Date.now()) ||
+                                  (tab === "High priority" &&
+                                    (score(find(f.lead)).n >= 90 ||
+                                      find(f.lead).info.priority === "High")),
+                              )
+                              .map((f: any) => (
+                                <div className="line" key={f.id}>
+                                  <button onClick={() => open(f.lead)}>
+                                    {find(f.lead)?.name} · {f.info.note}
+                                  </button>
+                                  <small>{display(f.due)}</small>
+                                  <select
+                                    value=""
+                                    onChange={(e) =>
+                                      e.target.value === "custom"
+                                        ? taskFor("followups", f.lead, f.id)
+                                        : run("followups/" + f.id, {
+                                            due: new Date(
+                                              Date.now() +
+                                                Number(e.target.value) * 60000,
+                                            ).toISOString(),
+                                          })
+                                    }
+                                  >
+                                    <option disabled value="">
+                                      Snooze
+                                    </option>
+                                    {[15, 30, 60, 1440, 10080].map((n, i) => (
+                                      <option value={n} key={n}>
+                                        {
+                                          [
+                                            "15 min",
+                                            "30 min",
+                                            "1 hour",
+                                            "Tomorrow",
+                                            "Next week",
+                                          ][i]
+                                        }
+                                      </option>
+                                    ))}
+                                    <option value="custom">Custom</option>
+                                  </select>
+                                  <button
+                                    onClick={() =>
+                                      run("followups/" + f.id + "/complete", {})
+                                    }
+                                  >
+                                    <Check />
+                                    Done
+                                  </button>
+                                </div>
+                              ))}
+                  <p className="empty">No matching records</p>
+                </div>
+              </>
+            )}
+            {page === "Revenue" && (
+              <>
+                <div className="tools">
+                  <button
+                    className="primary"
+                    onClick={() => taskFor("payments")}
+                  >
+                    Record payment
+                  </button>
+                </div>
+                <div className="tiles">
+                  {Object.entries({
+                    "Revenue collected": total(d.payments),
+                    "This month": total(
+                      d.payments.filter((p: any) =>
+                        day(p.created_at).startsWith(day().slice(0, 7)),
+                      ),
+                    ),
+                    Advances: total(
+                      d.payments.filter((p: any) => p.info.advance),
+                    ),
+                    Outstanding: total(clients, "balance"),
+                    "Monthly maintenance": total(
+                      clients.map((l: any) => l.info),
+                      "maintenance",
+                    ),
+                    "Expected pipeline": total(
+                      leads.filter((l) => l.stage < 10),
+                      "value",
+                    ),
+                  }).map(([k, n]) => (
+                    <div className="card" key={k}>
+                      {k}
+                      <h2>{money(n)}</h2>
+                    </div>
+                  ))}
+                </div>
+                <section className="card">
+                  <h3>Client balances</h3>
+                  {clients.map((l: any) => (
+                    <button
+                      key={l.id}
+                      className="line"
+                      onClick={() => open(l.id)}
+                    >
+                      {l.name} · {money(l.paid)} paid · {money(l.balance)} due{" "}
+                      {l.info.deadline}{" "}
+                      {l.info.cost !== undefined &&
+                        l.info.cost !== "" &&
+                        " · Contract profit " + money(l.agreed - l.info.cost)}
+                    </button>
+                  ))}
+                  <h3>Renewals</h3>
+                  {renew.map((l: any) => (
+                    <button
+                      className="line"
+                      key={l.id}
+                      onClick={() => open(l.id)}
+                    >
+                      {l.name} {l.info.renewal}
+                    </button>
+                  ))}
+                  <h3>Transactions</h3>
+                  {d.payments.map((p: any) => (
+                    <button
+                      key={p.id}
+                      className="line"
+                      onClick={() => open(p.lead)}
+                    >
+                      {find(p.lead)?.name} · {display(p.created_at)} ·{" "}
+                      {p.info.note} {money(p.amount)}
+                    </button>
+                  ))}
+                </section>
+              </>
+            )}
+            {page === "Reports" && (
+              <section className="card overflow-auto">
+                <h3>Business report · {day()} IST</h3>
+                <table>
+                  <thead>
+                    <tr>
+                      {[
+                        "Activity",
+                        "Today",
+                        "7 days",
+                        "Previous 7",
+                        "30 days",
+                        "Previous 30",
+                      ].map((t) => (
+                        <th key={t}>{t}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.keys(reportData.today).map((k) => (
+                      <tr key={k}>
+                        <td>{k}</td>
+                        {Object.values(reportData)
+                          .slice(0, 5)
+                          .map((v: any, i) => (
+                            <td key={i}>{v[k]}</td>
+                          ))}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <h3>Tomorrow · highest score first</h3>
+                {reportData.tomorrow.map((f: any) => (
+                  <button
+                    className="line"
+                    key={f.id}
+                    onClick={() => open(f.lead)}
+                  >
+                    {find(f.lead)?.name} · {f.score} · {display(f.due)}
+                  </button>
+                ))}
+                <h3>Open leads unchanged for over 7 days</h3>
+                {reportData.stalled.map((l: any) => (
+                  <button
+                    className="line"
+                    key={l.id}
+                    onClick={() => open(l.id)}
+                  >
+                    {l.name} · {l.stage}
+                  </button>
+                ))}
+              </section>
+            )}
+            {page === "Import CSV" && <Migration {...{ d, run }} />}
+            {page === "Settings" && (
+              <>
+                <section className="card">
+                  <h3>Preferences · Asia/Kolkata</h3>
+                  <button onClick={enablePush}>
+                    <Bell />
+                    Enable push on this device
+                  </button>
+                  <div className="tools">
+                    {["1440", "60", "15", "0"].map((v) => (
+                      <label key={v}>
+                        <input
+                          type="checkbox"
+                          checked={s.minutes.includes(v)}
+                          onChange={(e) =>
+                            S({
+                              ...s,
+                              minutes: e.target.checked
+                                ? [...s.minutes, v]
+                                : s.minutes.filter((m: string) => m !== v),
+                            })
+                          }
+                        />
+                        {v === "0" ? "At due time" : v + " min before"}
+                      </label>
+                    ))}
+                    {["payments", "renewals"].map((k) => (
+                      <label key={k}>
+                        <input
+                          type="checkbox"
+                          checked={s[k]}
+                          onChange={() => S({ ...s, [k]: !s[k] })}
+                        />
+                        {k}
+                      </label>
+                    ))}
+                  </div>
+                  {["targets", "prob", "templates"].map((k, i) => (
+                    <div key={k}>
+                      <h3>
+                        {
+                          [
+                            "Daily targets",
+                            "Stage probabilities (%)",
+                            "Message templates",
+                          ][i]
+                        }
+                      </h3>
+                      <div className="formgrid">
+                        {[["Calls", "Emails", "DMs"], stages, labels][i].map(
+                          (t, j) => {
+                            const Tag = i === 2 ? "textarea" : "input";
+                            return (
+                              <label key={t}>
+                                {t}
+                                <Tag
+                                  type="number"
+                                  value={s[k][j]}
+                                  onChange={(e) =>
+                                    S({
+                                      ...s,
+                                      [k]: s[k].map((v: any, n: number) =>
+                                        n === j
+                                          ? i === 2
+                                            ? e.target.value
+                                            : Number(e.target.value)
+                                          : v,
+                                      ),
+                                    })
+                                  }
+                                />
+                              </label>
+                            );
+                          },
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                  {owner && (
+                    <div className="tools">
+                      <button
+                        className="primary"
+                        onClick={() => run("settings", s)}
+                      >
+                        Save settings
+                      </button>
+                      <button
+                        onClick={async () =>
+                          download(
+                            "workspace.json",
+                            JSON.stringify(await api("export")),
+                          )
+                        }
+                      >
+                        Export workspace
+                      </button>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
+            {page === "Jarvis" && (
+              <>
+                <section className="card">
+                  <h2>Jarvis integration</h2>
+                  {Object.entries({
+                    "Project URL": cfg.url,
+                    "Project reference": cfg.ref,
+                    "Publishable key": cfg.key,
+                    "CRM API": location.origin + "/api/v1",
+                    "Service ID": d.service,
+                    Webhook: d.webhook ? "Endpoint configured" : "Disabled",
+                  }).map(([k, v]: any) => (
+                    <div key={k} className="line">
+                      {k}
+                      <code>{v || "Not configured"}</code>
+                    </div>
+                  ))}
+                  <p>
+                    Obtain server keys only from Supabase Dashboard → Project
+                    Settings → API Keys. Keep them in a server secret manager.
+                    This API uses scoped tokens. Configure WEBHOOK_URL and
+                    INFINITY_CRM_WEBHOOK_SECRET on the server.
+                  </p>
+                  <a href="/openapi.json" target="_blank">
+                    Open API specification ↗
+                  </a>
+                  <h3>Token permissions</h3>
+                  <div className="tools">
+                    {[
+                      "leads:read",
+                      "leads:write",
+                      "finance:read",
+                      "reports:read",
+                    ].map((t) => (
+                      <label key={t}>
+                        <input
+                          type="checkbox"
+                          checked={tokenScopes.includes(t)}
+                          onChange={(e) =>
+                            L(
+                              e.target.checked
+                                ? [...tokenScopes, t]
+                                : tokenScopes.filter((v) => v !== t),
+                            )
+                          }
+                        />
+                        {t}
+                      </label>
+                    ))}
+                  </div>
+                  <div className="tools">
+                    <button
+                      className="primary"
+                      onClick={async () => {
+                        if (confirm("Replace any current Jarvis token?"))
+                          Z(
+                            (await run("tokens", { scopes: tokenScopes }))
+                              ?.token || "",
+                          );
+                      }}
+                    >
+                      Generate / rotate
+                    </button>
+                    <button
+                      onClick={async () => {
+                        if (confirm("Revoke active token?")) {
+                          await run("tokens", { revoke: true });
+                          Z("");
+                        }
+                      }}
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                  {secret && (
+                    <p>
+                      Copy once <code>{secret}</code>
+                    </p>
+                  )}
+                  <form
+                    className="tools"
+                    onSubmit={async (e: any) => {
+                      e.preventDefault();
+                      const t = e.target.token.value || secret;
+                      e.target.reset();
+                      const r = await fetch("/api/v1/leads", {
+                        headers: {
+                          Authorization: "Bearer " + t,
+                          "X-Service-ID": d.service,
+                        },
+                      });
+                      notify(
+                        r.ok
+                          ? "Lead read succeeded"
+                          : "Check token and leads:read permission",
+                      );
+                    }}
+                  >
+                    <input
+                      type="password"
+                      name="token"
+                      placeholder="Token to test"
+                    />
+                    <button>Test connection</button>
+                  </form>
+                </section>
+                <section className="card">
+                  <h3>Integration activity</h3>
+                  {d.audit
+                    .filter((a: any) => a.info.bot)
+                    .map((a: any) => (
+                      <div key={a.id} className="line">
+                        {display(a.created_at)} {a.info.event}
+                      </div>
+                    ))}
+                  <h3>Webhook deliveries</h3>
+                  {d.events.map((r: any) => (
+                    <div key={r.id} className="line">
+                      {r.info.type} ·{" "}
+                      {r.info.sent ? "Sent" : r.info.status || "Queued"} ·{" "}
+                      {r.info.attempt || 0} attempts
+                    </div>
+                  ))}
+                </section>
+              </>
+            )}
+          </motion.article>
+        </main>
+        <nav>
+          {[0, 1, 3, 4].map((i) => {
+            const Icon = icons[i];
+            return (
+              <button
+                key={i}
+                onClick={() => go(pages[i])}
+                className={page === pages[i] ? "active" : ""}
+              >
+                <Icon />
+                {i ? pages[i] : "Home"}
+              </button>
+            );
+          })}
+          <button onClick={() => U(true)}>
+            <Menu />
+            More
+          </button>
+        </nav>
+        {edit &&
+          modal(
+            <form onSubmit={saveEdit}>
+              <h2>{edit.id ? edit.name : "Add lead"}</h2>
+              {edit.id && (
+                <>
+                  <small>
+                    {edit.id} · Created {display(edit.created_at)} · Updated{" "}
+                    {display(edit.updated_at)}
+                  </small>
+                  {actions(edit)}
+                  <div className="tools">
+                    {[
+                      "activities",
+                      "followups",
+                      ...(edit.stage === 10 ? ["payments"] : []),
+                    ].map((k, i) => (
+                      <button
+                        key={k}
+                        type="button"
+                        onClick={() => taskFor(k, edit.id)}
+                      >
+                        {
+                          [
+                            "Log activity",
+                            "Schedule follow-up",
+                            "Record payment",
+                          ][i]
+                        }
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <div className="formgrid">
+                {input("name")}
+                <label>
+                  Stage
+                  <select
+                    value={edit.stage}
+                    onChange={(e) => A({ ...edit, stage: +e.target.value })}
+                  >
+                    {stages.map((t, i) => (
+                      <option key={t} value={i}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {[
+                  "contact",
+                  "phone",
+                  "email",
+                  "value",
+                  "service",
+                  "priority",
+                  "due",
+                  "notes",
+                ].map(input)}
+              </div>
+              <datalist id="services">
+                {services.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </datalist>
+              <details>
+                <summary>Business details & history</summary>
+                <div className="formgrid">
+                  {fields
+                    .filter(
+                      (k) =>
+                        ![
+                          "contact",
+                          "phone",
+                          "email",
+                          "service",
+                          "priority",
+                          "notes",
+                          "agreed",
+                          "deadline",
+                          "delivery",
+                          "progress",
+                          "maintenance",
+                          "period",
+                          "renewal",
+                          "feedback",
+                          "cost",
+                        ].includes(k),
+                    )
+                    .map(input)}
+                </div>
+                {edit.info.custom && (
+                  <pre>{JSON.stringify(edit.info.custom, null, 2)}</pre>
+                )}
+              </details>
+              {edit.stage === 10 && (
+                <>
+                  <h3>Client project</h3>
+                  <div className="formgrid">
+                    {[
+                      "agreed",
+                      "deadline",
+                      "delivery",
+                      "progress",
+                      "maintenance",
+                      "period",
+                      "renewal",
+                      "feedback",
+                      "cost",
+                    ].map(input)}
+                  </div>
+                </>
+              )}
+              <details>
+                <summary>
+                  Score {score(edit).n}/100 · {score(edit).label}
+                </summary>
+                <div className="formgrid">
+                  {Object.keys(signals).map((k) => (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        disabled={
+                          score(edit).reasons.includes(k) && !edit.info[k]
+                        }
+                        checked={score(edit).reasons.includes(k)}
+                        onChange={(e) => info(k, e.target.checked)}
+                      />
+                      {k} +{signals[k]}
+                    </label>
+                  ))}
+                  {input("adjustment")}
+                </div>
+              </details>
+              <button className="primary" disabled={busy}>
+                Save lead
+              </button>
+              {edit.id && (
+                <>
+                  <h3>Documents & receipts</h3>
+                  <input
+                    type="file"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      if (f.size > 3000000)
+                        return E("Maximum file size is 3 MB");
+                      const r = new FileReader();
+                      r.onload = () =>
+                        run("documents", {
+                          lead: edit.id,
+                          note: f.name,
+                          data: String(r.result).split(",")[1],
+                        });
+                      r.readAsDataURL(f);
+                    }}
+                  />
+                  {d.documents
+                    .filter((v: any) => v.lead === edit.id)
+                    .map((v: any) => (
+                      <button
+                        type="button"
+                        className="line"
+                        key={v.id}
+                        onClick={async () =>
+                          download(v.info.name, await api("documents/" + v.id))
+                        }
+                      >
+                        {v.info.name}
+                        <Download />
+                      </button>
+                    ))}
+                  <h3>Pending follow-ups</h3>
+                  {due
+                    .filter((f: any) => f.lead === edit.id)
+                    .map((f: any) => (
+                      <div className="line" key={f.id}>
+                        {display(f.due)} {f.info.note}
+                        <button
+                          type="button"
+                          onClick={() => taskFor("followups", f.lead, f.id)}
+                        >
+                          Reschedule
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            run("followups/" + f.id + "/complete", {})
+                          }
+                        >
+                          Done
+                        </button>
+                      </div>
+                    ))}
+                  <h3>Timeline</h3>
+                  {d.activities
+                    .filter((a: any) => a.lead === edit.id)
+                    .map((a: any) => (
+                      <div key={a.id} className="line">
+                        <b>
+                          {a.info.bot ? "Jarvis · " : ""}
+                          {a.info.type}
+                        </b>
+                        {a.info.note}
+                        <small>{display(a.created_at)}</small>
+                      </div>
+                    ))}
+                </>
+              )}
+            </form>,
+            () => A(null),
+          )}
+        {edit?.id && null}
+        {task &&
+          modal(
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const r = await run(
+                  task.type + (task.id ? "/" + task.id : ""),
+                  { ...task, type: task.kind, due: iso(task.due) },
+                );
+                if (r) J(null);
+              }}
+            >
+              <h2>
+                {
+                  {
+                    payments: "Record payment",
+                    activities: "Log activity",
+                    meetings: "Schedule meeting",
+                    followups: "Schedule follow-up",
+                  }[task.type as string]
+                }
+              </h2>
+              <label>
+                Business
+                <select
+                  required
+                  disabled={!!task.id}
+                  value={task.lead}
+                  onChange={(e) => change("lead", e.target.value)}
+                >
+                  <option value="">Select business</option>
+                  {(task.type === "payments" ? clients : leads).map(
+                    (l: any) => (
+                      <option value={l.id} key={l.id}>
+                        {l.name}{" "}
+                        {l.balance !== undefined
+                          ? money(l.balance) + " due"
+                          : ""}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+              {task.type === "payments" ? (
+                <>
+                  <label>
+                    Amount (₹)
+                    <input
+                      required
+                      type="number"
+                      step=".01"
+                      min=".01"
+                      onChange={(e) => change("amount", e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      onChange={(e) => change("advance", e.target.checked)}
+                    />
+                    Advance
+                  </label>
+                </>
+              ) : task.type === "activities" ? (
+                <>
+                  <label>
+                    Activity
+                    <select onChange={(e) => change("kind", e.target.value)}>
+                      {[
+                        "Call",
+                        "Email",
+                        "DM",
+                        "WhatsApp",
+                        "Meeting",
+                        "Quotation",
+                        "Project update",
+                        "Note",
+                      ].map((k) => (
+                        <option key={k}>{k}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <select
+                    value=""
+                    onChange={(e) =>
+                      change(
+                        "note",
+                        s.templates[+e.target.value].replaceAll(
+                          "{name}",
+                          find(task.lead)?.name || "",
+                        ),
+                      )
+                    }
+                  >
+                    <option value="" disabled>
+                      Use template
+                    </option>
+                    {labels.map((l, i) => (
+                      <option value={i} key={l}>
+                        {l}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <label>
+                  Date and time · IST
+                  <input
+                    type="datetime-local"
+                    required
+                    value={task.due}
+                    onChange={(e) => change("due", e.target.value)}
+                  />
+                </label>
+              )}
+              {!task.id && (
+                <label>
+                  Notes
+                  <textarea
+                    value={task.note}
+                    onChange={(e) => change("note", e.target.value)}
+                  />
+                </label>
+              )}
+              <button disabled={busy} className="primary">
+                Save
+              </button>
+            </form>,
+            () => J(null),
+          )}
+        {pal &&
+          modal(
+            <>
+              <h2>Command palette</h2>
+              <input
+                autoFocus
+                value={term}
+                onChange={(e) => Q(e.target.value)}
+                placeholder="Search or run a command"
+              />
+              {[
+                ...Object.keys(commands),
+                ...pages.filter((_, i) => owner || ![7, 8].includes(i)),
+              ]
+                .filter((k) => k.toLowerCase().includes(term.toLowerCase()))
+                .map((k) => (
+                  <button
+                    key={k}
+                    className="line"
+                    onClick={commands[k] || (() => go(k))}
+                  >
+                    {k}
+                  </button>
+                ))}
+              {[...leads, ...due, ...d.payments, ...d.meetings, ...d.projects]
+                .filter((l) =>
+                  (JSON.stringify(l) + (find(l.lead)?.name || ""))
+                    .toLowerCase()
+                    .includes(term.toLowerCase()),
+                )
+                .slice(0, 40)
+                .map((l) => (
+                  <button
+                    key={l.id}
+                    className="line"
+                    onClick={() => open(l.lead || l.id)}
+                  >
+                    {l.name || find(l.lead)?.name}{" "}
+                    {l.amount
+                      ? money(l.amount)
+                      : l.due
+                        ? display(l.due)
+                        : l.name
+                          ? stages[l.stage]
+                          : "Project"}
+                  </button>
+                ))}
+            </>,
+            () => K(false),
+          )}
+        {guide &&
+          modal(
+            <>
+              <h2>Install Infinity CRM</h2>
+              <p>
+                iPhone · Open in Safari, tap Share, then Add to Home Screen.
+                Launch the installed app before enabling push.
+              </p>
+              <p>Android · Chrome menu → Install app or Add to Home screen.</p>
+              <p>
+                Windows · In Edge or Chrome use the install icon in the address
+                bar. HTTPS or localhost is required.
+              </p>
+            </>,
+            () => Y(false),
+          )}
+        {(error || toast) && (
+          <button
+            role="alert"
+            className="toast"
+            onClick={() => {
+              E("");
+              T("");
+            }}
+          >
+            {error || toast}
+            <X />
+          </button>
+        )}
+      </div>
+    </MotionConfig>
+  );
+}
