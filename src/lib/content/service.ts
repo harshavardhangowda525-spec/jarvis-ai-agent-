@@ -21,6 +21,7 @@ import { CAPTION_SYSTEM, isContentFile, nextSlot, titleOf } from "./rules";
 export type QItem = {
   id: string; file: string; name: string; size: number; title: string; transcript: string; caption: string;
   postAt: string; status: "scheduled" | "posting" | "posted" | "failed" | "cancelled"; mediaId?: string; error?: string; addedAt: string;
+  containerId?: string; containerAt?: string; startedAt?: string;
 };
 const PROVIDER = "content_queue";
 const db = () => getDb();
@@ -62,7 +63,7 @@ export async function contentTick(userId: string, now = new Date()): Promise<{ a
       const st = fs.statSync(file);
       if (now.getTime() - st.mtimeMs < 60_000 || items.some((i) => i.file === file && i.size === st.size)) continue;
       let transcript = "";
-      if (st.size <= 24 * 1024 * 1024) transcript = (await groqTranscribe(new Blob([new Uint8Array(fs.readFileSync(file))], { type: "video/mp4" })).catch(() => ({ text: "" }))).text.trim();
+      if (st.size <= 24 * 1024 * 1024) transcript = (await groqTranscribe(new Blob([new Uint8Array(fs.readFileSync(file))], { type: "video/mp4" })).catch((e) => { console.warn(`[content] couldn't transcribe ${name} (caption from the title only): ${(e as Error).message}`); return { text: "" }; })).text.trim();
       const title = titleOf(name);
       const booked = items.filter((i) => i.status === "scheduled" || i.status === "posting").map((i) => i.postAt);
       const item: QItem = { id: `${st.size}-${Math.round(st.mtimeMs)}`, file, name, size: st.size, title, transcript: transcript.slice(0, 4000),
@@ -73,19 +74,30 @@ export async function contentTick(userId: string, now = new Date()): Promise<{ a
       void recordActivity(userId, { category: "marketing", agent: "EV", source: "instagram", action: `New founder video queued: ${title || name}`,
         result: `Posts ${new Date(item.postAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", hour: "numeric", minute: "2-digit" })} — say "what's queued for Instagram" to see or change the caption`, status: "info", importance: 3 });
     }
+    // a post that was interrupted (laptop asleep / JARVIS restarted mid-upload) goes back in the queue
+    const stuck = items.filter((i) => i.status === "posting" && (!i.startedAt || now.getTime() - new Date(i.startedAt).getTime() > 20 * 60_000));
+    if (stuck.length) { items = items.map((i) => (stuck.includes(i) ? { ...i, status: "scheduled" as const } : i)); await saveQueue(userId, items); }
     // 2. post what's due (one at a time)
     const due = items.find((i) => i.status === "scheduled" && new Date(i.postAt).getTime() <= now.getTime());
     if (due) {
       const set = async (patch: Partial<QItem>) => { items = items.map((i) => (i.id === due.id ? { ...i, ...patch } : i)); await saveQueue(userId, items); };
-      await set({ status: "posting" });
+      await set({ status: "posting", startedAt: now.toISOString() });
       try {
-        if (!fs.existsSync(due.file)) throw new Error("the video file isn't in the folder any more");
         const c = await resolveIgCreds(userId);
         if (!c) throw new Error(igNotConnectedMessage());
-        const { id, uri } = await igCreateReelUpload(c, due.caption);
-        await igUploadVideo(c, uri, fs.readFileSync(due.file));
+        // an upload Instagram is still processing (from the last check, under 20 hours old) is reused — never uploaded twice
+        let id = due.containerId && due.containerAt && now.getTime() - new Date(due.containerAt).getTime() < 20 * 3600_000 ? due.containerId : "";
+        if (!id) {
+          if (!fs.existsSync(due.file)) throw new Error("the video file isn't in the folder any more");
+          const up = await igCreateReelUpload(c, due.caption);
+          await igUploadVideo(c, up.uri, fs.readFileSync(due.file));
+          id = up.id;
+          await set({ containerId: id, containerAt: now.toISOString() });
+        }
         const st = await igWaitContainer(c, id, 5 * 60_000);
+        if (st.error) await set({ containerId: undefined, containerAt: undefined });
         if (!st.ready) throw new Error(st.error ? `Instagram couldn't process the video${st.detail ? `: ${st.detail}` : ""}` : "Instagram is still processing it — I'll retry on the next check");
+        if (st.status === "PUBLISHED") { await set({ status: "posted", error: undefined }); posted++; return { added, posted }; }
         const mediaId = await igPublishContainer(c, id);
         await set({ status: "posted", mediaId, error: undefined });
         posted++;
