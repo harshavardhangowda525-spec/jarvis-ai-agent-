@@ -4,7 +4,7 @@ import { contentTick } from "@/lib/content/service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 600;
+export const maxDuration = 300;
 
 /** The laptop checks every minute: new founder videos to queue, and anything due to post. */
 export async function POST(req: Request) {
