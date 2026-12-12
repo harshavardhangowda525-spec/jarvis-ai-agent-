@@ -109,11 +109,35 @@ export class CornerOrb {
     // your daily schedule: JARVIS says each block a few minutes before it starts (ORB_SCHEDULE=off turns it off)
     // founder videos → Instagram at 5 PM: the laptop's JARVIS checks your content folder every minute (CONTENT_AUTOPOST=off stops it)
     if (this.env.CONTENT_AUTOPOST !== "off") this.timers.push(setInterval(() => { const l = this.link(); if (l) void this.fetch(`${l.url}/api/content/tick`, { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(9 * 60_000) }).catch(() => {}); }, 60_000).unref?.() ?? 0);
+    // reply desk: new WhatsApp / portal messages get a drafted reply; shown here when you're at the laptop (ORB_REPLIES=off stops it)
+    if (this.env.ORB_REPLIES !== "off") this.timers.push(setInterval(() => { void this.replyTick().catch((e) => log.warn(`[orb] replies: ${e.message}`)); }, 60_000).unref?.() ?? 0);
     if (this.env.ORB_SCHEDULE !== "off") this.timers.push(setInterval(() => { void this.scheduleTick().catch((e) => log.warn(`[orb] schedule: ${e.message}`)); }, 30_000).unref?.() ?? 0);
     log.info(this.asleep
       ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."
       : "[orb] JARVIS is in the corner — say \"Jarvis …\" or \"Orb\", or click the orb. \"Jarvis, open up\" opens the dashboard.");
     return true;
+  }
+
+  /** A new message with JARVIS's drafted reply → when you're at the laptop: who said what, the reply, Send / No. */
+  async replyTick() {
+    const l = this.link();
+    if (!l || this.inCall || this.busy || this.pending || this.steps.length || this.enrolling || this.replying) return;
+    // only when you're here (keyboard / mouse in the last 2 minutes); otherwise it waits for you
+    const idle = await (this.idleImpl ?? idleSeconds)().catch(() => 0);
+    if (idle > 120) return;
+    const r = await this.go(l, "/api/desktop/replies", { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(110_000) });
+    const j = await r.json().catch(() => null);
+    const next = r.ok && j?.ok ? (j.data?.pending ?? [])[0] : null;
+    if (!next || this.busy || this.pending) return;
+    this.replying = true;
+    try {
+      if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
+      await this.say(`${next.who} messaged on ${next.kind === "portal" ? "the portal" : "WhatsApp"}. Here's my reply — shall I send it?`);
+      if (this.speech === "vad") this.expectUntil = Date.now() + 120_000; // a spoken "yes" / "no" answers it
+      const yes = await this.approve(`Reply to ${subtitle(next.who, 60)} (${subtitle(next.where, 60)})`, `They said: "${subtitle(next.incoming, 220)}"\n\nI'll reply: "${subtitle(next.reply, 400)}"`);
+      const a = await this.api("/api/desktop/replies", { id: next.id, action: yes ? "send" : "skip" });
+      await this.say(yes ? a.note : "Okay, I won't reply to that one.");
+    } finally { this.replying = false; }
   }
 
   /** Schedule reminders that are due (each comes once): the orb comes up and JARVIS says it. */
@@ -231,6 +255,8 @@ export class CornerOrb {
       if (wavB64) { const t = await this.stt(wavB64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; }); if (t) text = t; }
       if (!String(text).trim() && wavB64) { await this.say("Sorry, I didn't catch that — try again?"); return; }
       const cmd = command(text);
+      // a question on screen (Send / No): a spoken yes or no answers it
+      if (this.pending) { const yn = yesNo(cmd || text); if (yn !== null) { this.expectUntil = 0; this.pending.resolve(yn); return; } }
       if (await this.taskAnswer(cmd || text)) return;
       // waiting for "yes" to "Shall I shut the laptop down?"
       if (this.confirmOff > Date.now()) {
@@ -467,7 +493,7 @@ export class CornerOrb {
         return;
       }
       // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
-      if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now())) return; this.expectUntil = 0; return this.heard(said, ""); }
+      if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now()) && !this.pending) return; this.expectUntil = 0; return this.heard(said, ""); }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
       const cmd = command(wake);
       if (this.asleep) {

@@ -43,6 +43,24 @@ export async function queueWhatsApp(userId: string, m: { to: string; text: strin
   return { job, online: deviceOnline(s), loggedIn: s.device.loggedIn };
 }
 
+/** A reply into an existing chat by its name (from the unread list) — after the user's yes on the exact text. */
+export async function queueWhatsAppChat(userId: string, m: { chat: string; text: string }) {
+  const chat = m.chat.trim().slice(0, 200), text = m.text.trim();
+  if (!chat || !text) throw new WaError("Which chat, and what's the reply?");
+  const num = waNumber(chat);
+  if (num) return queueWhatsApp(userId, { to: num, text, name: chat });
+  const s = await load(userId);
+  const today = dayKey();
+  if (s.day !== today) { s.day = today; s.count = 0; }
+  const cap = dailyCap();
+  if (s.count + s.queue.length >= cap) throw new WaError(`That's today's limit of ${cap} WhatsApp messages from your number.`);
+  const job = { id: randomUUID(), to: "", chat, text: text.slice(0, 4000), name: chat, at: new Date().toISOString() };
+  s.queue.push(job);
+  if (!s.device.loggedIn) s.wantOpen = true;
+  await save(userId, s);
+  return { job, online: deviceOnline(s), loggedIn: s.device.loggedIn };
+}
+
 export async function whatsappStatus(userId: string) {
   const s = await load(userId);
   return { online: deviceOnline(s), loggedIn: s.device.loggedIn, needsQr: s.device.needsQr, queued: s.queue.length, sentToday: s.day === dayKey() ? s.count : 0, cap: dailyCap(), sent: s.sent.slice(-10).reverse(), inbox: s.inbox.slice(-20).reverse() };

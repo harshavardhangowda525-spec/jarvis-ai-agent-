@@ -126,7 +126,40 @@ export class WhatsAppWeb {
     this.inbox = this.inbox.slice(-50);
   }
 
+  /** A reply into a chat by its name (an unread chat from the list) — opened in WhatsApp itself, typed, sent. */
+  async sendToChat(job) {
+    const at = new Date().toISOString();
+    const done = (ok, error) => ({ id: job.id, to: job.to || "", chat: job.chat, name: job.name || job.chat, text: job.text, ok, ...(error ? { error } : {}), at });
+    try {
+      const p = this.page;
+      if (!p || !this.loggedIn) return done(false, "WhatsApp Web isn't linked.");
+      const opened = await p.evaluate((name) => {
+        const el = [...document.querySelectorAll('#pane-side span[title]')].find((s) => s.getAttribute("title") === name);
+        if (!el) return false;
+        (el.closest('[role="listitem"], [role="row"]') || el).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+        el.click();
+        return true;
+      }, job.chat).catch(() => false);
+      if (!opened) return done(false, `Couldn't find the chat "${job.chat}" in WhatsApp's list.`);
+      const ready = await p.waitForFunction((name) => {
+        const head = document.querySelector("#main header");
+        return !!document.querySelector('footer div[contenteditable="true"]') && !!head && (head.innerText || "").includes(name);
+      }, job.chat, { timeout: 8000 }).then(() => true).catch(() => false);
+      if (!ready) return done(false, `WhatsApp didn't open "${job.chat}" in time.`);
+      await p.focus(BOX);
+      await p.keyboard.insertText(job.text);
+      await p.waitForTimeout(150);
+      await p.keyboard.press("Enter");
+      await p.waitForTimeout(400);
+      log.info(`[whatsapp] replied in ${job.chat}`);
+      return done(true);
+    } catch (e) {
+      return done(false, String(e.message).split("\n")[0].slice(0, 200));
+    }
+  }
+
   async sendOne(job) {
+    if (job.chat && !job.to) return this.sendToChat(job);
     const at = new Date().toISOString();
     try {
       if (!this.sendPage || this.sendPage.isClosed()) this.sendPage = await this.ctx.newPage();

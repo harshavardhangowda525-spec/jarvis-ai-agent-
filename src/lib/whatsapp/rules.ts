@@ -23,8 +23,8 @@ export function dayKey(d = new Date(), tz = "Asia/Kolkata"): string {
 
 /** A document sent along with the message (the laptop downloads it from JARVIS and attaches it). */
 export interface WaFile { kind: "quotation"; id: string; name: string }
-export interface WaJob { id: string; to: string; text: string; name?: string; at: string; file?: WaFile }
-export interface WaSent { id: string; to: string; name?: string; ok: boolean; error?: string; at: string; text: string; file?: WaFile }
+export interface WaJob { id: string; to: string; text: string; name?: string; at: string; file?: WaFile; chat?: string }
+export interface WaSent { id: string; to: string; chat?: string; name?: string; ok: boolean; error?: string; at: string; text: string; file?: WaFile }
 export interface WaInbox { chat: string; text: string; at: string }
 export interface WaState {
   queue: WaJob[]; sent: WaSent[]; inbox: WaInbox[];
