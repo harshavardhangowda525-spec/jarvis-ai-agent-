@@ -7,9 +7,29 @@ const env = process.env;
 const ref = env.SUPABASE_PROJECT_REF;
 const admin = env.DB_ADMIN_PASSWORD;
 const serverPw = env.INFINITY_SERVER_PASSWORD;
-if (!ref || !admin || !serverPw) { console.log("[setup] DB_ADMIN_PASSWORD / INFINITY_SERVER_PASSWORD not set — skipping database setup"); process.exit(0); }
-
 const regions = ["ap-south-1", "ap-southeast-1", "ap-southeast-2", "ap-northeast-1", "ap-northeast-2", "us-east-1", "us-east-2", "us-west-1", "us-west-2", "eu-central-1", "eu-west-1", "eu-west-2", "eu-west-3", "eu-north-1", "ca-central-1", "sa-east-1"];
+
+// Already set up (tables + infinity_server made elsewhere): just find the pooler with the limited login.
+async function findHost(user, password) {
+  for (const pre of ["aws-0", "aws-1"]) for (const r of regions) {
+    const h = `${pre}-${r}.pooler.supabase.com`;
+    const s = postgres({ host: h, port: 5432, database: "postgres", username: `${user}.${ref}`, password, ssl: "require", max: 1, connect_timeout: 8, prepare: false });
+    try { await s`select 1 from public.leads limit 1`; return { s, h }; } catch { await s.end({ timeout: 1 }).catch(() => {}); }
+  }
+  return null;
+}
+if (ref && serverPw) {
+  const got = await findHost("infinity_server", serverPw);
+  if (got) {
+    fs.writeFileSync("lib/pooler-host.json", JSON.stringify({ host: got.h }));
+    console.log(`[setup] database ready via ${got.h}`);
+    await got.s.end({ timeout: 1 }).catch(() => {});
+    process.exit(0);
+  }
+}
+if (!ref || !serverPw) { console.log("[setup] SUPABASE_PROJECT_REF / INFINITY_SERVER_PASSWORD not set — skipping database setup"); process.exit(0); }
+if (!admin) { console.error("[setup] couldn't reach the database with the server login, and no DB_ADMIN_PASSWORD to set it up"); process.exit(1); }
+
 let sql = null, host = null;
 for (const pre of ["aws-0", "aws-1"]) {
   for (const r of regions) {
