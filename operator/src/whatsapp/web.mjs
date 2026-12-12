@@ -73,8 +73,20 @@ export class WhatsAppWeb {
     const { chromium } = await import("playwright");
     const opts = { headless: false, viewport: null, args: ["--start-minimized", "--disable-blink-features=AutomationControlled"], ignoreDefaultArgs: ["--enable-automation"] };
     let last;
-    for (const channel of ["chrome", "msedge", undefined]) {
-      try { return await chromium.launchPersistentContext(PROFILE, channel ? { ...opts, channel } : opts); } catch (e) { last = e; }
+    // always the SAME browser: the one WhatsApp was linked in (switching Chrome ↔ Edge loses the login)
+    const stick = path.join(PROFILE, "..", "wa-browser.txt");
+    let saved = null; try { saved = fs.readFileSync(stick, "utf8").trim() || null; } catch { /* first run */ }
+    const order = saved ? [saved === "default" ? undefined : saved] : ["chrome", "msedge", undefined];
+    for (let attempt = 0; attempt < (saved ? 3 : 1); attempt++) {
+      for (const channel of order) {
+        try {
+          const ctx = await chromium.launchPersistentContext(PROFILE, channel ? { ...opts, channel } : opts);
+          if (!saved) { try { fs.mkdirSync(PROFILE, { recursive: true }); fs.writeFileSync(stick, channel ?? "default"); } catch { /* fine */ } }
+          return ctx;
+        } catch (e) { last = e; }
+      }
+      // the saved browser didn't start (still closing, an update…): wait and try the same one again
+      if (saved) await new Promise((r) => setTimeout(r, 3000));
     }
     throw new Error(`Couldn't open a browser for WhatsApp (${last?.message?.split("\n")[0]})`);
   }
@@ -105,6 +117,14 @@ export class WhatsAppWeb {
 
   async readState() {
     if (!this.page) { this.loggedIn = false; this.needsQr = false; return; }
+    // WhatsApp opened somewhere else in this browser → take it back here ("Use here"), so nothing is missed
+    await this.page.evaluate(() => {
+      const b = [...document.querySelectorAll('[role="dialog"] button, [role="dialog"] div[role="button"]')].find((x) => /use here/i.test(x.textContent || ""));
+      if (b) { b.click(); return true; }
+      return false;
+    }).then((took) => { if (took) log.info("[whatsapp] WhatsApp was open in another window — took it back here"); }).catch(() => {});
+    // close any extra WhatsApp tabs (only one may be open)
+    for (const extra of this.ctx?.pages().filter((pg) => pg !== this.page && pg.url().startsWith(URL_HOME)) ?? []) await extra.close().catch(() => {});
     const [list, qr] = await Promise.all([this.page.$(CHAT_LIST).catch(() => null), this.page.$(QR).catch(() => null)]);
     const was = this.loggedIn;
     this.loggedIn = !!list; this.needsQr = !list && !!qr;
@@ -162,8 +182,9 @@ export class WhatsAppWeb {
     if (job.chat && !job.to) return this.sendToChat(job);
     const at = new Date().toISOString();
     try {
-      if (!this.sendPage || this.sendPage.isClosed()) this.sendPage = await this.ctx.newPage();
-      const p = this.sendPage;
+      // ONE WhatsApp tab only: a second tab kicks the first one out ("open in another window") and replies get missed
+      if (!this.page || this.page.isClosed()) this.page = this.ctx.pages()[0] ?? (await this.ctx.newPage());
+      const p = this.page;
       const link = `${URL_HOME}send?phone=${job.to}&text=${encodeURIComponent(job.text)}`;
       // fast path: WhatsApp is already loaded → open the chat inside it (no full reload, ~1 s)
       let quick = false;
