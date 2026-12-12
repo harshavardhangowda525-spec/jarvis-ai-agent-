@@ -64,6 +64,11 @@ public static class JvOrb {
   static readonly Random rnd = new Random();
   public static bool On = false;
   public static volatile bool Hidden = false;
+  /** "Jarvis" heard (even mid-word, before the sentence ends): pop up and listen on the very next frame. */
+  public static volatile bool Instant = false;
+  static bool peekFromHidden = false; static DateTime peekUntil = DateTime.MinValue;
+  /** A real wake / command followed: keep it up. */
+  public static void Confirmed() { peekFromHidden = false; }
 
   // the card beside the orb
   static string cMode = "none", cTag = "", cTitle = "", cText = "", cMeta = "";
@@ -124,7 +129,7 @@ public static class JvOrb {
     if (cmd == "orb-off") { OrbWin.Hide(); CardWin.Hide(); return true; }
     // asleep: nothing on screen, but the ears keep listening for "Jarvis, wake up"
     if (cmd == "orb-hide") { Hidden = true; return true; }
-    if (cmd == "orb-show") { Hidden = false; if (!OrbWin.Visible) OrbWin.Show(); return true; }
+    if (cmd == "orb-show") { Hidden = false; Confirmed(); if (!OrbWin.Visible) OrbWin.Show(); return true; }
     if (cmd == "card" && p.Length > 1) { SetCard(string.Join("\t", p, 1, p.Length - 1)); return true; }
 #if SPEECH
     if (cmd == "listen") { Ears.Listen(); return true; }
@@ -166,10 +171,18 @@ public static class JvOrb {
 
   static void Frame() {
     tick++;
+    if (Instant) {
+      Instant = false;
+      if (Hidden) { peekFromHidden = true; peekUntil = DateTime.Now.AddSeconds(5); Hidden = false; }
+      if (!OrbWin.Visible) OrbWin.Show();
+      if (state == "idle" || state == "" || state == "asleep") { state = "listening"; colT = StateColor(state); sizeT = StateSize(state); size = Math.Max(size, sizeT * 0.85); }
+    }
+    // a false alarm from sleep (the TV said something like "Jarvis"): nothing followed in 5 s → back to sleep
+    if (peekFromHidden && DateTime.Now > peekUntil) { peekFromHidden = false; if (state == "listening") { state = "idle"; colT = StateColor(state); sizeT = StateSize(state); Hidden = true; } }
     if (Hidden) { if (OrbWin.Visible) OrbWin.Hide(); if (CardWin.Visible) CardWin.Hide(); return; }
     double t = tick / 30.0;
     col = Mix(col, colT, 0.12);
-    size += (sizeT - size) * 0.15;
+    size += (sizeT - size) * (state == "listening" ? 0.3 : 0.15);
     if (JvVad.Running) micLevel = JvVad.Level;
 #if SPEECH
     else micLevel = Ears.Level;
@@ -663,10 +676,10 @@ public static class Ears {
       eng.LoadGrammar(gOpen); eng.LoadGrammar(gWake); eng.LoadGrammar(gCmd); eng.LoadGrammar(gDict); eng.LoadGrammar(gSummon); eng.LoadGrammar(gOrbCmd);
       eng.SpeechRecognized += OnHeard;
       // react fast: stop waiting long after you finish a word (Windows' defaults add ~1 s)
-      try { eng.EndSilenceTimeout = TimeSpan.FromMilliseconds(350); eng.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(500); eng.BabbleTimeout = TimeSpan.Zero; eng.InitialSilenceTimeout = TimeSpan.Zero; } catch (Exception) { }
+      try { eng.EndSilenceTimeout = TimeSpan.FromMilliseconds(250); eng.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(400); eng.BabbleTimeout = TimeSpan.Zero; eng.InitialSilenceTimeout = TimeSpan.Zero; } catch (Exception) { }
       // the moment "Jarvis" is heard (before the sentence ends) the orb lights up, so you know it caught it
       eng.SpeechHypothesized += delegate (object s2, SpeechHypothesizedEventArgs h) {
-        try { if (!Muted && !MicRec.On && h.Result.Text.ToLowerInvariant().IndexOf("jarvis") >= 0 && (DateTime.Now - lastHint).TotalSeconds > 2) { lastHint = DateTime.Now; JvOverlay.Emit("hint"); } } catch (Exception) { }
+        try { if (!Muted && !MicRec.On && h.Result.Text.ToLowerInvariant().IndexOf("jarvis") >= 0 && (DateTime.Now - lastHint).TotalSeconds > 2) { lastHint = DateTime.Now; JvOrb.Instant = true; JvOverlay.Emit("hint"); } } catch (Exception) { }
       };
       // never stop listening: if Windows ends recognition (mic unplugged, device change, an error), start it again
       eng.RecognizeCompleted += delegate { Resume(); };
@@ -684,6 +697,7 @@ public static class Ears {
   public static void Listen() {
     if (eng == null || MicRec.On) return;
     waiting = false;
+    JvOrb.Instant = true; JvOrb.Confirmed();
     JvOverlay.Emit("wake");
     MicRec.Start(true);
   }
@@ -700,6 +714,7 @@ public static class Ears {
   }
 
   static void Send(RecognitionResult r) {
+    JvOrb.Confirmed();
     string audio = "";
     try { using (MemoryStream ms = new MemoryStream()) { if (r.Audio != null) { r.Audio.WriteToWaveStream(ms); audio = Convert.ToBase64String(ms.ToArray()); } } } catch (Exception) { }
     JvOverlay.Emit("heard\t" + r.Text.Replace("\t", " ").Replace("\n", " ") + "\t" + audio);
