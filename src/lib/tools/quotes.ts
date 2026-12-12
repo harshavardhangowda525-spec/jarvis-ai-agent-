@@ -35,14 +35,18 @@ export const quotationPrepareTool: ToolDefinition<z.infer<typeof prepSchema>> = 
   name: "quotation_prepare",
   agentScope: "jarvis",
   activityLabel: "Preparing the quotation",
-  description: "Make a quotation as a modern, branded PDF for a business: 'prepare a quotation for Bean Story — website and SEO'. Prices come from the user's services in Settings unless the user says a price — never invent one. Adds the business to the CRM if it isn't there. Nothing is sent: offer to WhatsApp it (quotation_whatsapp) or open it.",
+  description: "Make a quotation as a modern, branded PDF for a business: 'prepare a quotation for Bean Story — website and SEO'. Prices come from the user's services in Settings unless the user says a price — never invent one. Adds the business to the CRM if it isn't there. The PDF (with terms & conditions and the signature agreement) prints on screen and downloads to the user's computer automatically. Nothing is sent: offer to WhatsApp it (quotation_whatsapp) and send only after their yes.",
   schema: prepSchema,
   inputSchema: { type: "object", properties: { lead: { type: "string" }, phone: { type: "string" }, items: { type: "array", items: { type: "object", properties: { service: { type: "string" }, price: { type: "number" }, quantity: { type: "number" }, description: { type: "string" } }, required: ["service"] } }, discount: { type: "number" } }, required: ["lead", "items"] },
   async execute(i, ctx) {
     const l = await run(() => leadFor(ctx.userId, i.lead, i.phone));
     const q = await run(() => createQuotation(ctx.userId, l.id, { items: i.items.map((x) => ({ service: x.service, unitPrice: x.price ?? null, quantity: x.quantity, description: x.description })), discount: i.discount }, "voice"));
     return {
-      data: { id: q.id, lead: l.businessName, number: q.number, total: money(q.total, q.currency), status: "ready — not sent", items: q.items.map((x) => `${x.service} ${money(x.amount, q.currency)}`), pdf: `/api/robin/quotations/${q.id}/pdf?inline=1`, whatsappNumber: l.whatsapp || l.phone || null },
+      data: { id: q.id, lead: l.businessName, number: q.number, total: money(q.total, q.currency), status: "ready — not sent", items: q.items.map((x) => `${x.service} ${money(x.amount, q.currency)}`), pdf: `/api/robin/quotations/${q.id}/pdf?inline=1`, whatsappNumber: l.whatsapp || l.phone || null,
+        // for the console's "printing" screen (and the automatic download)
+        print: { id: q.id, number: q.number, business: l.businessName, client: q.clientName ?? null, date: new Date().toISOString(), validUntil: q.validUntil ? new Date(q.validUntil).toISOString() : null,
+          lines: q.items.map((x) => ({ service: x.service, description: x.description ?? null, quantity: x.quantity, amount: money(x.amount, q.currency) })),
+          subtotal: money(q.subtotal, q.currency), discount: q.discount ? money(q.discount, q.currency) : null, tax: q.taxAmount ? money(q.taxAmount, q.currency) : null, total: money(q.total, q.currency) } },
       summary: `Quotation ${q.number} for ${l.businessName}: ${money(q.total, q.currency)}`,
     };
   },

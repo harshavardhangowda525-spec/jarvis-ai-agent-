@@ -202,6 +202,57 @@ export async function quotationPdf(q: QuotePdfInput): Promise<Uint8Array> {
     y -= 10;
   }
 
+  // terms & conditions (standard for every quotation) and the acceptance agreement
+  const co = q.company.companyName || "We";
+  const valid = q.validUntil ? q.validUntil.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "15 days from the date above";
+  const TERMS = [
+    `Validity: this quotation is valid until ${valid}. After that, prices and timelines may change.`,
+    "Scope: only the services and deliverables listed above are included. Anything outside this scope is quoted and billed separately.",
+    "Third-party charges are not included: domain, hosting, paid plugins/themes, app-store fees, SMS/WhatsApp/email API costs, payment-gateway fees, stock media and ad spend are billed at actuals or paid directly by the client.",
+    "Payment: 50% advance to start the work, balance before final handover / go-live, unless agreed otherwise in writing. Work starts only after the advance is received.",
+    "Taxes: GST and other government taxes are extra where applicable, unless shown in the total above.",
+    "Content & approvals: the client provides content (text, images, logos, logins) on time. Delays in content or approvals extend the timeline by the same period.",
+    "Revisions: up to 2 rounds of revisions per deliverable are included. Further changes or new features are billed as a change request.",
+    "Timelines: delivery dates are estimates from the day the advance and all content are received.",
+    "Ownership: full rights to the final deliverables pass to the client once the full payment is received. Third-party assets stay under their own licences.",
+    `Portfolio: ${co === "We" ? "we" : co} may show the finished work in its portfolio unless the client asks otherwise in writing.`,
+    "Maintenance & support: support after handover is limited to fixing defects in delivered work for 15 days; ongoing maintenance is a separate plan.",
+    "Cancellation: the advance is non-refundable once work has started. Work completed up to cancellation is billed pro rata.",
+    "Liability: liability is limited to the amount paid for this quotation. We are not liable for third-party service outages, data loss on client-managed systems or indirect losses.",
+    "Confidentiality: both parties keep each other's business information confidential.",
+    "Disputes are subject to the jurisdiction of the courts where the service provider is registered.",
+  ];
+  ensure(40);
+  text(page, "TERMS & CONDITIONS", M, y, 7.5, bold, ACCENT); y -= 16;
+  TERMS.forEach((t, i) => {
+    const lines = wrap(t, reg, 8.5, W - 2 * M - 16);
+    ensure(lines.length * 11.5 + 4);
+    text(page, `${i + 1}.`, M, y, 8.5, bold, MUTED);
+    for (const l of lines) { text(page, l, M + 16, y, 8.5); y -= 11.5; }
+    y -= 3;
+  });
+  y -= 10;
+  // agreement: signing this quotation makes it the agreement between both parties
+  const agree = `By signing below, the client accepts this quotation (${q.number}), its total of ${fmt(q.total)} and the terms and conditions above, and authorises ${q.company.companyName || "the service provider"} to start the work. This signed quotation serves as the agreement between both parties.`;
+  const al = wrap(agree, reg, 9, W - 2 * M - 28);
+  ensure(al.length * 12 + 150);
+  text(page, "AGREEMENT & ACCEPTANCE", M, y, 7.5, bold, ACCENT); y -= 10;
+  const boxH = al.length * 12 + 20;
+  rounded(page, M, y - boxH, W - 2 * M, boxH, 10, { color: rgb(0.96, 0.97, 0.99), borderColor: LINE, borderWidth: 0.8 });
+  y -= 18;
+  for (const l of al) { text(page, l, M + 14, y, 9); y -= 12; }
+  y -= 70;
+  const colW = (W - 2 * M - 30) / 2;
+  for (const [i, who, name] of [[0, `For ${q.company.companyName || "the service provider"}`, ""], [1, `For ${q.businessName} (client)`, q.clientName || ""]] as [number, string, string][]) {
+    const x = M + i * (colW + 30);
+    text(page, who, x, y + 44, 8, bold, MUTED);
+    page.drawLine({ start: { x, y: y + 14 }, end: { x: x + colW, y: y + 14 }, thickness: 0.8, color: INK });
+    text(page, "Signature", x, y + 2, 7.5, reg, MUTED);
+    text(page, `Name: ${name}`, x, y - 14, 8.5);
+    text(page, "Date:", x, y - 28, 8.5);
+  }
+  y -= 44;
+
   // footer on every page
   const pages = doc.getPages();
   pages.forEach((p, i) => {

@@ -23,6 +23,7 @@ import { SpotifyPlayer } from "./spotify-player";
 import { GeoView } from "@/components/geo/geo-view";
 import { CalendarView } from "@/components/calendar/calendar-view";
 import { SwiggyView, type SwiggyState } from "@/components/swiggy/swiggy-view";
+import { QuoteView, type QuotePrint } from "@/components/quote/quote-view";
 import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
@@ -225,6 +226,8 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   const [swiggy, setSwiggy] = useState<SwiggyState | null>(null);
   const swiggyRef = useRef(swiggy); swiggyRef.current = swiggy;
   const swiggySteps = useRef<string[]>([]);
+  const [quote, setQuote] = useState<QuotePrint | null>(null);
+  const quoteRef = useRef(quote); quoteRef.current = quote;
   const onNavigate = useCallback((path: string) => {
     if (path.startsWith("/dashboard/geo")) {
       const q = new URL(path, "http://x").searchParams.get("q") ?? undefined;
@@ -263,6 +266,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
         return;
       }
       // "back to normal" / "close the map": the map or calendar closes, back to the dashboard
+      if (quoteRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(quotation|quote|window)|go back)\b/i.test(said)) { setQuote(null); return; }
       if (swiggyRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(order|swiggy|bill|window)|go back)\b/i.test(said)) { setSwiggy(null); return; }
       if (overlayRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(map|calendar|window)|exit (the )?(map|calendar)|go back)\b/i.test(said)) { setOverlay(null); return; }
       // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
@@ -347,6 +351,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       if (t.status === "ok") turnTool.current = true;
       else if (!turnFailed.current) { turnFailed.current = true; motion.current?.anomaly(); }
     },
+    onQuote: (p) => { const q = p as QuotePrint; if (q && typeof q.id === "string" && Array.isArray(q.lines)) setQuote(q); },
     onSwiggy: (e) => {
       if (e.phase === "step" && e.step) {
         swiggySteps.current = [...swiggySteps.current, e.step].slice(-12);
@@ -1340,6 +1345,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
 
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
       <SpotifyPlayer armed={voiceStarted} />
+      {quote && <QuoteView key={quote.id} q={quote} onSay={(t) => void agent.send(t)} onClose={() => setQuote(null)} />}
       {swiggy && <SwiggyView state={swiggy} onSay={(t) => void agent.send(t)} onClose={() => { setSwiggy(null); swiggySteps.current = []; }} />}
       {overlay && (
         <Suspense fallback={null}>

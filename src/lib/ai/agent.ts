@@ -50,6 +50,8 @@ export type AgentEvent =
   /** A task started on JARVIS's own cloud PC (Hyperbrowser) — the phone app can watch it live. */
   | { type: "cloud_task"; id: string; liveUrl: string | null }
   /** A Swiggy order in progress — the console shows the steps and the bill (cash on delivery). */
+  /** A quotation just made — the console "prints" it on screen and downloads the PDF. */
+  | { type: "quote"; print: unknown }
   | { type: "swiggy"; phase: "step" | "checkout" | "placed"; step?: string; bill?: unknown }
   /** A Magic Hour render still in progress — the app keeps checking and shows it when done. */
   | { type: "pending_media"; kind: "image" | "video"; projectId: string; label: string; fallback?: { prompt: string; seconds?: number; aspect?: "square" | "portrait" | "landscape" } }
@@ -584,6 +586,7 @@ async function* runOneTool(
     if (data && typeof data.openUrl === "string") {
       yield { type: "open", url: data.openUrl, label: String(data.label ?? "link") };
     }
+    if (tool.name === "quotation_prepare" && data?.print) yield { type: "quote", print: data.print };
     if (tool.name === "swiggy_order" && data) {
       yield data.placed === true ? { type: "swiggy", phase: "placed" } : { type: "swiggy", phase: "checkout", bill: data.bill };
     } else if (tool.name === "swiggy") {

@@ -46,6 +46,8 @@ interface UseAgentOptions {
   onArtifact?: (a: { siteId: string; version: number; url: string; title: string; mode?: "open" | "walk" }) => void;
   /** MIKE pulled up a market's chart. */
   onChart?: (c: { asset: string; timeframe: string; title: string }) => void;
+  /** A quotation was made — show it printing and download the PDF. */
+  onQuote?: (print: unknown) => void;
   /** A Swiggy order step / bill / placed — drives the console's order screen. */
   onSwiggy?: (s: { phase: "step" | "checkout" | "placed"; step?: string; bill?: unknown }) => void;
   /** JARVIS started a task on its cloud PC. */
@@ -69,7 +71,7 @@ const nextId = () => `m${Date.now()}_${idc++}`;
  * and exposes messages, the live-activity feed, and the currently streaming
  * assistant text. Voice and text share this same flow.
  */
-export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onError }: UseAgentOptions = {}) {
+export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onQuote, onError }: UseAgentOptions = {}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [streaming, setStreaming] = useState(false);
@@ -253,6 +255,9 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
                   ),
                 );
                 break;
+              case "quote":
+                onQuote?.(ev.print);
+                break;
               case "swiggy":
                 onSwiggy?.({ phase: ev.phase, step: ev.step, bill: ev.bill });
                 break;
@@ -307,7 +312,7 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
         onTurnEnd?.();
       }
     },
-    [onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onError, pushActivity, setConversation, streaming],
+    [onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onQuote, onError, pushActivity, setConversation, streaming],
   );
 
   return {
