@@ -1,10 +1,11 @@
 import "server-only";
 import { z } from "zod";
 import { access } from "@/lib/integrations/grants";
+import { getDb } from "@/lib/db";
 import { ToolError, type ToolDefinition } from "./types";
 
-const actions = ["current","devices","pause","resume","skip","volume","track","playlist","transfer"] as const;
-const schema=z.object({action:z.enum(actions),query:z.string().trim().min(1).max(200).optional(),
+const actions = ["current","devices","pause","resume","skip","volume","track","playlist","transfer","my_music","save_my_music"] as const;
+const schema=z.object({action:z.enum(actions),query:z.string().trim().min(1).max(200).optional(),songs:z.array(z.string().trim().min(1).max(120)).max(30).optional(),
   device:z.string().trim().min(1).max(100).optional(),volume:z.number().int().min(0).max(100).optional()});
 type Input=z.infer<typeof schema>;
 type Device={id:string|null;name:string;type:string;is_active:boolean;is_restricted:boolean;supports_volume?:boolean;volume_percent?:number};
@@ -73,8 +74,19 @@ async function playlist(call:ReturnType<typeof api>,query?:string) {
   if (matches.length!==1) throw new ToolError("Which saved playlist? Give its exact name. "+list.slice(0,5).map(x=>x.name).join(", "));
   return matches[0].uri;
 }
+/** The user's "play music" list (in order), kept in their integrations. */
+async function myMusic(uid:string):Promise<string[]> {
+  const row=await getDb().integration.findUnique({where:{userId_provider:{userId:uid,provider:"music_list"}},select:{metadata:true}}).catch(()=>null);
+  return ((row?.metadata as {songs?:string[]}|null)?.songs??[]).filter(Boolean);
+}
 async function control(uid:string,i:Input) {
   const act=i.action;
+  if (act==="save_my_music") {
+    if (!i.songs?.length) throw new ToolError("Which songs, in order?");
+    const metadata={songs:i.songs};
+    await getDb().integration.upsert({where:{userId_provider:{userId:uid,provider:"music_list"}},create:{userId:uid,provider:"music_list",status:"connected",metadata},update:{metadata}});
+    return {saved:i.songs};
+  }
   if (act==="volume" && i.volume===undefined) throw new ToolError("Specify a volume from 0 to 100.");
   if (act==="track" && (!i.query || /^(this|that)( song| track)?$/i.test(i.query))) throw new ToolError("Which song or artist?");
   const call=api(uid);
@@ -96,6 +108,15 @@ async function control(uid:string,i:Input) {
     if (!uri) throw new ToolError("No matching track found.");
   }
   if (act==="playlist") uri=await playlist(call,i.query);
+  // "play music": the user's own list, in their order (all queued in one go)
+  let list:string[]=[];
+  if (act==="my_music") {
+    const saved=await myMusic(uid);
+    if (!saved.length) throw new ToolError("You haven't given me your music list yet — tell me the songs in order.");
+    for (const q of saved) { const f=await call("search?type=track&limit=1&q="+encodeURIComponent(q)); const u=f.tracks?.items?.[0]?.uri; if (u) list.push(u); }
+    if (!list.length) throw new ToolError("I couldn't find those songs on Spotify.");
+    uri=list[0];
+  }
   // a device that isn't the active one yet: wake it first (Spotify often answers 503 when told to play on it directly)
   if (!d.is_active && (act==="track" || act==="playlist")) {
     await call("me/player","PUT",{device_ids:[d.id],play:false});
@@ -106,22 +127,22 @@ async function control(uid:string,i:Input) {
   } else if (act==="skip") await call("me/player/next?"+device,"POST");
   else if (act==="volume") await call("me/player/volume?volume_percent="+i.volume+"&"+device,"PUT");
   else if (act==="pause") await call("me/player/pause?"+device,"PUT");
-  else await call("me/player/play?"+device,"PUT",act==="track"?{uris:[uri]}:act==="playlist"?{context_uri:uri}:undefined);
+  else await call("me/player/play?"+device,"PUT",act==="my_music"?{uris:list}:act==="track"?{uris:[uri]}:act==="playlist"?{context_uri:uri}:undefined);
   for (const ms of [150,450,900]) {
     await new Promise(resolve=>setTimeout(resolve,ms));
     const s=await read();
     if (!s?.device || s.device.id!==d.id) continue;
     const verified=act==="pause"?s.is_playing===false:act==="volume"?s.device.volume_percent===i.volume:
       s.is_playing===true && (act==="skip"?!!before?.item?.uri && !!s.item?.uri && s.item.uri!==before.item.uri:
-        act==="track"?s.item?.uri===uri:act==="playlist"?s.context?.uri===uri:true);
+        act==="track"||act==="my_music"?s.item?.uri===uri:act==="playlist"?s.context?.uri===uri:true);
     if (verified) return {verified:true,...title(s)};
   }
   throw new ToolError("Spotify accepted the command but the new playback state is unconfirmed. Check current playback before repeating it.");
 }
 export const spotifyTool:ToolDefinition<Input>={
   name:"spotify",agentScope:"jarvis",activityLabel:"Checking Spotify",schema,
-  description:"Use for music playback. current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command.",
-  inputSchema:{type:"object",properties:{action:{type:"string",enum:[...actions]},query:{type:"string"},device:{type:"string"},volume:{type:"integer",minimum:0,maximum:100}},required:["action"]},
+  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order. save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command.",
+  inputSchema:{type:"object",properties:{action:{type:"string",enum:[...actions]},query:{type:"string"},songs:{type:"array",items:{type:"string"}},device:{type:"string"},volume:{type:"integer",minimum:0,maximum:100}},required:["action"]},
   async execute(input,ctx) {
     const write=!["current","devices"].includes(input.action);
     if (write && busy.has(ctx.userId)) throw new ToolError("A Spotify command is already running.");
