@@ -71,3 +71,10 @@ describe("chat rows with avatar initials and unread labels", () => {
     expect(parseRow("2 unread messages\nA\nAkshay Anna\n4:44 pm\nUser in limit\n2")).toEqual({ chat: "Akshay Anna", text: "User in limit" });
   });
 });
+
+describe("states aren't messages", () => {
+  it("ignores typing / recording", () => {
+    expect(parseRow("Home Minister\n10:29 pm\ntyping…\n1", "Home Minister")).toBeNull();
+    expect(parseRow("Home Minister\n10:29 pm\nrecording audio...\n1", "Home Minister")).toBeNull();
+  });
+});

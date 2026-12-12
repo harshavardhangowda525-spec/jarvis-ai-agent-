@@ -53,6 +53,8 @@ export function parseRow(raw, title) {
   const rest = lines.filter((l) => !/^\d{1,4}$/.test(l)) // unread badge
     .filter((l, i) => !(i === 0 && TIME_RE.test(l)));
   const text = rest.join(" ").replace(/\s+/g, " ").trim();
+  // "typing…" / "recording audio…" are states, not messages
+  if (/^(typing|recording audio|recording video)(…|\.\.\.)?$/i.test(text)) return null;
   return text ? { chat: chat.slice(0, 120), text: text.slice(0, 600) } : null;
 }
 
@@ -170,35 +172,45 @@ export class WhatsAppWeb {
     try {
       const p = this.page;
       if (!p || !this.loggedIn) return done(false, "WhatsApp Web isn't linked.");
-      const opened = await p.evaluate((name) => {
-        const el = [...document.querySelectorAll('#pane-side span[title]')].find((s) => s.getAttribute("title") === name);
-        if (!el) return false;
-        (el.closest('[role="listitem"], [role="row"]') || el).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-        el.click();
-        return true;
-      }, job.chat).catch(() => false);
-      // not in view (scrolled away / archived): find it with WhatsApp's own search box
-      if (!opened) {
-        const box = await p.$('#side div[contenteditable="true"]').catch(() => null);
-        if (box) {
-          await box.click(); await p.keyboard.press("Control+A"); await p.keyboard.press("Backspace");
-          await p.keyboard.insertText(job.chat);
-          const hit = await p.waitForFunction((name) => [...document.querySelectorAll('#pane-side span[title]')].some((x) => x.getAttribute("title") === name), job.chat, { timeout: 5000 }).then(() => true).catch(() => false);
-          if (hit) await p.evaluate((name) => { const el = [...document.querySelectorAll('#pane-side span[title]')].find((x) => x.getAttribute("title") === name); el?.click(); }, job.chat);
-          if (!hit) { await p.keyboard.press("Escape").catch(() => {}); return done(false, `Couldn't find the chat "${job.chat}" in WhatsApp.`); }
-        } else return done(false, `Couldn't find the chat "${job.chat}" in WhatsApp's list.`);
+      const name = job.chat;
+      const sel = `#pane-side span[title=${JSON.stringify(name)}]`;
+      // is the chat open? (its name shows in the conversation header and the message box is there)
+      const isOpen = () => p.evaluate((n) => {
+        if (!document.querySelector('footer div[contenteditable="true"]')) return false;
+        const main = document.querySelector("#main") || document.querySelector('[data-testid="conversation-panel-wrapper"]');
+        if (main && (main.querySelector("header")?.innerText || "").includes(n)) return true;
+        return [...document.querySelectorAll("header span[title], header span[dir='auto']")].some((x) => !x.closest("#pane-side") && !x.closest("#side") && ((x.getAttribute("title") || x.textContent || "").trim() === n));
+      }, name).catch(() => false);
+      const waitOpen = async (ms) => { const end = Date.now() + ms; while (Date.now() < end) { if (await isOpen()) return true; await p.waitForTimeout(250); } return false; };
+      let open = await isOpen();
+      // 1. a real mouse click on the chat in the list
+      if (!open && await p.locator(sel).first().isVisible().catch(() => false)) {
+        await p.locator(sel).first().click({ timeout: 4000 }).catch(() => {});
+        open = await waitOpen(5000);
       }
-      const ready = await p.waitForFunction((name) => {
-        const head = document.querySelector("#main header");
-        return !!document.querySelector('footer div[contenteditable="true"]') && !!head && (head.innerText || "").includes(name);
-      }, job.chat, { timeout: 8000 }).then(() => true).catch(() => false);
-      if (!ready) return done(false, `WhatsApp didn't open "${job.chat}" in time.`);
-      await p.focus(BOX);
+      // 2. WhatsApp's own search box: type the name, open the match
+      if (!open) {
+        const box = p.locator('#side div[contenteditable="true"], div[contenteditable="true"][data-tab="3"]').first();
+        if (await box.isVisible().catch(() => false)) {
+          await box.click({ timeout: 4000 }).catch(() => {});
+          await p.keyboard.press("Control+A"); await p.keyboard.press("Backspace");
+          await p.keyboard.insertText(name);
+          await p.locator(sel).first().waitFor({ state: "visible", timeout: 6000 }).catch(() => {});
+          if (await p.locator(sel).first().isVisible().catch(() => false)) await p.locator(sel).first().click({ timeout: 4000 }).catch(() => {});
+          else await p.keyboard.press("Enter").catch(() => {});
+          open = await waitOpen(6000);
+          if (!open) await p.keyboard.press("Escape").catch(() => {});
+        }
+      }
+      if (!open) return done(false, `Couldn't open the chat "${name}" in WhatsApp.`);
+      await p.locator(BOX).first().click({ timeout: 4000 });
       await p.keyboard.insertText(job.text);
-      await p.waitForTimeout(150);
+      await p.waitForTimeout(200);
       await p.keyboard.press("Enter");
-      await p.waitForTimeout(400);
-      log.info(`[whatsapp] replied in ${job.chat}`);
+      // sent = the box is empty again
+      const cleared = await p.waitForFunction(() => !((document.querySelector('footer div[contenteditable="true"]')?.textContent || "").trim()), null, { timeout: 5000 }).then(() => true).catch(() => false);
+      if (!cleared) return done(false, "WhatsApp didn't take the message (still in the box).");
+      log.info(`[whatsapp] replied in ${name}`);
       return done(true);
     } catch (e) {
       return done(false, String(e.message).split("\n")[0].slice(0, 200));
