@@ -167,7 +167,7 @@ export function GeoView() {
 
   return (
     <div className="geo-root">
-      <style>{CSS}</style>
+      <style dangerouslySetInnerHTML={{ __html: CSS }} />
       <div ref={box} className="geo-map" />
       <div className="geo-grid" /><div className="geo-fx" />
       <div className={`geo-sweep${scan ? " on" : ""}`} />
@@ -217,19 +217,19 @@ export function GeoView() {
 
 const CSS = `
 .geo-root{position:fixed;inset:0;z-index:60;background:#01060b;color:#d8f6ff;font-family:Rajdhani,ui-sans-serif,system-ui,sans-serif;overflow:hidden;--c:#38e8ff;--c2:#7cf7ff;--warm:#ffb547;--line:rgba(56,232,255,.35)}
-.geo-map{position:absolute;inset:0}
+.geo-map{position:absolute;inset:0;z-index:0;isolation:isolate}
 .geo-root .maplibregl-ctrl-attrib{background:rgba(0,0,0,.45)!important;color:#7aa;font-size:9px}.geo-root .maplibregl-ctrl-attrib a{color:#7aa}
 .geo-fx{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 45%,rgba(0,8,14,.75) 100%),repeating-linear-gradient(0deg,rgba(56,232,255,.035) 0 1px,transparent 1px 3px)}
 .geo-grid{position:absolute;inset:0;pointer-events:none;opacity:.18;background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);background-size:80px 80px;-webkit-mask-image:radial-gradient(ellipse at center,transparent 30%,#000 90%);mask-image:radial-gradient(ellipse at center,transparent 30%,#000 90%)}
 .geo-c{position:absolute;width:46px;height:46px;border:2px solid var(--c);opacity:.7;pointer-events:none}
 .geo-c.tl{top:14px;left:14px;border-right:0;border-bottom:0}.geo-c.tr{top:14px;right:14px;border-left:0;border-bottom:0}.geo-c.bl{bottom:14px;left:14px;border-right:0;border-top:0}.geo-c.br{bottom:14px;right:14px;border-left:0;border-top:0}
-.geo-glass{background:rgba(8,22,34,.55);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);border:1px solid var(--line);border-radius:14px;box-shadow:0 0 30px rgba(56,232,255,.12),inset 0 0 22px rgba(56,232,255,.06)}
-.geo-title{position:absolute;top:26px;left:72px;font-family:Orbitron,ui-monospace,monospace;letter-spacing:.22em;font-size:13px;color:var(--c);text-shadow:0 0 12px var(--c);pointer-events:none}
+.geo-glass{z-index:5;background:rgba(8,22,34,.55);backdrop-filter:blur(14px) saturate(140%);-webkit-backdrop-filter:blur(14px) saturate(140%);border:1px solid var(--line);border-radius:14px;box-shadow:0 0 30px rgba(56,232,255,.12),inset 0 0 22px rgba(56,232,255,.06)}
+.geo-title{position:absolute;z-index:5;top:26px;left:72px;font-family:Orbitron,ui-monospace,monospace;letter-spacing:.22em;font-size:13px;color:var(--c);text-shadow:0 0 12px var(--c);pointer-events:none}
 .geo-title b{display:block;font-size:22px;color:#fff;letter-spacing:.12em;margin-top:4px}
-.geo-status{position:absolute;top:28px;right:72px;font-family:Orbitron,ui-monospace,monospace;font-size:11px;letter-spacing:.18em;color:var(--c2)}
+.geo-status{position:absolute;z-index:5;top:28px;right:72px;font-family:Orbitron,ui-monospace,monospace;font-size:11px;letter-spacing:.18em;color:var(--c2)}
 .geo-status .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c);margin-right:8px;animation:geoBlink 1.1s infinite}
 @keyframes geoBlink{50%{opacity:.25}}
-.geo-back{position:absolute;top:56px;right:72px;background:transparent;border:1px solid var(--line);color:var(--c2);font-family:Orbitron,monospace;font-size:10px;letter-spacing:.16em;padding:6px 10px;border-radius:8px;cursor:pointer}
+.geo-back{position:absolute;z-index:6;top:56px;right:72px;background:transparent;border:1px solid var(--line);color:var(--c2);font-family:Orbitron,monospace;font-size:10px;letter-spacing:.16em;padding:6px 10px;border-radius:8px;cursor:pointer}
 .geo-list{position:absolute;left:26px;top:110px;width:340px;max-height:calc(100vh - 260px);overflow:auto;padding:14px;opacity:0;transform:translateX(-30px);transition:all .8s cubic-bezier(.2,.8,.2,1);pointer-events:none}
 .geo-list.on{opacity:1;transform:none;pointer-events:auto}
 .geo-list h3{margin:0 0 10px;font-family:Orbitron,monospace;font-size:11px;letter-spacing:.2em;color:var(--c);font-weight:500}

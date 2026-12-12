@@ -37,7 +37,22 @@ const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 8000) : "");
 
 export type DraftAsk = { client: string; title: string; projectType?: ProjectType; brief: string; items?: ItemAsk[]; total?: number | null; validDays?: number };
 
-/** Write a proposal into the portal as a draft. Returns its number, total and the portal link. */
+/** What the proposal would contain (client, priced items, total) — nothing is written. Shown to you for a yes first. */
+export async function previewPortalProposal(ask: DraftAsk) {
+  const [clients, services] = await Promise.all([
+    asAdmin((tx) => tx<Client[]>`select id, business_name, owner_name, email, phone, business_category from client_profiles where archived_at is null and not is_sample order by updated_at desc limit 200`),
+    portalPriceList(),
+  ]);
+  const client = pickClient(ask.client, clients);
+  if (!client) throw new PortalError(`I couldn't find "${ask.client}" among your portal clients.${clients.length ? ` Clients: ${clients.slice(0, 10).map((c) => c.business_name).join(", ")}.` : ""} Add them in the portal first.`);
+  if (Array.isArray(client)) throw new PortalError(`Which client — ${client.map((c) => c.business_name).join(", ")}?`);
+  const priced = buildItems(ask.items ?? [], services, ask.total ?? null, ask.title);
+  if (!priced.items.length) throw new PortalError(priced.problem ?? "Tell me the price, or which services from your price list to include — I won't invent prices.");
+  const total = priced.items.reduce((sum, i) => sum + i.amount, 0);
+  return { client: client.business_name, title: ask.title, items: priced.items, total, milestones: milestonesFor(total), notes: priced.notes };
+}
+
+/** Write a proposal into the portal as a draft — only after you approved the preview. Returns its number and total. */
 export async function draftPortalProposal(userId: string, ask: DraftAsk) {
   const [clients, services] = await Promise.all([
     asAdmin((tx) => tx<Client[]>`select id, business_name, owner_name, email, phone, business_category from client_profiles where archived_at is null and not is_sample order by updated_at desc limit 200`),

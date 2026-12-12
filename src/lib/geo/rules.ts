@@ -17,19 +17,19 @@ export type GeoState = {
 };
 
 /** What the user asked for → a label and the place categories to search (Geoapify names + OSM tags). */
-const KINDS: { re: RegExp; label: string; geoapify: string; osm: [string, string][] }[] = [
-  { re: /caf[eé]|coffee|tea\b|chai/i, label: "cafés", geoapify: "catering.cafe", osm: [["amenity", "cafe"]] },
-  { re: /restaurant|food|eat|dinner|lunch|biryani|dhaba|meal/i, label: "restaurants", geoapify: "catering.restaurant,catering.fast_food", osm: [["amenity", "restaurant"], ["amenity", "fast_food"]] },
-  { re: /bakery|cake|pastry/i, label: "bakeries", geoapify: "commercial.food_and_drink.bakery", osm: [["shop", "bakery"]] },
-  { re: /\bbar\b|\bpub\b|brewery|beer/i, label: "bars", geoapify: "catering.bar,catering.pub", osm: [["amenity", "bar"], ["amenity", "pub"]] },
-  { re: /gym|fitness/i, label: "gyms", geoapify: "sport.fitness", osm: [["leisure", "fitness_centre"]] },
-  { re: /pharmac|chemist|medical store/i, label: "pharmacies", geoapify: "healthcare.pharmacy", osm: [["amenity", "pharmacy"]] },
-  { re: /hospital|clinic|doctor/i, label: "hospitals & clinics", geoapify: "healthcare.hospital,healthcare.clinic_or_praxis", osm: [["amenity", "hospital"], ["amenity", "clinic"]] },
-  { re: /atm|bank/i, label: "ATMs & banks", geoapify: "service.financial.atm,service.financial.bank", osm: [["amenity", "atm"], ["amenity", "bank"]] },
-  { re: /petrol|fuel|gas station/i, label: "petrol pumps", geoapify: "service.vehicle.fuel", osm: [["amenity", "fuel"]] },
-  { re: /supermarket|grocer|kirana|store/i, label: "stores", geoapify: "commercial.supermarket,commercial.convenience", osm: [["shop", "supermarket"], ["shop", "convenience"]] },
+const KINDS: { re: RegExp; label: string; geoapify: string; osm: [string, string][]; word?: string }[] = [
+  { re: /caf[eé]|coffee|tea\b|chai/i, label: "cafés", geoapify: "catering.cafe", osm: [["amenity", "cafe"]], word: "cafe" },
+  { re: /restaurant|food|eat|dinner|lunch|biryani|dhaba|meal/i, label: "restaurants", geoapify: "catering.restaurant,catering.fast_food", osm: [["amenity", "restaurant"], ["amenity", "fast_food"]], word: "restaurant" },
+  { re: /bakery|cake|pastry/i, label: "bakeries", geoapify: "commercial.food_and_drink.bakery", osm: [["shop", "bakery"]], word: "bakery" },
+  { re: /\bbar\b|\bpub\b|brewery|beer/i, label: "bars", geoapify: "catering.bar,catering.pub", osm: [["amenity", "bar"], ["amenity", "pub"]], word: "bar" },
+  { re: /gym|fitness/i, label: "gyms", geoapify: "sport.fitness", osm: [["leisure", "fitness_centre"]], word: "gym" },
+  { re: /pharmac|chemist|medical store/i, label: "pharmacies", geoapify: "healthcare.pharmacy", osm: [["amenity", "pharmacy"]], word: "pharmacy" },
+  { re: /hospital|clinic|doctor/i, label: "hospitals & clinics", geoapify: "healthcare.hospital,healthcare.clinic_or_praxis", osm: [["amenity", "hospital"], ["amenity", "clinic"]], word: "hospital" },
+  { re: /atm|bank/i, label: "ATMs & banks", geoapify: "service.financial.atm,service.financial.bank", osm: [["amenity", "atm"], ["amenity", "bank"]], word: "atm" },
+  { re: /petrol|fuel|gas station/i, label: "petrol pumps", geoapify: "service.vehicle.fuel", osm: [["amenity", "fuel"]], word: "fuel" },
+  { re: /supermarket|grocer|kirana|store/i, label: "stores", geoapify: "commercial.supermarket,commercial.convenience", osm: [["shop", "supermarket"], ["shop", "convenience"]], word: "supermarket" },
 ];
-export function kindOf(q: string): { label: string; geoapify: string; osm: [string, string][] } {
+export function kindOf(q: string): { label: string; geoapify: string; osm: [string, string][]; word?: string } {
   const k = KINDS.find((x) => x.re.test(q));
   return k ?? KINDS[0];
 }

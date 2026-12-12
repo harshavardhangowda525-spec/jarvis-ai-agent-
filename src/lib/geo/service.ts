@@ -21,6 +21,7 @@ const OVERPASS = ["https://overpass-api.de/api/interpreter", "https://overpass.k
 async function getJson<T>(url: string, init: RequestInit = {}, ms = 15_000): Promise<T> {
   const r = await fetch(url, { ...init, headers: { ...UA, ...(init.headers ?? {}) }, signal: AbortSignal.timeout(ms) });
   if (!r.ok) throw new GeoError(`${new URL(url).hostname} answered ${r.status}`);
+  if (!/json/i.test(r.headers.get("content-type") ?? "")) throw new GeoError(`${new URL(url).hostname} is having trouble right now`);
   return (await r.json()) as T;
 }
 
@@ -80,6 +81,17 @@ async function fromOsm(here: Here, tags: [string, string][], radius: number): Pr
   }).filter(Boolean) as Omit<Place, "km">[];
 }
 
+type NomRow = { place_id: number; name?: string; display_name?: string; lat: string; lon: string; type?: string; extratags?: Record<string, string> | null };
+async function fromNominatim(here: Here, word: string, radius: number): Promise<Omit<Place, "km">[]> {
+  const d = radius / 111_000;
+  const u = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(word)}&format=jsonv2&limit=30&bounded=1&extratags=1&viewbox=${here.lng - d},${here.lat + d},${here.lng + d},${here.lat - d}`;
+  const rows = await getJson<NomRow[]>(u, {}, 15_000);
+  return rows.filter((r) => r.name).map((r) => ({
+    id: `nom/${r.place_id}`, name: r.name!, kind: r.type ?? word, address: r.display_name?.split(",").slice(1, 4).join(",").trim() || null,
+    lat: +r.lat, lng: +r.lon, phone: r.extratags?.phone ?? r.extratags?.["contact:phone"] ?? null, website: r.extratags?.website ?? null, hours: r.extratags?.opening_hours ?? null,
+  }));
+}
+
 /** Road distance + time from you to each place (one call per mode). Missing → null, never guessed. */
 async function roadTimes(here: Here, places: Place[], base: string, profile: string): Promise<({ km: number; min: number } | null)[]> {
   if (!places.length) return [];
@@ -103,7 +115,9 @@ export async function findNearby(userId: string, query: string): Promise<GeoStat
   let error: string | null = null;
   for (const radius of [2500, 6000]) {
     try {
-      found = env.geoapifyApiKey ? await fromGeoapify(here, k.geoapify, radius).catch(() => fromOsm(here, k.osm, radius)) : await fromOsm(here, k.osm, radius);
+      // Geoapify (your key) → OpenStreetMap search servers → Nominatim: one being down mustn't break it
+      const osm = () => fromOsm(here, k.osm, radius).catch(() => fromNominatim(here, k.word ?? query, radius));
+      found = env.geoapifyApiKey ? await fromGeoapify(here, k.geoapify, radius).catch(osm) : await osm();
     } catch (e) { error = (e as Error).message; }
     if (found.length >= 3) break;
   }
@@ -114,6 +128,8 @@ export async function findNearby(userId: string, query: string): Promise<GeoStat
     .sort((a, b) => a.km - b.km).slice(0, 6);
   const [car, foot] = await Promise.all([roadTimes(here, places, CAR, "driving"), roadTimes(here, places, FOOT, "foot")]);
   places.forEach((p, i) => { p.drive = car[i]; p.walk = foot[i]; });
+  // closest by road when we know it (that's what the list shows), else straight line
+  places.sort((a, b) => (a.drive?.km ?? a.km) - (b.drive?.km ?? b.km));
   return save(userId, { query, label: k.label, here, places, pick: null, route: null, at: new Date().toISOString(), error: places.length ? null : error ?? "Nothing found nearby." });
 }
 

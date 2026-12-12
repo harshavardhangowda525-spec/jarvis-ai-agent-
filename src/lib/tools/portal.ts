@@ -76,20 +76,30 @@ const proposalSchema = z.object({
   brief: z.string().min(5).max(4000).describe("Everything the user said about what the client needs."),
   items: z.array(itemSchema).max(30).optional().describe("Services to include — names from the price list (portal_price_list), with a price only if the user gave one."),
   total: z.number().positive().max(10_000_000).optional().describe("A total price the USER stated (used as one package line if no items)."),
+  approved: z.boolean().optional().describe("true ONLY after you showed the user this proposal's preview (client, items, total) and they said yes. Omit/false → returns the preview, writes nothing."),
 });
 export const portalProposalDraftTool: ToolDefinition<z.infer<typeof proposalSchema>> = {
   name: "portal_proposal_draft",
   description:
-    "Write a full proposal for a client INTO the Client Portal as a DRAFT: 'make a proposal for Muscle House for a website with online ordering', 'prepare a proposal for Ravi's café at 25k'. " +
-    "Prices come only from the user's portal price list or a price the user said — never invent one; if neither, ask. The draft is NOT sent and the client can't see it: tell the user the number and total and that they review and send it in the portal (Proposals). Read back any notes it returns.",
+    "Write a full proposal for a client INTO the Client Portal: 'make a proposal for Muscle House for a website with online ordering', 'prepare a proposal for Ravi's café at 25k'. " +
+    "Two steps, ALWAYS: 1) call without approved → it returns a preview (client, line items, total, payment schedule) and writes nothing; read it to the user and ask for a yes. 2) only after they say yes, call again with the same details and approved=true → it's written into the portal as a draft (not sent; the client can't see drafts). " +
+    "Prices come only from the user's portal price list or a price the user said — never invent one; if neither, ask. Read back any notes it returns.",
   schema: proposalSchema,
   inputSchema: { type: "object", properties: { client: { type: "string" }, title: { type: "string" }, project_type: { type: "string", enum: ["website", "android_app", "ios_app", "cross_platform_app", "website_app", "custom_software"] }, brief: { type: "string" }, items: { type: "array", items: { type: "object", properties: { service: { type: "string" }, quantity: { type: "number" }, price: { type: "number" } }, required: ["service"] } }, total: { type: "number" } }, required: ["client", "title", "brief"] },
   agentScope: "jarvis",
   activityLabel: "Drafting a proposal in the portal",
   async execute(i, ctx) {
-    const { draftPortalProposal } = await import("@/lib/portal/proposals");
+    const { draftPortalProposal, previewPortalProposal } = await import("@/lib/portal/proposals");
     const { inr } = await import("@/lib/portal/service");
-    const r = await guard(() => draftPortalProposal(ctx.userId, { client: i.client, title: i.title, projectType: i.project_type, brief: i.brief, items: i.items?.map((x) => ({ service: x.service, quantity: x.quantity, price: x.price })), total: i.total }));
+    const ask = { client: i.client, title: i.title, projectType: i.project_type, brief: i.brief, items: i.items?.map((x) => ({ service: x.service, quantity: x.quantity, price: x.price })), total: i.total };
+    if (!i.approved) {
+      const p = await guard(() => previewPortalProposal(ask));
+      return {
+        data: { needs_approval: true, client: p.client, title: p.title, items: p.items.map((x) => `${x.name}${x.quantity > 1 ? ` × ${x.quantity}` : ""} — ${inr(x.amount)}${x.source === "price_list" ? " (price list)" : ""}`), total: inr(p.total), payments: p.milestones.map((m) => `${m.label} ${m.value}% — ${inr(m.amount)}`), notes: p.notes, next: "Nothing written yet. Read this to the user and ask: shall I put this proposal in the portal? Only on a yes, call again with approved=true." },
+        summary: `Proposal for ${p.client}: ${inr(p.total)} — waiting for your yes.`,
+      };
+    }
+    const r = await guard(() => draftPortalProposal(ctx.userId, ask));
     return {
       data: { number: r.number, client: r.client, total: inr(r.total), items: r.items.map((x) => `${x.name} — ${inr(x.amount)}${x.source === "price_list" ? " (price list)" : ""}`), valid_until: r.validUntil, notes: r.notes, status: r.status },
       summary: `Draft proposal ${r.number} for ${r.client}: ${inr(r.total)} — not sent yet.`,
