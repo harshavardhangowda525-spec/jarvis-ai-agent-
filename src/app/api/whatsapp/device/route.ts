@@ -16,6 +16,12 @@ const Body = z.object({
 export async function POST(req: Request) {
   try {
     const user = await callerUser(req);
-    return ok(await deviceCheckIn(user.id, Body.parse(await req.json())));
+    const body = Body.parse(await req.json());
+    const r = await deviceCheckIn(user.id, body);
+    // a new message just came in → start drafting its reply right now (not when the orb next asks)
+    if (body.inbox?.length && process.env.ORB_REPLIES !== "off") {
+      void import("@/lib/replies/service").then((m) => m.refreshDesk(user.id)).catch((e) => console.warn("[replies] drafting:", (e as Error).message));
+    }
+    return ok(r);
   } catch (e) { return handleError(e); }
 }

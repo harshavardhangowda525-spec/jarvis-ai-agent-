@@ -56,8 +56,15 @@ async function deliver(userId: string, kind: Draft["kind"], target: string, text
   return undefined;
 }
 
-/** Pick up new messages and draft replies (at most 3 per call, so it stays quick). */
-export async function refreshDesk(userId: string) {
+/** Pick up new messages and draft replies — one run at a time, so nothing is ever answered twice. */
+export async function refreshDesk(userId: string): Promise<Awaited<ReturnType<typeof refreshOnce>>> {
+  const g = globalThis as unknown as { __deskRun?: Promise<unknown> };
+  const run = (g.__deskRun ?? Promise.resolve()).catch(() => {}).then(() => refreshOnce(userId));
+  g.__deskRun = run;
+  return run;
+}
+
+async function refreshOnce(userId: string) {
   const d = await load(userId);
   const fresh: { key: string; kind: Draft["kind"]; who: string; where: string; target: string; text: string }[] = [];
   const wa = await whatsappStatus(userId).catch(() => null);
