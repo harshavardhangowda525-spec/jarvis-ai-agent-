@@ -70,8 +70,10 @@ export async function asAdmin<T>(fn: (tx: Tx, a: Admin) => Promise<T>): Promise<
   };
   try { return await run(); } catch (e) {
     // a dropped / cold connection (Neon waking up) is retried once — the transaction rolled back, so it's safe
-    if (!/ECONNRESET|CONNECTION_ENDED|CONNECTION_CLOSED|terminating connection|Connection terminated|ETIMEDOUT|EPIPE|socket hang up/i.test(String((e as Error)?.message ?? e))) throw e;
-    await new Promise((r) => setTimeout(r, 800));
+    if (!/ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|getaddrinfo|CONNECT_TIMEOUT|CONNECTION_ENDED|CONNECTION_CLOSED|CONNECTION_DESTROYED|terminating connection|Connection terminated|ETIMEDOUT|timeout|EPIPE|socket hang up/i.test(`${(e as { code?: string })?.code ?? ""} ${String((e as Error)?.message ?? e)}`)) throw e;
+    console.warn("[portal] connection problem, retrying once:", (e as Error)?.message ?? e);
+    await _resetPortal().catch(() => {});
+    await new Promise((r) => setTimeout(r, 1200));
     return run();
   }
 }

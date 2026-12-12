@@ -68,8 +68,11 @@ export const quotationPrepareTool: ToolDefinition<z.infer<typeof prepSchema>> = 
   inputSchema: { type: "object", properties: { lead: { type: "string" }, phone: { type: "string" }, items: { type: "array", items: { type: "object", properties: { service: { type: "string" }, price: { type: "number" }, quantity: { type: "number" }, description: { type: "string" } }, required: ["service"] } }, discount: { type: "number" } }, required: ["lead", "items"] },
   async execute(i, ctx) {
     const l = await run(() => leadFor(ctx.userId, i.lead, i.phone));
-    const q = await run(() => createQuotation(ctx.userId, l.id, { items: i.items.map((x) => ({ service: x.service, unitPrice: x.price ?? null, quantity: x.quantity, description: x.description })), discount: i.discount }, "voice"));
-    const portal = await toPortal(ctx.userId, l.businessName, q);
+    // the same quotation asked for again within 15 minutes (a retry) is reused, never duplicated
+    const recent = await getDb().robinQuotation.findFirst({ where: { userId: ctx.userId, leadId: l.id, createdAt: { gte: new Date(Date.now() - 15 * 60_000) } }, orderBy: { createdAt: "desc" }, include: { items: { orderBy: { position: "asc" } } } });
+    const same = (r: NonNullable<typeof recent>) => r.items.length === i.items.length && i.items.every((x, n) => x.price == null || (Math.abs(r.items[n].unitPrice - x.price) < 0.01 && Math.abs(r.items[n].quantity - (x.quantity ?? 1)) < 0.01)) && Math.abs(r.discount - (i.discount ?? 0)) < 0.01;
+    const q = recent && same(recent) ? recent : await run(() => createQuotation(ctx.userId, l.id, { items: i.items.map((x) => ({ service: x.service, unitPrice: x.price ?? null, quantity: x.quantity, description: x.description })), discount: i.discount }, "voice"));
+    const portal = q === recent ? { drafted: false, note: "Same quotation as a few minutes ago — reused it (the portal proposal was handled then)." } : await toPortal(ctx.userId, l.businessName, q);
     return {
       data: { id: q.id, lead: l.businessName, number: q.number, total: money(q.total, q.currency), status: "ready — not sent", items: q.items.map((x) => `${x.service} ${money(x.amount, q.currency)}`), pdf: `/api/robin/quotations/${q.id}/pdf?inline=1`, whatsappNumber: l.whatsapp || l.phone || null,
         portal,

@@ -44,7 +44,7 @@ export async function previewPortalProposal(ask: DraftAsk) {
     portalPriceList(),
   ]);
   const client = pickClient(ask.client, clients);
-  if (!client) throw new PortalError(`I couldn't find "${ask.client}" among your portal clients.${clients.length ? ` Clients: ${clients.slice(0, 10).map((c) => c.business_name).join(", ")}.` : ""} Add them in the portal first.`);
+  if (!client) throw new PortalError(`I couldn't find "${ask.client}" among your portal clients.${clients.length ? ` Clients: ${clients.slice(0, 10).map((c) => c.business_name).join(", ")}.` : ""} They're not a client in your portal yet — add them in the portal (it needs their email), then I'll put the proposal in.`);
   if (Array.isArray(client)) throw new PortalError(`Which client — ${client.map((c) => c.business_name).join(", ")}?`);
   const priced = buildItems(ask.items ?? [], services, ask.total ?? null, ask.title);
   if (!priced.items.length) throw new PortalError(priced.problem ?? "Tell me the price, or which services from your price list to include — I won't invent prices.");
@@ -59,7 +59,7 @@ export async function draftPortalProposal(userId: string, ask: DraftAsk) {
     portalPriceList(),
   ]);
   const client = pickClient(ask.client, clients);
-  if (!client) throw new PortalError(`I couldn't find "${ask.client}" among your portal clients.${clients.length ? ` Clients: ${clients.slice(0, 10).map((c) => c.business_name).join(", ")}.` : ""} Add them in the portal first.`);
+  if (!client) throw new PortalError(`I couldn't find "${ask.client}" among your portal clients.${clients.length ? ` Clients: ${clients.slice(0, 10).map((c) => c.business_name).join(", ")}.` : ""} They're not a client in your portal yet — add them in the portal (it needs their email), then I'll put the proposal in.`);
   if (Array.isArray(client)) throw new PortalError(`Which client — ${client.map((c) => c.business_name).join(", ")}?`);
   const priced = buildItems(ask.items ?? [], services, ask.total ?? null, ask.title);
   if (!priced.items.length) throw new PortalError(priced.problem ?? "Tell me the price, or which services from your price list to include — I won't invent prices.");

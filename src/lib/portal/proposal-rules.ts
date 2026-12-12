@@ -28,7 +28,9 @@ export function pickClient<T extends { business_name: string; owner_name: string
   const score = (c: T) => Math.max(...[c.business_name, c.owner_name].map((s) => { const sw = words(s); return sw.length ? qw.filter((t) => sw.includes(t)).length / Math.max(qw.length, sw.length) : 0; }));
   const ranked = list.map((c) => ({ c, r: score(c) })).filter((x) => x.r > 0).sort((a, b) => b.r - a.r);
   if (ranked.length && ranked[0].r >= 0.6 && ranked[0].r - (ranked[1]?.r ?? 0) >= 0.2) return ranked[0].c;
-  return hits.length ? hits.slice(0, 5) : ranked.length ? ranked.slice(0, 5).map((x) => x.c) : null;
+  // only real candidates are offered; a weak overlap (one shared word) means they're simply not in the portal
+  const real = ranked.filter((x) => x.r >= 0.5);
+  return hits.length ? hits.slice(0, 5) : real.length ? real.slice(0, 5).map((x) => x.c) : null;
 }
 
 /** A requested service → the closest one on the price list (by shared words). */
