@@ -267,10 +267,16 @@ export class CornerOrb {
       }
       if (typeof r.openUrl === "string" && /^https?:\/\//.test(r.openUrl)) { try { (this.openImpl ?? openApp)(r.openUrl); } catch (e) { log.warn(`[orb] couldn't open ${r.openUrl}: ${e.message}`); } }
       const did = (r.did ?? []).slice(0, 4).map((t) => ({ t: subtitle(t, 70), s: "done" }));
+      // you already asked for something else ("Jarvis, …" mid-way): skip reading this one out, go to yours
+      if (this.queued) return;
       await this.say(r.reply || "Done.", did, r.popup);
     } catch (e) {
       await this.say(`Sorry, I couldn't do that: ${String(e.message || e).slice(0, 140)}`);
-    } finally { this.busy = false; }
+    } finally {
+      this.busy = false;
+      // a "Jarvis …" said while this one was running goes next
+      if (this.queued) { const q = this.queued; this.queued = null; setTimeout(() => { void this.heard(q, ""); }, 0); }
+    }
   }
 
   /** Speak (JARVIS's voice from the server, played on the laptop) with the subtitle beside the orb. */
@@ -434,7 +440,8 @@ export class CornerOrb {
   /** Hands-free (no Windows speech pack): one thing said near the laptop, read by JARVIS's speech-to-text. */
   async vad(b64) {
     if (this.enrolling) return this.enrollClip(b64);
-    if (!b64 || this.busy || this.recording || (this.vadBusy ?? 0) >= 2) return;
+    // busy (thinking / talking) no longer means deaf: "Jarvis …" still gets through (barge-in, below)
+    if (!b64 || this.recording || (this.vadBusy ?? 0) >= 3) return;
     this.vadBusy = (this.vadBusy ?? 0) + 1;
     try {
       const r = await this.sttFull(b64, true).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; });
@@ -442,13 +449,23 @@ export class CornerOrb {
       if (!said) return;
       const wake = wakeText(said);
       // once it knows your voice, only you can give it commands (the TV / people around you can't)
-      if ((wake || this.expectUntil > Date.now()) && r.me === false) {
+      // a near miss on your voiceprint still counts when you clearly said "Jarvis" (colds, mics, distance)
+      if ((wake || this.expectUntil > Date.now()) && r.me === false && !(wake && r.near)) {
         log.info(`[orb] heard: "${subtitle(said, 120)}" — not your voice (${r.score}), ignored`);
         if (!this.asleep && this.env.ORB_AMBIENT !== "off" && !wake) this.hear(said);
         return;
       }
       // what it heard, so you can see why it did / didn't react (ORB_LOG_HEARD=off hides it)
       if (this.env.ORB_LOG_HEARD !== "off") log.info(`[orb] heard: "${subtitle(said, 120)}"${wake ? " → for me" : ""}`);
+      // busy with the last thing: "Jarvis" stops the talking and the new command runs right after
+      if (this.busy) {
+        if (!wake) return;
+        this.cancelVoice();
+        const next = command(wake);
+        if (next) { this.queued = wake; this.set("listening", { mode: "listening", tag: "MIC", text: subtitle(next), wave: "1" }); }
+        else { this.expectUntil = Date.now() + 10_000; this.set("listening", { mode: "listening", tag: "MIC", text: "Yes boss? I'm listening…", wave: "1" }); }
+        return;
+      }
       // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
       if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now())) return; this.expectUntil = 0; return this.heard(said, ""); }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
@@ -535,7 +552,7 @@ export class CornerOrb {
     const r = await this.go(l, "/api/voice/stt", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, body: form, signal: AbortSignal.timeout(60_000) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j?.ok) return null;
-    return { text: String(j.data?.text || "").trim(), me: typeof j.data?.me === "boolean" ? j.data.me : null, score: j.data?.score ?? null };
+    return { text: String(j.data?.text || "").trim(), me: typeof j.data?.me === "boolean" ? j.data.me : null, score: j.data?.score ?? null, near: j.data?.near === true };
   }
 
   /** "Jarvis, learn my voice": the next 4 things you say become your voiceprint (kept on this laptop). */

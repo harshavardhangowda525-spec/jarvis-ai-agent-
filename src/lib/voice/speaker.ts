@@ -73,11 +73,12 @@ export async function learnVoice(clips: Float32Array[]): Promise<VoicePrint> {
 }
 
 /** Is this you? null = no voiceprint yet (everyone counts until you teach it). */
-export async function isMe(pcm: Float32Array): Promise<{ me: boolean; score: number } | null> {
+export async function isMe(pcm: Float32Array): Promise<{ me: boolean; score: number; near: boolean } | null> {
   const p = voicePrint();
-  if (!p || pcm.length < 16000 * 0.4) return p ? { me: false, score: 0 } : null;
+  if (!p || pcm.length < 16000 * 0.4) return p ? { me: false, score: 0, near: false } : null;
   const score = cosine(await (await load())(pcm), p.centroid);
-  return { me: score >= p.threshold, score: Math.round(score * 1000) / 1000 };
+  // near: just under your threshold (a cold, another mic, across the room) — the orb accepts it with "Jarvis"
+  return { me: score >= p.threshold, score: Math.round(score * 1000) / 1000, near: score >= p.threshold - 0.08 };
 }
 
 export function warmSpeaker() { if (speakerAvailable() && voicePrint()) void load().catch(() => {}); }

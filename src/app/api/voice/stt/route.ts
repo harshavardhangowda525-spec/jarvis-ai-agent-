@@ -60,14 +60,22 @@ export async function POST(req: NextRequest) {
     if (!result) try {
       result = useGroq ? await groqTranscribe(file) : await provider.transcribe(file, file.type || "audio/webm");
     } catch (e) {
-      // ElevenLabs refused (bad key, no speech-to-text permission, quota…) → Groq's Whisper, if there's a key
-      if (!useGroq && e instanceof VoiceProviderError && groqSttAvailable()) result = await groqTranscribe(file);
-      else throw e;
+      // the first speech-to-text failed (rate limit, quota, key, network) → the next one that's set up, so the
+      // orb is never deaf: Groq ↔ ElevenLabs, then Sarvam as the last resort
+      console.warn("[stt] first speech-to-text failed, using the backup:", (e as Error).message);
+      const backups: (() => Promise<{ text: string; language?: string | null }>)[] = [];
+      if (useGroq && provider.isConfigured()) backups.push(() => provider.transcribe(file, file.type || "audio/webm"));
+      if (!useGroq && groqSttAvailable()) backups.push(() => groqTranscribe(file));
+      if (useGroq) backups.push(async () => { await new Promise((r) => setTimeout(r, 700)); return groqTranscribe(file); });
+      if (sarvamAvailable() && !useSarvam) backups.push(() => sarvamTranscribe(file));
+      let last: unknown = e;
+      for (const b of backups) { try { result = await b(); if (result) break; } catch (x) { last = x; } }
+      if (!result) throw last;
     }
     const speaker = await speakerP;
     // every Whisper (Groq's too) writes "Thank you." / "Bye." for fan noise and silence — drop those
     result = { ...result, text: cleanWhisper(result.text) };
-    return ok({ text: result.text, language: result.language ?? null, ...(speaker ? { me: speaker.me, score: speaker.score } : {}) });
+    return ok({ text: result.text, language: result.language ?? null, ...(speaker ? { me: speaker.me, score: speaker.score, near: speaker.near } : {}) });
   } catch (err) {
     if (err instanceof VoiceNotConfiguredError) return fail(err.message, 503);
     // a speech provider rejecting its API key is not you being signed out: 401 here only ever means "sign in to JARVIS"
