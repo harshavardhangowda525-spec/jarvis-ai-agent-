@@ -106,10 +106,26 @@ export class CornerOrb {
     this.timers.push(setInterval(() => { void this.flushHeard().catch((e) => log.warn(`[orb] memory: ${e.message}`)); }, 45_000).unref?.() ?? 0);
     this.timers.push(setInterval(() => { void this.meetWatch().catch(() => {}); }, 60_000).unref?.() ?? 0);
     this.timers.push(setInterval(() => { void this.presence().catch(() => {}); }, 4000).unref?.() ?? 0);
+    // your daily schedule: JARVIS says each block a few minutes before it starts (ORB_SCHEDULE=off turns it off)
+    if (this.env.ORB_SCHEDULE !== "off") this.timers.push(setInterval(() => { void this.scheduleTick().catch((e) => log.warn(`[orb] schedule: ${e.message}`)); }, 30_000).unref?.() ?? 0);
     log.info(this.asleep
       ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."
       : "[orb] JARVIS is in the corner — say \"Jarvis …\" or \"Orb\", or click the orb. \"Jarvis, open up\" opens the dashboard.");
     return true;
+  }
+
+  /** Schedule reminders that are due (each comes once): the orb comes up and JARVIS says it. */
+  async scheduleTick() {
+    const l = this.link();
+    if (!l || this.inCall) return;
+    const r = await this.go(l, "/api/schedule/tick", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(15_000) });
+    const j = await r.json().catch(() => null);
+    const due = r.ok && j?.ok ? j.data?.due ?? [] : [];
+    for (const d of due) {
+      log.info(`[orb] schedule: ${d.title} (${d.at}${d.end ? `–${d.end}` : ""})`);
+      if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
+      await this.say(d.text);
+    }
   }
 
   set(state, card = null) {
