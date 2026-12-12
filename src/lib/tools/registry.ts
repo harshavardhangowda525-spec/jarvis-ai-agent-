@@ -184,6 +184,8 @@ export function availableTools(agent?: "ev" | "darwin" | "mike" | "robin" | "ast
   const googleReady = isProviderConfigured("google");
   return ALL_TOOLS.filter((t) => {
     // Agent-scoped tools (EV's) only surface for their agent.
+    // DARWIN, RUBIN and MIKE are retired: their tools are never offered to anyone
+    if (t.agentScope === "darwin" || t.agentScope === "robin" || t.agentScope === "mike") return false;
     if (t.agentScope) return t.agentScope === (agent ?? "jarvis");
     // RUBIN stays on sales: its own tools plus a few basics (smaller requests, isolated context)
     if (agent === "robin" && !ROBIN_BASICS.has(t.name)) return false;

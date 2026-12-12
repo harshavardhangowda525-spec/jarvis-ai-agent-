@@ -42,6 +42,6 @@ describe("voice mode", () => {
     expect(Object.keys(CHAT_AGENTS).sort()).toEqual(["aston", "darwin", "ev", "friday", "mike", "robin"]);
     expect(isChatAgent("jarvis")).toBe(false);
     expect(isChatAgent("darwin")).toBe(false); // retired — JARVIS runs the CRM
-    expect(isChatAgent("robin")).toBe(true);
+    expect(isChatAgent("robin")).toBe(false); expect(isChatAgent("mike")).toBe(false); expect(isChatAgent("aston")).toBe(true); // DARWIN, RUBIN, MIKE retired
   });
 });
