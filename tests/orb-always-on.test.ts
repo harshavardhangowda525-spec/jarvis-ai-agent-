@@ -26,7 +26,7 @@ describe("orb: asleep after sign-in until 'Jarvis, wake up'", () => {
     expect(startsAsleep({} as never)).toBe(false);
   });
 
-  it("starts hidden, ignores everything else, and wakes on 'Jarvis, wake up' with the dashboard in front", async () => {
+  it("starts hidden, ignores clicks and noise, and wakes on 'Jarvis, open up' with the dashboard in front", async () => {
     const f = fakeHands();
     const open = vi.fn();
     const fetchImpl = vi.fn(async () => ok({ reply: "hi" }));
@@ -35,9 +35,10 @@ describe("orb: asleep after sign-in until 'Jarvis, wake up'", () => {
     expect(f.cmds).toContainEqual(["orb-on", "hidden"]);
     f.emit("orb-click");
     f.emit("summon");
-    f.emit("heard", "jarvis what's the weather", "");
+    f.emit("ambient", "people talking in the room");
     await new Promise((r) => setTimeout(r, 0));
     expect(fetchImpl).not.toHaveBeenCalled();
+    expect(f.cmds).not.toContainEqual(["orb-show"]);
     vi.useFakeTimers();
     f.emit("openup");
     await vi.advanceTimersByTimeAsync(2500);
@@ -138,10 +139,10 @@ describe("orb: hands-free without Windows' speech pack", () => {
     expect(asked).toEqual(["what's on my calendar", "add a lead called Ravi"]);
   });
 
-  it("asleep: only 'Jarvis, wake up' counts", async () => {
+  it("asleep: background speech doesn't wake it, just 'Jarvis' does", async () => {
     const f = fakeHands();
     const open = vi.fn();
-    const said = ["Jarvis what's the weather", "Jarvis wake up"];
+    const said = ["what's the weather like over there", "Jarvis"];
     const fetchImpl = vi.fn(async (u: string) => u.endsWith("/api/voice/stt") ? ok({ text: said.shift() }) : ok({}));
     const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_QUIET: "1" } as never, open: open as never });
     orb.start();
@@ -254,5 +255,17 @@ describe("orb: doesn't come up by itself", () => {
     expect(isSmallTalk("Thank you.")).toBe(true);
     expect(isSmallTalk("thanks Jarvis!")).toBe(true);
     expect(isSmallTalk("thank you, send the quote to Ravi")).toBe(false);
+  });
+});
+
+describe("orb: 'Jarvis' alone wakes it", () => {
+  it("asleep + 'Jarvis, what's the weather' → comes up and does it", async () => {
+    const f = fakeHands();
+    const fetchImpl = vi.fn(async () => ok({ reply: "Sunny." }));
+    const orb = new CornerOrb({ handsImpl: f.h as never, fetchImpl: fetchImpl as never, link, platform: "win32", env: { JARVIS_QUIET: "1" } as never, open: vi.fn() as never });
+    orb.start();
+    f.emit("heard", "jarvis what's the weather", "");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(f.cmds).toContainEqual(["orb-show"]);
   });
 });
