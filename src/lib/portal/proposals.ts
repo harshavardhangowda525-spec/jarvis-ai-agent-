@@ -25,17 +25,17 @@ Return ONLY JSON with these keys: executive_summary, requirements, recommended_s
 Rules: professional British English; specific to this business; never invent prices, discounts, dates, statistics, client facts or promises not in the brief; do not mention any amount — pricing is shown separately. Timeline as an estimate in working days, "subject to timely content and approvals".`;
 
 type Text = Record<string, string | string[]>;
-async function writeText(userId: string, brief: object): Promise<Text | null> {
+async function writeText(userId: string, brief: object, timeoutMs = 90_000): Promise<Text | null> {
   const pick = agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null));
   if (!pick.configs.length) return null;
-  const out = await completeWithFallback(pick.configs, SYSTEM, JSON.stringify(brief), { maxTokens: 4000, timeoutMs: 90_000 });
+  const out = await completeWithFallback(pick.configs, SYSTEM, JSON.stringify(brief), { maxTokens: 4000, timeoutMs });
   const m = out.match(/\{[\s\S]*\}/);
   try { return m ? (JSON.parse(m[0]) as Text) : null; } catch { return null; }
 }
 const arr = (v: unknown) => (Array.isArray(v) ? v.map(String).filter(Boolean).slice(0, 40) : []);
 const str = (v: unknown) => (typeof v === "string" ? v.slice(0, 8000) : "");
 
-export type DraftAsk = { client: string; title: string; projectType?: ProjectType; brief: string; items?: ItemAsk[]; total?: number | null; validDays?: number };
+export type DraftAsk = { client: string; title: string; projectType?: ProjectType; brief: string; items?: ItemAsk[]; total?: number | null; validDays?: number; terms?: string; textTimeoutMs?: number };
 
 /** What the proposal would contain (client, priced items, total) — nothing is written. Shown to you for a yes first. */
 export async function previewPortalProposal(ask: DraftAsk) {
@@ -64,7 +64,7 @@ export async function draftPortalProposal(userId: string, ask: DraftAsk) {
   const priced = buildItems(ask.items ?? [], services, ask.total ?? null, ask.title);
   if (!priced.items.length) throw new PortalError(priced.problem ?? "Tell me the price, or which services from your price list to include — I won't invent prices.");
   const type: ProjectType = ask.projectType && (PROJECT_TYPES as readonly string[]).includes(ask.projectType) ? ask.projectType : "website";
-  const text = (await writeText(userId, { client: client.business_name, owner: client.owner_name, category: client.business_category, title: ask.title, project_type: type, brief: ask.brief, line_items: priced.items.map((i) => i.name) }).catch(() => null)) ?? {};
+  const text = (await writeText(userId, { client: client.business_name, owner: client.owner_name, category: client.business_category, title: ask.title, project_type: type, brief: ask.brief, line_items: priced.items.map((i) => i.name) }, ask.textTimeoutMs).catch(() => null)) ?? {};
   const subtotal = priced.items.reduce((s, i) => s + i.amount, 0);
   const valid = new Date(Date.now() + (ask.validDays ?? 14) * 86_400_000).toISOString().slice(0, 10);
   const ms = milestonesFor(subtotal);
@@ -83,7 +83,7 @@ export async function draftPortalProposal(userId: string, ask: DraftAsk) {
     externals: [], maintenance: null,
     milestones: ms.map(({ amount: _a, ...m }) => m),
     warranty: { days: 30, terms: "Bugs in the delivered scope reported within the warranty period are fixed free of charge. The warranty does not cover new features, changes to approved designs, content updates, problems caused by third-party services, hosting providers or app stores, or changes made by anyone other than Infinity Web & Apps." },
-    terms: "1. Work begins after the initial advance is received and confirmed.\n2. Timelines are estimates and depend on timely feedback, content and approvals from the client.\n3. Features or changes outside the agreed scope are quoted separately.\n4. Domain, hosting, app store and other third-party fees are billed by their providers unless stated otherwise and may change.\n5. Ownership of the delivered work transfers to the client on receipt of full payment.\n6. This proposal is valid until the date shown.",
+    terms: ask.terms ?? "1. Work begins after the initial advance is received and confirmed.\n2. Timelines are estimates and depend on timely feedback, content and approvals from the client.\n3. Features or changes outside the agreed scope are quoted separately.\n4. Domain, hosting, app store and other third-party fees are billed by their providers unless stated otherwise and may change.\n5. Ownership of the delivered work transfers to the client on receipt of full payment.\n6. This proposal is valid until the date shown.",
   };
   return asAdmin(async (tx, a) => {
     const year = new Date().getFullYear();
