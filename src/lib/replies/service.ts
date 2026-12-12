@@ -74,7 +74,10 @@ export async function refreshDesk(userId: string) {
     const key = draftKey("whatsapp", m.chat, m.text);
     if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text });
   }
-  if (portalConfigured()) {
+  // the portal is checked at most every 30 s (the orb now asks every few seconds)
+  const g = globalThis as unknown as { __deskPortalAt?: number };
+  if (portalConfigured() && Date.now() - (g.__deskPortalAt ?? 0) > 30_000) {
+    g.__deskPortalAt = Date.now();
     const since = new Date(d.portalSince);
     const events = await portalInbox(new Date(since.getTime() - 60_000)).catch(() => []);
     for (const e of events) {

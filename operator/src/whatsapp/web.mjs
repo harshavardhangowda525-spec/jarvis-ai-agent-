@@ -152,7 +152,7 @@ export class WhatsAppWeb {
 
   /** Unread chats in the list, read without opening them (so they stay unread on your phone). */
   async scanInbox() {
-    if (!this.loggedIn || Date.now() - this.lastScan < 10_000) return;
+    if (!this.loggedIn || Date.now() - this.lastScan < 3_000) return; // every 3 s: a new message is seen at once
     this.lastScan = Date.now();
     if (!this.sending) await this.closeChat();
     const rows = await this.page.$$eval(`${CHAT_LIST} [role="listitem"], ${CHAT_LIST} [role="row"]`, (els) =>

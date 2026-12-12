@@ -113,7 +113,8 @@ export class CornerOrb {
     if (this.env.ORB_AUTOPILOT !== "off") this.timers.push(setInterval(() => { void this.opsTick().catch((e) => log.warn(`[orb] autopilot: ${e.message}`)); }, 5 * 60_000).unref?.() ?? 0);
     if (this.env.ORB_AUTOPILOT !== "off") setTimeout(() => { void this.opsTick().catch((e) => log.warn(`[orb] autopilot: ${e.message}`)); }, 45_000).unref?.();
     // reply desk: new WhatsApp / portal messages get a drafted reply; shown here when you're at the laptop (ORB_REPLIES=off stops it)
-    if (this.env.ORB_REPLIES !== "off") this.timers.push(setInterval(() => { void this.replyTick().catch((e) => log.warn(`[orb] replies: ${e.message}`)); }, 60_000).unref?.() ?? 0);
+    // every 5 s, so a new message comes up within seconds (each check is quick; drafting happens only for new ones)
+    if (this.env.ORB_REPLIES !== "off") this.timers.push(setInterval(() => { if (!this.replyChecking) { this.replyChecking = true; void this.replyTick().catch((e) => log.warn(`[orb] replies: ${e.message}`)).finally(() => { this.replyChecking = false; }); } }, 5_000).unref?.() ?? 0);
     if (this.env.ORB_SCHEDULE !== "off") this.timers.push(setInterval(() => { void this.scheduleTick().catch((e) => log.warn(`[orb] schedule: ${e.message}`)); }, 30_000).unref?.() ?? 0);
     log.info(this.asleep
       ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."
@@ -147,9 +148,9 @@ export class CornerOrb {
       }
       const next = pending[0];
       if (!next || this.busy || this.pending) return;
-      await this.say(`${next.who} ${next.kind === "portal" ? "on the portal" : "on WhatsApp"} needs a proper answer. Here's my reply — shall I send it?`);
+      await this.say(`Boss, you've got a message from ${next.who}${next.kind === "portal" ? " on the portal" : ""}. I've prepared a proper reply — is it okay to send it?`);
       if (this.speech === "vad") this.expectUntil = Date.now() + 120_000; // a spoken "yes" / "no" answers it
-      const yes = await this.approve(`Reply to ${subtitle(next.who, 60)} (${subtitle(next.where, 60)})`, `They said: "${subtitle(next.incoming, 220)}"\n\nI'll reply: "${subtitle(next.reply, 400)}"`);
+      const yes = await this.approve(`New message · ${subtitle(next.who, 60)} (${subtitle(next.where, 60)})`, `They said: "${subtitle(next.incoming, 220)}"\n\nMy reply: "${subtitle(next.reply, 400)}"`);
       const a = await this.api("/api/desktop/replies", { id: next.id, action: yes ? "send" : "skip" });
       await this.say(yes ? a.note : "Okay, I won't send that one.");
     } finally { this.replying = false; }
