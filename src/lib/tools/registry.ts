@@ -31,7 +31,7 @@ import { calendarTool } from "./calendar";
 import { googleWorkspaceTool } from "./googleWorkspace";
 import { analyticsTool } from "./analytics";
 import { websiteDataTool } from "./websiteData";
-import { compassTool } from "./compass";
+import { compassTool, compassSummaryTool, compassOpenTool } from "./infinity-compass";
 import { pluslideTool } from "./pluslide";
 import { evContentTool } from "./ev/content";
 import { evIdeasTool } from "./ev/ideas";
@@ -57,7 +57,6 @@ import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } fro
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
 import { outreachDraftTool, outreachSendTool, outreachStatusTool, instagramConnectTool } from "./outreach";
 import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
-import { compassSummaryTool, compassCrmTool, compassOpenTool } from "./compass-summary";
 import { portalOverviewTool, portalProjectTool, portalReplyTool, portalProposalDraftTool, portalPriceListTool, portalPreviewTool, portalMilestonesTool, portalBillTool } from "./portal";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
@@ -147,7 +146,6 @@ const ALL_TOOLS: ToolDefinition[] = [
   quotationPrepareTool as ToolDefinition,
   quotationWhatsAppTool as ToolDefinition,
   compassSummaryTool as ToolDefinition,
-  compassCrmTool as ToolDefinition,
   compassOpenTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,
   saveContactTool as ToolDefinition,

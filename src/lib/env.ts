@@ -615,7 +615,7 @@ export const capabilities = {
     return env.supabaseUrl.length > 0 && env.supabaseServiceRoleKey.length > 0;
   },
   get compass() {
-    return (env.compassSupabaseUrl.length > 0 && env.compassSupabaseServiceRoleKey.length > 0) || (env.compassEmail.length > 0 && env.compassPassword.length > 0);
+    return !!(process.env.INFINITY_CRM_TOKEN?.trim() && process.env.INFINITY_CRM_SERVICE_ID?.trim()) || (env.compassSupabaseUrl.length > 0 && env.compassSupabaseServiceRoleKey.length > 0) || (env.compassEmail.length > 0 && env.compassPassword.length > 0);
   },
   get pluslide() {
     return env.pluslideApiKey.length > 0;
