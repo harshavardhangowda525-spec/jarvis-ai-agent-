@@ -154,6 +154,7 @@ export class WhatsAppWeb {
   async scanInbox() {
     if (!this.loggedIn || Date.now() - this.lastScan < 10_000) return;
     this.lastScan = Date.now();
+    if (!this.sending) await this.closeChat();
     const rows = await this.page.$$eval(`${CHAT_LIST} [role="listitem"], ${CHAT_LIST} [role="row"]`, (els) =>
       els.filter((e) => e.querySelector('[aria-label*="unread" i]')).slice(0, 20).map((e) => {
         // the chat's name is the first titled text in the row (the preview comes after it)
@@ -163,6 +164,21 @@ export class WhatsAppWeb {
     const at = new Date().toISOString();
     for (const r of rows) { const p = parseRow(r.raw, r.title); if (p) this.inbox.push({ ...p, at }); }
     this.inbox = this.inbox.slice(-50);
+  }
+
+  /**
+   * Close the open chat. A message that arrives in an OPEN chat is read straight away (blue ticks, no unread badge),
+   * so JARVIS would never see it — every chat is closed after a send, and before each scan.
+   */
+  async closeChat() {
+    const p = this.page;
+    if (!p) return;
+    for (let i = 0; i < 2; i++) {
+      const open = await p.$("#main footer, #main").catch(() => null);
+      if (!open) return;
+      await p.keyboard.press("Escape").catch(() => {});
+      await p.waitForTimeout(200);
+    }
   }
 
   /** A reply into a chat by its name (an unread chat from the list) — opened in WhatsApp itself, typed, sent. */
@@ -211,6 +227,7 @@ export class WhatsAppWeb {
       const cleared = await p.waitForFunction(() => !((document.querySelector('footer div[contenteditable="true"]')?.textContent || "").trim()), null, { timeout: 5000 }).then(() => true).catch(() => false);
       if (!cleared) return done(false, "WhatsApp didn't take the message (still in the box).");
       log.info(`[whatsapp] replied in ${name}`);
+      await this.closeChat();
       return done(true);
     } catch (e) {
       return done(false, String(e.message).split("\n")[0].slice(0, 200));
@@ -242,6 +259,7 @@ export class WhatsAppWeb {
       await p.waitForTimeout(500);
       if (job.file) await this.attach(p, job.file);
       log.info(`[whatsapp] sent to ${job.name || job.to}${job.file ? ` (with ${job.file.name})` : ""}`);
+      await this.closeChat();
       return { id: job.id, to: job.to, name: job.name, text: job.text, ok: true, at, ...(job.file ? { file: job.file } : {}) };
     } catch (e) {
       return { id: job.id, to: job.to, name: job.name, text: job.text, ok: false, error: String(e.message).split("\n")[0].slice(0, 200), at, ...(job.file ? { file: job.file } : {}) };
@@ -300,10 +318,13 @@ export class WhatsAppWeb {
     } catch (e) { this.sent.unshift(...sent); this.inbox.unshift(...inbox); throw e; }
     if (r.open) await this.open(true);
     const jobs = Array.isArray(r.jobs) ? r.jobs : [];
-    for (let i = 0; i < jobs.length; i++) {
-      if (i) await sleep(gapMs());
-      this.sent.push(await this.sendOne(jobs[i]));
-    }
+    this.sending = jobs.length > 0;
+    try {
+      for (let i = 0; i < jobs.length; i++) {
+        if (i) await sleep(gapMs());
+        this.sent.push(await this.sendOne(jobs[i]));
+      }
+    } finally { this.sending = false; }
     if (jobs.length) setTimeout(() => void this.tick().catch(() => {}), 300).unref?.(); // report at once
   }
 }
