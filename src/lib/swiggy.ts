@@ -153,7 +153,8 @@ export async function review(uid:string,domain:Delivery["domain"],addressId:stri
   if (store.busy.has(uid)) throw new Error("Busy");
   const summary = JSON.stringify(await snapshot(uid,domain,addressId),null,2);
   const nonce = random();
-  store.reviews.set(uid,{summary,nonce,domain,addressId,expires:Date.now()+120000});
+  // 5 minutes: long enough to read the bill out loud and hear your yes
+  store.reviews.set(uid,{summary,nonce,domain,addressId,expires:Date.now()+300000});
   return {summary,nonce};
 }
 async function checkTable(uid:string,table:Table) {
