@@ -41,7 +41,7 @@ function api(uid:string) {
     }
     if (r.status===403) throw new ToolError("Spotify denied control. Check Premium, app access and device restrictions.");
     if (r.status===404) throw new ToolError("Open Spotify on the target device and start a track there first.");
-    if (r.status>=500) throw new ToolError("Spotify's servers didn't answer ("+r.status+") — usually the device is asleep. Open Spotify on the laptop or phone (play anything once), then ask again.");
+    if (r.status>=500) throw new ToolError("Spotify's servers didn't answer ("+r.status+") — usually the player is asleep. Keep the JARVIS dashboard open with the voice on, then ask again.");
     if (!r.ok) throw new ToolError("Spotify request failed ("+r.status+"). Playback is unconfirmed.");
     return r.status===204 ? null : r.json();
   };
@@ -52,7 +52,10 @@ function choose(devices:Device[],requested?:string) {
   let matches=key?usable.filter(d=>norm(d.name)===key):usable.filter(d=>d.is_active);
   if (!matches.length && /^(my )?(laptop|pc|computer|desktop)$/.test(key)) matches=usable.filter(d=>norm(d.type)==="computer");
   if (!key && !matches.length && usable.length===1) matches=usable;
-  if (matches.length!==1) throw new ToolError(usable.length?"Choose a Spotify device by name: "+usable.map(d=>d.name).join(", "):"Open Spotify on a controllable device first.");
+  // nothing playing anywhere: the dashboard's own player ("JARVIS") — no Spotify app needed
+  if (!key && !matches.length) matches=usable.filter(d=>norm(d.name)==="jarvis");
+  if (/^(jarvis|dashboard|here|this)$/.test(key) && !matches.length) matches=usable.filter(d=>norm(d.name)==="jarvis");
+  if (matches.length!==1) throw new ToolError(usable.length?"Choose a Spotify device by name: "+usable.map(d=>d.name).join(", "):"No Spotify player is on. Open the JARVIS dashboard and start the voice (it's a Spotify speaker called JARVIS), or open Spotify on a device.");
   return matches[0];
 }
 async function playlist(call:ReturnType<typeof api>,query?:string) {

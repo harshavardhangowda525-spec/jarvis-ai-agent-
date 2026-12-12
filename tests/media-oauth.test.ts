@@ -110,7 +110,7 @@ it("does not call an accepted but ineffective pause successful",async()=>{
 it("honours rate limits, missing devices and Premium restrictions",async()=>{
   await saveGrant(uid,"spotify",grant,"client");
   http.mockImplementation(async()=>Response.json({devices:[]}));
-  await expect(execute({action:"resume"})).rejects.toThrow(/Open Spotify/);
+  await expect(execute({action:"resume"})).rejects.toThrow(/No Spotify player is on/);
   http.mockImplementation(async()=>Response.json({product:"free",devices:[device]}));
   await expect(execute({action:"resume"})).rejects.toThrow(/Premium/);
   http.mockResolvedValueOnce(new Response(null,{status:429,headers:{"Retry-After":"21"}}));
@@ -133,4 +133,20 @@ it("Spotify 503 from a sleeping device: wakes it, retries, and plays",async()=>{
   const i=calls.findIndex((c)=>c==="PUT me/player");
   expect(i).toBeGreaterThan(-1);
   expect(calls.findIndex((c)=>c.startsWith("PUT me/player/play"))).toBeGreaterThan(i);
+});
+it("with nothing playing, plays on the dashboard's own player (JARVIS) — no Spotify app needed",async()=>{
+  await saveGrant(uid,"spotify",grant,"client");
+  const jv={name:"JARVIS",id:"J",type:"Computer",is_active:false,volume_percent:80};
+  const other={name:"Pixel",id:"P",type:"Smartphone",is_active:false,volume_percent:50};
+  const puts:string[]=[];let active=false;
+  http.mockImplementation(async(url:string,init:RequestInit={})=>{
+    if (init.method==="PUT") { puts.push(url+" "+(init.body??"")); if (url.endsWith("/me/player")) active=true; return new Response(null,{status:204}); }
+    if (url.endsWith("/devices")) return Response.json({devices:[{...jv,is_active:active},other]});
+    if (url.endsWith("/me")) return Response.json({product:"premium"});
+    if (url.includes("search?")) return Response.json({tracks:{items:[{uri:"spotify:track:x"}]}});
+    return Response.json({device:{...jv,is_active:true},is_playing:true,item:{uri:"spotify:track:x",name:"Example"}});
+  });
+  const {data}=await execute({action:"track",query:"Example"});
+  expect(data).toMatchObject({verified:true,device:"JARVIS"});
+  expect(puts.some((p)=>p.includes("device_id=J"))).toBe(true);
 });

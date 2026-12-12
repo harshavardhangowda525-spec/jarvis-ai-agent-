@@ -19,6 +19,7 @@ import { HomeOmega, type HomePhase } from "@/components/omega/home-omega";
 import { OmegaStage } from "@/components/omega/omega-stage";
 import { CoreStage, type CoreJob } from "@/components/core/core-stage";
 import { heardForJarvis } from "@/lib/voice/addressed";
+import { SpotifyPlayer } from "./spotify-player";
 import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
@@ -1302,6 +1303,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       {emails.current && <EmailComposePopup key={emails.current.id} email={emails.current} waiting={emails.waiting} onClose={emails.close} />}
 
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
+      <SpotifyPlayer armed={voiceStarted} />
       {core && <CoreStage state={orbState} getLevel={() => (voice.status === "recording" ? voice.level : voice.status === "speaking" ? voice.getOutputLevel() : 0)} userName={userName} services={services}
         jobs={jobs.jobs as unknown as CoreJob[]} heard={voiceStarted && !voice.muted ? voice.transcript || youSaid : undefined} />}
       {homeView === "omega" && <OmegaStage phase={homePhase} userName={userName} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.status === "speaking" ? voice.getOutputLevel : undefined} />}

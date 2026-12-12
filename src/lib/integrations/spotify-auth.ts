@@ -15,7 +15,7 @@ export function beginSpotify(uid:string) {
   const state=random(), browser=random();
   pending.set(state,{uid,browser,expires:Date.now()+600000});
   const params = new URLSearchParams({client_id:process.env.SPOTIFY_CLIENT_ID!,response_type:"code",
-    redirect_uri:spotifyRedirect,state,scope:"user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-read-private"});
+    redirect_uri:spotifyRedirect,state,scope:"user-read-playback-state user-modify-playback-state user-read-currently-playing playlist-read-private playlist-read-collaborative user-read-private user-read-email streaming"});
   const response = NextResponse.redirect("https://accounts.spotify.com/authorize?"+params,{status:302,headers});
   response.cookies.set(stateCookie,browser,{httpOnly:true,sameSite:"lax",path:"/api/auth/spotify",maxAge:600});
   return response;
