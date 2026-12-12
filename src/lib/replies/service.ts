@@ -49,9 +49,11 @@ async function plan(userId: string, brief: string, who: string, where: string, t
   return portal && p.kind !== "business" ? { ...p, kind: "business" } : p;
 }
 
-async function deliver(userId: string, kind: Draft["kind"], target: string, text: string) {
-  if (kind === "whatsapp") await queueWhatsAppChat(userId, { chat: target, text });
-  else await portalReply(target, text);
+/** Send it; WhatsApp returns the job id (to confirm later that WhatsApp really delivered it). */
+async function deliver(userId: string, kind: Draft["kind"], target: string, text: string): Promise<string | undefined> {
+  if (kind === "whatsapp") return (await queueWhatsAppChat(userId, { chat: target, text })).job.id;
+  await portalReply(target, text);
+  return undefined;
 }
 
 /** Pick up new messages and draft replies (at most 3 per call, so it stays quick). */
@@ -59,6 +61,15 @@ export async function refreshDesk(userId: string) {
   const d = await load(userId);
   const fresh: { key: string; kind: Draft["kind"]; who: string; where: string; target: string; text: string }[] = [];
   const wa = await whatsappStatus(userId).catch(() => null);
+  // what WhatsApp really did with what we queued: delivered → confirmed; failed → failed (and you're told)
+  let changed = false;
+  for (const x of d.drafts) {
+    if (!x.jobId || x.confirmed || x.status !== "sent") continue;
+    const r = wa?.sent.find((s) => s.id === x.jobId);
+    if (!r) continue;
+    if (r.ok) x.confirmed = true; else { x.status = "failed"; x.error = r.error; }
+    changed = true;
+  }
   for (const m of [...(wa?.inbox ?? [])].reverse()) {
     const key = draftKey("whatsapp", m.chat, m.text);
     if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text });
@@ -88,8 +99,8 @@ export async function refreshDesk(userId: string) {
       let acked = false;
       if (p.kind === "business" && safeAck(p.ack)) {
         try {
-          await deliver(userId, f.kind, f.target, p.ack!);
-          d.drafts.push({ id: `${f.key}:ack`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: p.ack!, at, status: "sent", auto: true, reported: false });
+          const jobId = await deliver(userId, f.kind, f.target, p.ack!);
+          d.drafts.push({ id: `${f.key}:ack`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: p.ack!, at, status: "sent", auto: true, reported: false, jobId, confirmed: !jobId });
           acked = true;
         } catch (e) { console.warn(`[replies] couldn't send the instant reply to ${f.who}:`, (e as Error).message); }
       }
@@ -97,8 +108,12 @@ export async function refreshDesk(userId: string) {
       if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending" });
     }
   }
-  if (fresh.length) await save(userId, d);
-  return { pending: d.drafts.filter((x) => x.status === "pending"), autoSent: d.drafts.filter((x) => x.auto && !x.reported) };
+  if (fresh.length || changed) await save(userId, d);
+  return {
+    pending: d.drafts.filter((x) => x.status === "pending"),
+    autoSent: d.drafts.filter((x) => x.auto && !x.reported && x.status === "sent" && x.confirmed),
+    failed: d.drafts.filter((x) => !x.reported && x.status === "failed"),
+  };
 }
 
 /** You've seen the "while you were away" notice. */
@@ -117,8 +132,8 @@ export async function answerDraft(userId: string, id: string, action: "send" | "
   const reply = (text ?? x.reply).trim();
   if (x.kind === "whatsapp") {
     const r = await queueWhatsAppChat(userId, { chat: x.target, text: reply });
-    x.status = "sent"; await save(userId, d);
-    return { ok: true, note: r.loggedIn ? `Replying to ${x.who} on WhatsApp now.` : `Queued — it goes to ${x.who} as soon as WhatsApp Web is linked.` };
+    x.status = "sent"; x.jobId = r.job.id; x.confirmed = false; await save(userId, d);
+    return { ok: true, note: r.loggedIn ? `Sending to ${x.who} on WhatsApp now — I'll tell you if it doesn't go through.` : `Queued — it goes to ${x.who} as soon as WhatsApp Web is linked.` };
   }
   const r = await portalReply(x.target, reply);
   x.status = "sent"; await save(userId, d);

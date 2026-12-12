@@ -1,7 +1,8 @@
 /** Pure rules for the reply desk (tested). */
 export type Draft = {
   id: string; kind: "whatsapp" | "portal"; who: string; where: string; target: string; incoming: string; reply: string; at: string;
-  status: "pending" | "sent" | "skipped"; auto?: boolean; reported?: boolean;
+  status: "pending" | "sent" | "skipped" | "failed"; auto?: boolean; reported?: boolean;
+  jobId?: string; confirmed?: boolean; error?: string;
 };
 export type Desk = { drafts: Draft[]; seen: string[]; portalSince: string };
 
@@ -51,9 +52,10 @@ export function safeAck(t: string | null): boolean {
 }
 
 /** What the orb says when you're back: who got an instant reply. */
-export function awaySummary(sent: { who: string; reply: string }[]): string {
-  if (!sent.length) return "";
+export function awaySummary(sent: { who: string; reply: string }[], failed: { who: string; error?: string }[] = []): string {
+  const fail = failed.length ? ` ${failed.length === 1 ? `The reply to ${failed[0].who} didn't go through` : `${failed.length} replies didn't go through`}${failed[0]?.error ? ` (${failed[0].error})` : ""}.` : "";
+  if (!sent.length) return fail.trim();
   const names = [...new Set(sent.map((s) => s.who))];
   const list = names.length <= 3 ? names.join(", ").replace(/, ([^,]*)$/, " and $1") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
-  return `While you were away I replied to ${sent.length} message${sent.length === 1 ? "" : "s"} — ${list}.`;
+  return `While you were away I replied to ${sent.length} message${sent.length === 1 ? "" : "s"} — ${list}.${fail}`;
 }

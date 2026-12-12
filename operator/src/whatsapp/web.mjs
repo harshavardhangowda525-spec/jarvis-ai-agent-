@@ -32,15 +32,28 @@ export const waLink = (read = readLink, env = process.env) => {
   return l && local ? { ...l, url: local } : l;
 };
 
-/** One chat row of WhatsApp Web's list → { chat, text }. Lines: name, time, preview…, unread count. Pure (tested). */
-export function parseRow(raw) {
-  const lines = String(raw || "").split("\n").map((s) => s.trim()).filter(Boolean);
-  if (lines.length < 2) return null;
-  const chat = lines[0];
-  const rest = lines.slice(1).filter((l) => !/^\d{1,4}$/.test(l)) // unread badge
-    .filter((l, i) => !(i === 0 && /^(\d{1,2}[:.]\d{2}\s*(am|pm)?|yesterday|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\/\d{1,2}\/\d{2,4})$/i.test(l)));
+const TIME_RE = /^(\d{1,2}[:.]\d{2}\s*(am|pm)?|yesterday|today|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}\/\d{1,2}\/\d{2,4})$/i;
+/**
+ * One chat row of WhatsApp Web's list → { chat, text }. The row's text can start with the avatar's initials
+ * ("CM") and an "N unread messages" label before the name; `title` (the name element's title) wins when given.
+ * Pure (tested).
+ */
+export function parseRow(raw, title) {
+  let lines = String(raw || "").split("\n").map((s) => s.trim()).filter(Boolean).filter((l) => !/^\d+\s+unread\s+messages?$/i.test(l));
+  let chat = String(title || "").trim();
+  if (chat) {
+    const at = lines.indexOf(chat);
+    lines = at >= 0 ? lines.slice(at + 1) : lines.filter((l) => l !== chat);
+  } else {
+    // avatar initials ("CM", "A") come before the name
+    while (lines.length > 2 && /^[A-Z0-9]{1,3}$/.test(lines[0]) && !TIME_RE.test(lines[1])) lines.shift();
+    chat = lines.shift() || "";
+  }
+  if (!chat || !lines.length) return null;
+  const rest = lines.filter((l) => !/^\d{1,4}$/.test(l)) // unread badge
+    .filter((l, i) => !(i === 0 && TIME_RE.test(l)));
   const text = rest.join(" ").replace(/\s+/g, " ").trim();
-  return chat && text ? { chat: chat.slice(0, 120), text: text.slice(0, 600) } : null;
+  return text ? { chat: chat.slice(0, 120), text: text.slice(0, 600) } : null;
 }
 
 /** Random gap between two sends — WhatsApp flags machine-gun sending. */
@@ -140,9 +153,13 @@ export class WhatsAppWeb {
     if (!this.loggedIn || Date.now() - this.lastScan < 10_000) return;
     this.lastScan = Date.now();
     const rows = await this.page.$$eval(`${CHAT_LIST} [role="listitem"], ${CHAT_LIST} [role="row"]`, (els) =>
-      els.filter((e) => e.querySelector('[aria-label*="unread" i]')).slice(0, 20).map((e) => e.innerText)).catch(() => []);
+      els.filter((e) => e.querySelector('[aria-label*="unread" i]')).slice(0, 20).map((e) => {
+        // the chat's name is the first titled text in the row (the preview comes after it)
+        const t = e.querySelector('span[dir="auto"][title]') || e.querySelector("span[title]");
+        return { raw: e.innerText, title: t ? t.getAttribute("title") : "" };
+      })).catch(() => []);
     const at = new Date().toISOString();
-    for (const r of rows) { const p = parseRow(r); if (p) this.inbox.push({ ...p, at }); }
+    for (const r of rows) { const p = parseRow(r.raw, r.title); if (p) this.inbox.push({ ...p, at }); }
     this.inbox = this.inbox.slice(-50);
   }
 
@@ -160,7 +177,17 @@ export class WhatsAppWeb {
         el.click();
         return true;
       }, job.chat).catch(() => false);
-      if (!opened) return done(false, `Couldn't find the chat "${job.chat}" in WhatsApp's list.`);
+      // not in view (scrolled away / archived): find it with WhatsApp's own search box
+      if (!opened) {
+        const box = await p.$('#side div[contenteditable="true"]').catch(() => null);
+        if (box) {
+          await box.click(); await p.keyboard.press("Control+A"); await p.keyboard.press("Backspace");
+          await p.keyboard.insertText(job.chat);
+          const hit = await p.waitForFunction((name) => [...document.querySelectorAll('#pane-side span[title]')].some((x) => x.getAttribute("title") === name), job.chat, { timeout: 5000 }).then(() => true).catch(() => false);
+          if (hit) await p.evaluate((name) => { const el = [...document.querySelectorAll('#pane-side span[title]')].find((x) => x.getAttribute("title") === name); el?.click(); }, job.chat);
+          if (!hit) { await p.keyboard.press("Escape").catch(() => {}); return done(false, `Couldn't find the chat "${job.chat}" in WhatsApp.`); }
+        } else return done(false, `Couldn't find the chat "${job.chat}" in WhatsApp's list.`);
+      }
       const ready = await p.waitForFunction((name) => {
         const head = document.querySelector("#main header");
         return !!document.querySelector('footer div[contenteditable="true"]') && !!head && (head.innerText || "").includes(name);

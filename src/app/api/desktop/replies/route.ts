@@ -12,8 +12,9 @@ export const maxDuration = 120;
 export async function GET(req: Request) {
   try {
     const user = await callerUser(req);
-    const { pending, autoSent } = await refreshDesk(user.id);
-    return ok({ pending: pending.slice(0, 5), autoSent: autoSent.map((x) => ({ id: x.id, who: x.who, where: x.where, incoming: x.incoming, reply: x.reply })), summary: awaySummary(autoSent) });
+    const { pending, autoSent, failed } = await refreshDesk(user.id);
+    const both = [...autoSent, ...failed];
+    return ok({ pending: pending.slice(0, 5), autoSent: both.map((x) => ({ id: x.id, who: x.who, where: x.where, incoming: x.incoming, reply: x.status === "failed" ? `NOT SENT (${x.error ?? "failed"}): ${x.reply}` : x.reply })), summary: awaySummary(autoSent, failed) });
   } catch (err) { return handleError(err); }
 }
 

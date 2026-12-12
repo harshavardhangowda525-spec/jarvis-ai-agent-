@@ -62,3 +62,12 @@ describe("whatsapp web device", () => {
     expect(w.sent).toHaveLength(1);
   });
 });
+
+describe("chat rows with avatar initials and unread labels", () => {
+  it("reads the real name, not the initials or the label", () => {
+    expect(parseRow("CM\nClient Man 56758\n7:21 pm\nHi Harshavardhan, thank you\n1", "Client Man 56758")).toEqual({ chat: "Client Man 56758", text: "Hi Harshavardhan, thank you" });
+    expect(parseRow("1 unread message\nHome Minister\n10:28 pm\nHey i want a website for my cafe\n1", "Home Minister")).toEqual({ chat: "Home Minister", text: "Hey i want a website for my cafe" });
+    expect(parseRow("CM\nClient Man 56758\n7:21 pm\nHi there\n1")).toEqual({ chat: "Client Man 56758", text: "Hi there" });
+    expect(parseRow("2 unread messages\nA\nAkshay Anna\n4:44 pm\nUser in limit\n2")).toEqual({ chat: "Akshay Anna", text: "User in limit" });
+  });
+});
