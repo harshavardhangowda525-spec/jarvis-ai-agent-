@@ -271,3 +271,25 @@ export async function igWaitContainer(c: IgCreds, creationId: string, budgetMs: 
     await new Promise((r) => setTimeout(r, intervalMs));
   }
 }
+
+// ---- Reels straight from a file (no public link needed): Instagram's resumable upload ----
+
+/** Create a REELS container for a direct upload; returns its id and the upload address. */
+export async function igCreateReelUpload(c: IgCreds, caption: string): Promise<{ id: string; uri: string }> {
+  const container: any = await graphPost(`${c.businessId}/media`, { media_type: "REELS", upload_type: "resumable", caption }, c.accessToken);
+  if (!container?.id) throw new IgError("Instagram did not return a reel container id.");
+  const uri = container.uri || `https://rupload.facebook.com/ig-api-upload/${env.instagramGraphVersion}/${container.id}`;
+  return { id: String(container.id), uri: String(uri) };
+}
+
+/** Upload the video bytes to that container. */
+export async function igUploadVideo(c: IgCreds, uri: string, video: Buffer): Promise<void> {
+  const res = await fetch(uri, {
+    method: "POST",
+    headers: { Authorization: `OAuth ${c.accessToken}`, offset: "0", file_size: String(video.length), "Content-Type": "application/octet-stream" },
+    body: new Uint8Array(video),
+    signal: AbortSignal.timeout(10 * 60_000),
+  });
+  const json: any = await res.json().catch(() => ({}));
+  if (!res.ok || json?.success === false) throw new IgError(json?.debug_info?.message || json?.error?.message || `Instagram upload failed (HTTP ${res.status}).`, res.status);
+}

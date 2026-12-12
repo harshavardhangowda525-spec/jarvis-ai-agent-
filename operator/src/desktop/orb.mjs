@@ -107,6 +107,8 @@ export class CornerOrb {
     this.timers.push(setInterval(() => { void this.meetWatch().catch(() => {}); }, 60_000).unref?.() ?? 0);
     this.timers.push(setInterval(() => { void this.presence().catch(() => {}); }, 4000).unref?.() ?? 0);
     // your daily schedule: JARVIS says each block a few minutes before it starts (ORB_SCHEDULE=off turns it off)
+    // founder videos → Instagram at 5 PM: the laptop's JARVIS checks your content folder every minute (CONTENT_AUTOPOST=off stops it)
+    if (this.env.CONTENT_AUTOPOST !== "off") this.timers.push(setInterval(() => { const l = this.link(); if (l) void this.fetch(`${l.url}/api/content/tick`, { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(9 * 60_000) }).catch(() => {}); }, 60_000).unref?.() ?? 0);
     if (this.env.ORB_SCHEDULE !== "off") this.timers.push(setInterval(() => { void this.scheduleTick().catch((e) => log.warn(`[orb] schedule: ${e.message}`)); }, 30_000).unref?.() ?? 0);
     log.info(this.asleep
       ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."
