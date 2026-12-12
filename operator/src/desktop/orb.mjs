@@ -320,7 +320,14 @@ export class CornerOrb {
     const l = this.link();
     if (!l) { await this.say("This laptop isn't connected to JARVIS yet."); return; }
     this.set("openup");
-    try { (this.openImpl ?? openApp)(`${l.url}/recall`); } catch (e) { log.warn(`[orb] couldn't open the recall screen: ${e.message}`); }
+    // a one-time pass from JARVIS (laptop key), so the screen opens straight to yesterday — no "locked" / sign-in in that window
+    let pass = "";
+    try {
+      const t = await this.go(l, "/api/recall/ticket", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(10_000) });
+      const tj = await t.json().catch(() => null);
+      if (t.ok && tj?.ok && tj.data?.ticket) pass = `?t=${encodeURIComponent(tj.data.ticket)}`;
+    } catch { /* opens without it: the page asks to unlock */ }
+    try { (this.openImpl ?? openApp)(`${l.url}/recall${pass}`); } catch (e) { log.warn(`[orb] couldn't open the recall screen: ${e.message}`); }
     this.h.cmd("front", "JARVIS");
     let line = "Here's yesterday, sir.";
     try {

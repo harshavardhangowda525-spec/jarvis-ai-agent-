@@ -43,11 +43,26 @@ describe("orb: wake up greets, open up opens", () => {
   });
   it("'pull up what we did yesterday' opens the recall screen and says the day", async () => {
     const f = fakeHands(); const open = vi.fn();
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ ok: true, data: { line: "Here's yesterday, sir — 2 new leads." } })));
+    const fetchImpl = vi.fn(async (u: string) => new Response(JSON.stringify(u.endsWith("/api/recall/ticket") ? { ok: true, data: { ticket: "abc.def" } } : { ok: true, data: { line: "Here's yesterday, sir — 2 new leads." } })));
     const orb = new CornerOrb({ handsImpl: f.h as never, link: () => ({ url: "https://j.example", token: "jmf_x" }), fetchImpl: fetchImpl as never, platform: "win32", env: {} as never, open: open as never });
     const said: string[] = []; orb.say = (async (t: string) => { said.push(t); }) as never;
     await orb.recall();
-    expect(open).toHaveBeenCalledWith("https://j.example/recall");
+    // opened with a one-time pass, so a locked / signed-out window still shows the day
+    expect(open).toHaveBeenCalledWith("https://j.example/recall?t=abc.def");
     expect(said).toEqual(["Here's yesterday, sir — 2 new leads."]);
+  });
+});
+
+describe("recall one-time pass", () => {
+  const secret = "s".repeat(32);
+  it("works once, for that user, within 2 minutes", async () => {
+    const { makeTicket, redeemTicket, TICKET_MS } = await import("@/lib/recall-ticket");
+    const t = makeTicket("user1", secret, 1000);
+    expect(redeemTicket(t, secret, 2000)).toBe("user1");
+    expect(redeemTicket(t, secret, 2000)).toBeNull(); // used
+    expect(redeemTicket(makeTicket("u", secret, 1000), secret, 1000 + TICKET_MS + 1)).toBeNull(); // expired
+    expect(redeemTicket(makeTicket("u", secret, 1000), "x".repeat(32), 2000)).toBeNull(); // wrong secret
+    const [body] = makeTicket("u", secret, 1000).split(".");
+    expect(redeemTicket(`${body}.forged`, secret, 2000)).toBeNull();
   });
 });

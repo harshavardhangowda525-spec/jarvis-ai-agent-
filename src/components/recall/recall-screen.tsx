@@ -10,11 +10,18 @@ import type { Recall } from "@/lib/recall";
  */
 type Data = Recall & { line: string };
 
-export function RecallScreen() {
-  const [d, setD] = useState<Data | null>(null);
+export function RecallScreen({ initial }: { initial?: Data } = {}) {
+  const [d, setD] = useState<Data | null>(initial ?? null);
   const [err, setErr] = useState<string | null>(null);
   useEffect(() => {
-    fetch("/api/recall").then((r) => r.json()).then((j) => (j?.ok ? setD(j.data) : setErr(j?.error ?? "Couldn't load yesterday."))).catch(() => setErr("Couldn't reach JARVIS."));
+    // opened by the orb with a one-time pass: the day is already here
+    if (!initial) fetch("/api/recall").then(async (r) => {
+      const j = await r.json().catch(() => null);
+      // this browser window hasn't been unlocked: unlock, then straight back here (never a "locked" error)
+      if (r.status === 423 || j?.locked) { window.location.href = "/unlock?next=/recall"; return; }
+      if (r.status === 401) { window.location.href = "/login?next=/recall"; return; }
+      if (j?.ok) setD(j.data); else setErr(j?.error ?? "Couldn't load yesterday.");
+    }).catch(() => setErr("Couldn't reach JARVIS."));
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     window.addEventListener("keydown", esc); return () => window.removeEventListener("keydown", esc);
   }, []);
