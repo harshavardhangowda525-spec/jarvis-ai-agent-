@@ -378,6 +378,14 @@ export function withCodex(list: string[], on: boolean): string[] {
   return [...list.slice(0, at), "codex", ...list.slice(at)];
 }
 
+/** ASTON's brains: Codex on your PC first for building websites (ASTON_BRAIN_ORDER). null = off. Pure (tested). */
+export function astonOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
+  const raw = (e.ASTON_BRAIN_ORDER ?? "").trim();
+  if (/^(off|0|false|no)$/i.test(raw)) return null;
+  const list = (raw || "codex,claude,groq").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini");
+  return list.length ? [...new Set(list)] : null;
+}
+
 /** The brains, in order, for every agent (BRAIN_ORDER; default Claude → Groq → Codex). null = off. Pure (tested). */
 export function brainOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
   const raw = (e.BRAIN_ORDER ?? "").trim();
@@ -418,7 +426,8 @@ export function agentConfigs(
   // …then Codex on your PC (ChatGPT plan) after Google
   // BRAIN_ORDER (default "claude,groq,codex"): the same fixed order for every agent — Claude first, then
   // Groq, then Codex; never Gemini. BRAIN_ORDER=off goes back to each agent's own list.
-  const fixed = brainOrder();
+  // ASTON (building websites/apps): Codex first (ASTON_BRAIN_ORDER, default codex,claude,groq)
+  const fixed = agent === "aston" ? astonOrder() ?? brainOrder() : brainOrder();
   const picks = fixed ?? withCodex(withGoogle(withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback }), !!(env.googleBridgeUrl && env.googleBridgeKey)), !!(env.codexBridgeUrl && env.codexBridgeKey));
   if (picks.includes("auto")) {
     try { return { configs: getAiConfigs((agent === "jarvis" && preferred) || undefined, brain) }; }

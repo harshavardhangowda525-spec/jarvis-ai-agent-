@@ -17,15 +17,18 @@ import { jsonInstructions, serveBridge, toolsFromText } from "./google-bridge.mj
 
 const read = (n) => (process.env[n] ?? "").trim();
 const MODEL = read("CODEX_MODEL"); // blank = Codex's own default for your plan
+const EFFORT = read("CODEX_REASONING") || "medium";
 const PORT = Number(read("CODEX_BRIDGE_PORT") || 11514);
 const TIMEOUT_MS = Math.max(30_000, Number(read("CODEX_TIMEOUT_MS")) || 240_000);
 const MAX_PARALLEL = Math.max(1, Number(read("CODEX_MAX_PARALLEL")) || 2);
 const WORKDIR = path.join(os.tmpdir(), "jarvis-codex-bridge");
 
 /** The command line (the conversation goes on stdin, the answer to a file). Pure (tested). */
-export function codexArgs(outFile, model = "") {
+export function codexArgs(outFile, model = "", effort = "") {
   const m = /^[\w.-]{2,60}$/.test(model) ? ["-m", model] : [];
-  return ["exec", ...m, "--skip-git-repo-check", "-s", "read-only", "--color", "never", "--output-last-message", outFile, "-"];
+  // CODEX_REASONING: low / medium / high (how hard the model thinks); blank = Codex's default
+  const e = /^(minimal|low|medium|high|xhigh)$/i.test(effort) ? ["-c", `model_reasoning_effort=${effort.toLowerCase()}`] : [];
+  return ["exec", ...m, ...e, "--skip-git-repo-check", "-s", "read-only", "--color", "never", "--output-last-message", outFile, "-"];
 }
 
 /** Codex's final answer (or its error output) → { text, toolCalls }, 429 on a plan limit. Pure (tested). */
@@ -43,7 +46,7 @@ export function parseCodex(answer, stderr, toolNames) {
 function runCodex(input, signal) {
   return new Promise((resolve, reject) => {
     const outFile = path.join(WORKDIR, `answer-${crypto.randomBytes(6).toString("hex")}.txt`);
-    const child = spawn("codex", codexArgs(outFile, MODEL), { cwd: WORKDIR, windowsHide: true, shell: process.platform === "win32", env: { ...process.env, NO_COLOR: "1" } });
+    const child = spawn("codex", codexArgs(outFile, MODEL, EFFORT), { cwd: WORKDIR, windowsHide: true, shell: process.platform === "win32", env: { ...process.env, NO_COLOR: "1" } });
     let err = "";
     const timer = setTimeout(() => { child.kill(); reject(new BridgeError(504, `Codex took longer than ${Math.round(TIMEOUT_MS / 1000)}s.`)); }, TIMEOUT_MS);
     const abort = () => child.kill();

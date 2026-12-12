@@ -70,3 +70,21 @@ describe("brain order: Claude first, then Groq, then Codex — never Gemini", ()
     expect(brainOrder({ BRAIN_ORDER: "off" } as never)).toBeNull();
   });
 });
+
+describe("ASTON builds websites with Codex first", () => {
+  it("codex, then claude, then groq (never gemini)", async () => {
+    const { astonOrder } = await import("@/lib/ai/agent");
+    expect(astonOrder({} as never)).toEqual(["codex", "claude", "groq"]);
+    expect(astonOrder({ ASTON_BRAIN_ORDER: "codex,gemini,groq" } as never)).toEqual(["codex", "groq"]);
+    expect(astonOrder({ ASTON_BRAIN_ORDER: "off" } as never)).toBeNull();
+  });
+});
+
+describe("Codex bridge: model and reasoning", () => {
+  it("passes the model and Medium reasoning to codex", async () => {
+    const { codexArgs } = await import("../edith/codex-bridge.mjs");
+    const a = codexArgs("out.txt", "gpt-6.3-astra", "medium");
+    expect(a.slice(0, 5)).toEqual(["exec", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium"]);
+    expect(codexArgs("out.txt", "", "")).not.toContain("-c");
+  });
+});

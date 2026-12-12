@@ -462,7 +462,7 @@ if (!["0", "false", "no", "off"].includes(String(appEnv.CODEX_BRIDGE ?? "").toLo
     if (await up(`http://127.0.0.1:${CODEX_PORT}/health`)) say("  Codex bridge already running on this PC — using it.");
     else {
       say("  Starting the Codex bridge (Codex CLI, your ChatGPT plan)…");
-      start("codex", ["codex-bridge.mjs"], { cwd: EDITH, env: { CODEX_BRIDGE_KEY: codexKey, CODEX_BRIDGE_PORT: String(CODEX_PORT), ...(appEnv.CODEX_MODEL ? { CODEX_MODEL: appEnv.CODEX_MODEL } : {}) } });
+      start("codex", ["codex-bridge.mjs"], { cwd: EDITH, env: { CODEX_BRIDGE_KEY: codexKey, CODEX_BRIDGE_PORT: String(CODEX_PORT), ...(appEnv.CODEX_MODEL ? { CODEX_MODEL: appEnv.CODEX_MODEL } : {}), ...(appEnv.CODEX_REASONING ? { CODEX_REASONING: appEnv.CODEX_REASONING } : {}) } });
     }
     if (await waitFor(`http://127.0.0.1:${CODEX_PORT}/health`, 30)) codexUrl = `http://127.0.0.1:${CODEX_PORT}`;
     else say("  ! The Codex bridge didn't start (see the [codex] lines above).");
