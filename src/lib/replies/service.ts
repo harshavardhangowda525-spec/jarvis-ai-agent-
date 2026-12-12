@@ -5,7 +5,9 @@ import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
 import { whatsappStatus, queueWhatsAppChat } from "@/lib/whatsapp/web";
 import { portalConfigured, portalInbox, portalReply } from "@/lib/portal/service";
-import { draftKey, cleanDraft, type Draft, type Desk } from "./rules";
+import { draftKey, parsePlan, safeAck, type Draft, type Desk, type Plan } from "./rules";
+import { buildBrief } from "./company";
+import { portalPriceList } from "@/lib/portal/proposals";
 
 /**
  * JARVIS's reply desk: new WhatsApp messages (read from WhatsApp Web on the laptop) and new client messages /
@@ -24,17 +26,32 @@ async function save(userId: string, d: Desk) {
   await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
 }
 
-const SYSTEM = `You draft a reply for the owner of Infinity Web & Apps (a web & app studio in Bengaluru), written AS the owner, to a message they received.
-Rules: short (1–3 sentences), warm and professional, plain text, same language as the message (English / Hinglish / Kannada-English as they wrote).
-Never promise prices, discounts, dates or deliverables that aren't in the message; for a change request, acknowledge exactly what they asked, say it's noted and the team will update them on timing.
-Never share other clients' information. Never claim to be an AI. If no reply is needed (OTP, bank/delivery alert, promo, spam, a group chat, "ok"/"thanks"/emoji only), answer exactly SKIP.
-Output ONLY the reply text (or SKIP).`;
+const SYSTEM = (brief: string) => `You handle incoming messages for the owner of Infinity Web & Apps and write replies AS the owner.
 
-async function draft(userId: string, who: string, where: string, text: string): Promise<string | null> {
+${brief}
+
+For the message you're given, answer ONLY with JSON: {"kind": "...", "ack": "...", "reply": "..."}
+- kind: "business" (a client, lead or business enquiry), "personal" (friends, family, personal chats) or "skip" (OTP, bank/delivery alert, promo, spam, group chatter, just "ok"/"thanks"/emoji).
+- ack: for business only — a short, warm acknowledgement that can go out instantly with nobody checking it: NO prices, numbers, dates, deadlines, discounts or promises (e.g. "Thanks for reaching out! Noted — I'll get back to you with the details shortly."). Empty for personal/skip.
+- reply: the full proper answer if the message needs more than an acknowledgement (prices from the brief, next steps, questions back); empty if the ack already covers it. For personal messages, a natural reply in the owner's voice.
+Never invent anything that isn't in the brief or the message.`;
+
+async function rules(userId: string): Promise<string[]> {
+  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: "reply_rules" } }, select: { metadata: true } });
+  return ((row?.metadata as { rules?: string[] } | null)?.rules ?? []).slice(0, 50);
+}
+
+async function plan(userId: string, brief: string, who: string, where: string, text: string, portal: boolean): Promise<Plan> {
   const pick = agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null));
-  if (!pick.configs.length) return null;
-  const out = await completeWithFallback(pick.configs, SYSTEM, `From: ${who} (${where})\nMessage:\n${text.slice(0, 2000)}`, { maxTokens: 300, timeoutMs: 25_000 }).catch(() => null);
-  return cleanDraft(out);
+  if (!pick.configs.length) return { kind: "skip", ack: null, reply: null };
+  const out = await completeWithFallback(pick.configs, SYSTEM(brief), `From: ${who} (${where})${portal ? " — a client in our Client Portal" : ""}\nMessage:\n${text.slice(0, 2000)}`, { maxTokens: 500, timeoutMs: 25_000 }).catch(() => null);
+  const p = parsePlan(out);
+  return portal && p.kind !== "business" ? { ...p, kind: "business" } : p;
+}
+
+async function deliver(userId: string, kind: Draft["kind"], target: string, text: string) {
+  if (kind === "whatsapp") await queueWhatsAppChat(userId, { chat: target, text });
+  else await portalReply(target, text);
 }
 
 /** Pick up new messages and draft replies (at most 3 per call, so it stays quick). */
@@ -57,16 +74,38 @@ export async function refreshDesk(userId: string) {
     d.portalSince = new Date().toISOString();
   }
   let made = 0;
-  for (const f of fresh) {
-    if (made >= 3) break;
-    d.seen.push(f.key);
-    const reply = await draft(userId, f.who, f.where, f.text);
-    made++;
-    if (!reply) continue;
-    d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply, at: new Date().toISOString(), status: "pending" });
+  if (fresh.length) {
+    const [extra, prices] = await Promise.all([rules(userId), portalConfigured() ? portalPriceList().catch(() => []) : Promise.resolve([])]);
+    const brief = buildBrief(extra, prices.map((p) => ({ category: p.category, name: p.name, min: p.min_price == null ? null : Number(p.min_price), max: p.max_price == null ? null : Number(p.max_price) })));
+    for (const f of fresh) {
+      if (made >= 5) break;
+      d.seen.push(f.key);
+      made++;
+      const p = await plan(userId, brief, f.who, f.where, f.text, f.kind === "portal");
+      if (p.kind === "skip") continue;
+      const at = new Date().toISOString();
+      // business: a safe acknowledgement goes out instantly; the full answer (if any) waits for your yes
+      let acked = false;
+      if (p.kind === "business" && safeAck(p.ack)) {
+        try {
+          await deliver(userId, f.kind, f.target, p.ack!);
+          d.drafts.push({ id: `${f.key}:ack`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: p.ack!, at, status: "sent", auto: true, reported: false });
+          acked = true;
+        } catch (e) { console.warn(`[replies] couldn't send the instant reply to ${f.who}:`, (e as Error).message); }
+      }
+      const full = p.reply && p.reply !== p.ack ? p.reply : acked ? null : p.ack;
+      if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending" });
+    }
   }
   if (fresh.length) await save(userId, d);
-  return d.drafts.filter((x) => x.status === "pending");
+  return { pending: d.drafts.filter((x) => x.status === "pending"), autoSent: d.drafts.filter((x) => x.auto && !x.reported) };
+}
+
+/** You've seen the "while you were away" notice. */
+export async function markReported(userId: string, ids: string[]) {
+  const d = await load(userId);
+  for (const x of d.drafts) if (ids.includes(x.id)) x.reported = true;
+  await save(userId, d);
 }
 
 /** Your answer from the orb: send (optionally with your edited text) or skip. */

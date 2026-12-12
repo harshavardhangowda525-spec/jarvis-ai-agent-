@@ -32,6 +32,7 @@ import { googleWorkspaceTool } from "./googleWorkspace";
 import { analyticsTool } from "./analytics";
 import { websiteDataTool } from "./websiteData";
 import { compassTool, compassSummaryTool, compassOpenTool } from "./infinity-compass";
+import { replyRulesTool } from "./reply-rules";
 import { pluslideTool } from "./pluslide";
 import { evContentTool } from "./ev/content";
 import { evIdeasTool } from "./ev/ideas";
@@ -156,6 +157,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   portalPriceListTool as ToolDefinition,
   portalMilestonesTool as ToolDefinition,
   portalBillTool as ToolDefinition,
+  replyRulesTool as ToolDefinition,
   portalPreviewTool as ToolDefinition,
   niosTool as ToolDefinition,
   activityTool as ToolDefinition,

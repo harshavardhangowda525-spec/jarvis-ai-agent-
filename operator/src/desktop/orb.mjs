@@ -118,25 +118,37 @@ export class CornerOrb {
     return true;
   }
 
-  /** A new message with JARVIS's drafted reply → when you're at the laptop: who said what, the reply, Send / No. */
+  /**
+   * Reply desk, every minute: new WhatsApp / portal messages are picked up on the server — business ones get an
+   * instant acknowledgement by themselves. When you're at the laptop: "While you were away I replied to …", then
+   * any full answers that need your yes (who said what, the reply, Send / No).
+   */
   async replyTick() {
     const l = this.link();
-    if (!l || this.inCall || this.busy || this.pending || this.steps.length || this.enrolling || this.replying) return;
+    if (!l || this.inCall || this.replying) return;
+    const r = await this.go(l, "/api/desktop/replies", { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(110_000) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.ok) return;
+    const { pending = [], autoSent = [], summary = "" } = j.data ?? {};
+    if (!pending.length && !autoSent.length) return;
+    if (this.busy || this.pending || this.steps.length || this.enrolling) return;
     // only when you're here (keyboard / mouse in the last 2 minutes); otherwise it waits for you
     const idle = await (this.idleImpl ?? idleSeconds)().catch(() => 0);
     if (idle > 120) return;
-    const r = await this.go(l, "/api/desktop/replies", { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(110_000) });
-    const j = await r.json().catch(() => null);
-    const next = r.ok && j?.ok ? (j.data?.pending ?? [])[0] : null;
-    if (!next || this.busy || this.pending) return;
     this.replying = true;
     try {
       if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
-      await this.say(`${next.who} messaged on ${next.kind === "portal" ? "the portal" : "WhatsApp"}. Here's my reply — shall I send it?`);
+      if (autoSent.length) {
+        await this.say(summary, [], { kind: "replies", head: "REPLIED WHILE YOU WERE AWAY", accent: "#34d399", title: summary, items: autoSent.slice(0, 6).map((x) => `${subtitle(x.who, 40)}: "${subtitle(x.reply, 90)}"`) });
+        await this.api("/api/desktop/replies", { action: "seen", ids: autoSent.map((x) => x.id) }).catch(() => {});
+      }
+      const next = pending[0];
+      if (!next || this.busy || this.pending) return;
+      await this.say(`${next.who} ${next.kind === "portal" ? "on the portal" : "on WhatsApp"} needs a proper answer. Here's my reply — shall I send it?`);
       if (this.speech === "vad") this.expectUntil = Date.now() + 120_000; // a spoken "yes" / "no" answers it
       const yes = await this.approve(`Reply to ${subtitle(next.who, 60)} (${subtitle(next.where, 60)})`, `They said: "${subtitle(next.incoming, 220)}"\n\nI'll reply: "${subtitle(next.reply, 400)}"`);
       const a = await this.api("/api/desktop/replies", { id: next.id, action: yes ? "send" : "skip" });
-      await this.say(yes ? a.note : "Okay, I won't reply to that one.");
+      await this.say(yes ? a.note : "Okay, I won't send that one.");
     } finally { this.replying = false; }
   }
 

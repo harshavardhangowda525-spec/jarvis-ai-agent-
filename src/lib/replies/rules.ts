@@ -1,8 +1,11 @@
 /** Pure rules for the reply desk (tested). */
-export type Draft = { id: string; kind: "whatsapp" | "portal"; who: string; where: string; target: string; incoming: string; reply: string; at: string; status: "pending" | "sent" | "skipped" };
+export type Draft = {
+  id: string; kind: "whatsapp" | "portal"; who: string; where: string; target: string; incoming: string; reply: string; at: string;
+  status: "pending" | "sent" | "skipped"; auto?: boolean; reported?: boolean;
+};
 export type Desk = { drafts: Draft[]; seen: string[]; portalSince: string };
 
-/** One key per incoming message (the same unread message seen twice is drafted once). */
+/** One key per incoming message (the same unread message seen twice is handled once). */
 export function draftKey(kind: string, who: string, text: string): string {
   const s = `${kind}|${who}|${text}`.toLowerCase().replace(/\s+/g, " ").trim();
   let h = 5381;
@@ -10,10 +13,47 @@ export function draftKey(kind: string, who: string, text: string): string {
   return `${kind}:${h.toString(36)}`;
 }
 
-/** The model's draft → the reply text, or null when it said no reply is needed. */
+/** A model's text → the reply, or null when it said no reply is needed. */
 export function cleanDraft(out: string | null | undefined): string | null {
   let t = String(out ?? "").trim().replace(/^["“']|["”']$/g, "").replace(/^(reply|draft)\s*:\s*/i, "").trim();
   if (!t || /^skip\.?$/i.test(t) || t.length < 2) return null;
   if (t.length > 1200) t = t.slice(0, 1200);
   return t;
+}
+
+export type Plan = { kind: "business" | "personal" | "skip"; ack: string | null; reply: string | null };
+/** The model's JSON plan for one message; anything unreadable → a reply that waits for the owner. */
+export function parsePlan(out: string | null | undefined): Plan {
+  const m = String(out ?? "").match(/\{[\s\S]*\}/);
+  try {
+    const j = JSON.parse(m ? m[0] : "") as { kind?: string; ack?: string; reply?: string };
+    const kind = j.kind === "personal" || j.kind === "skip" ? j.kind : "business";
+    return { kind, ack: cleanDraft(j.ack), reply: cleanDraft(j.reply) };
+  } catch {
+    const t = cleanDraft(out);
+    return t ? { kind: "business", ack: null, reply: t } : { kind: "skip", ack: null, reply: null };
+  }
+}
+
+/**
+ * Safe to send with nobody checking: a short acknowledgement with no money, numbers, dates, deadlines, discounts
+ * or promises in it. Anything else waits for the owner's yes.
+ */
+export function safeAck(t: string | null): boolean {
+  if (!t) return false;
+  const s = t.toLowerCase();
+  if (t.length > 220) return false;
+  if (/[₹$€]|\brs\.?\b|\binr\b|\d{2,}|\d+\s*(k|lakh|lac|%)\b/.test(s)) return false;
+  if (/\b(price|cost|charge|fee|rate|quote|quotation|discount|offer|free|payment|pay|invoice|refund)\b/.test(s)) return false;
+  if (/\b(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|by (the )?(end|eod)|deadline|deliver(ed|y)?|launch|live by|guarantee|promise|within)\b/.test(s)) return false;
+  if (/\b(january|february|march|april|may|june|july|august|september|october|november|december)\b/.test(s)) return false;
+  return true;
+}
+
+/** What the orb says when you're back: who got an instant reply. */
+export function awaySummary(sent: { who: string; reply: string }[]): string {
+  if (!sent.length) return "";
+  const names = [...new Set(sent.map((s) => s.who))];
+  const list = names.length <= 3 ? names.join(", ").replace(/, ([^,]*)$/, " and $1") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
+  return `While you were away I replied to ${sent.length} message${sent.length === 1 ? "" : "s"} — ${list}.`;
 }
