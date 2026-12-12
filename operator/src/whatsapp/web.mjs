@@ -51,7 +51,7 @@ export class WhatsAppWeb {
     this.fetch = fetchImpl; this.link = link; this.launchImpl = launch; this.env = env; this.linkedFile = linkedFile;
     this.ctx = null; this.page = null; this.sendPage = null; this.opening = null;
     this.loggedIn = false; this.needsQr = false; this.sent = []; this.inbox = []; this.lastScan = 0; this.timer = null; this.stopped = false;
-    this.pollMs = env.JARVIS_LOCAL_URL ? 3000 : 12000;
+    this.pollMs = env.JARVIS_LOCAL_URL ? 1000 : 12000; // on the laptop: pick up a message within a second
   }
 
   start() {
@@ -131,15 +131,22 @@ export class WhatsAppWeb {
     try {
       if (!this.sendPage || this.sendPage.isClosed()) this.sendPage = await this.ctx.newPage();
       const p = this.sendPage;
-      await p.goto(`${URL_HOME}send?phone=${job.to}&text=${encodeURIComponent(job.text)}`, { waitUntil: "domcontentloaded" });
+      const link = `${URL_HOME}send?phone=${job.to}&text=${encodeURIComponent(job.text)}`;
+      // fast path: WhatsApp is already loaded → open the chat inside it (no full reload, ~1 s)
+      let quick = false;
+      if (p.url().startsWith(URL_HOME) && await p.$(BOX).catch(() => null)) {
+        await p.evaluate((href) => { const a = document.createElement("a"); a.href = href; a.style.display = "none"; document.body.appendChild(a); a.click(); a.remove(); }, link).catch(() => {});
+        quick = await p.waitForFunction((t) => { const b = document.querySelector('footer div[contenteditable="true"]'); return !!b && (b.textContent || "").includes(t.slice(0, 20)); }, job.text, { timeout: 4000 }).then(() => true).catch(() => false);
+      }
+      if (!quick) await p.goto(link, { waitUntil: "domcontentloaded" });
       const hit = await Promise.race([
         p.waitForSelector(BOX, { timeout: 30_000 }).then(() => "box"),
         p.waitForFunction(() => /invalid|not on whatsapp/i.test(document.querySelector('[role="dialog"]')?.innerText || ""), null, { timeout: 30_000 }).then(() => "invalid"),
       ]).catch(() => "timeout");
       if (hit !== "box") return { ...job, ok: false, error: hit === "invalid" ? "That number isn't on WhatsApp." : "WhatsApp didn't open the chat in time.", at };
-      await p.waitForTimeout(400);
+      await p.waitForTimeout(150);
       await p.focus(BOX); await p.keyboard.press("Enter");
-      await p.waitForTimeout(1200);
+      await p.waitForTimeout(500);
       if (job.file) await this.attach(p, job.file);
       log.info(`[whatsapp] sent to ${job.name || job.to}${job.file ? ` (with ${job.file.name})` : ""}`);
       return { id: job.id, to: job.to, name: job.name, text: job.text, ok: true, at, ...(job.file ? { file: job.file } : {}) };

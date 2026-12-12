@@ -11,7 +11,7 @@
 const BROWSER = /\b(chrome|edge|firefox|brave|opera|browser)\b/i;
 
 export function createComputer(deps) {
-  const d = { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: () => {}, onStep: () => {}, maxSteps: 30, settleMs: 450, ...deps };
+  const d = { sleep: (ms) => new Promise((r) => setTimeout(r, ms)), log: () => {}, onStep: () => {}, maxSteps: 30, settleMs: 250, ...deps };
   let stopped = false, running = null;
 
   const describe = (a) => ({ click: `click ${a.target}`, double_click: `double-click ${a.target}`, right_click: `right-click ${a.target}`, type: `type "${String(a.text).slice(0, 40)}"${a.enter ? " + Enter" : ""}`, key: `press ${a.keys}`, scroll: `scroll ${a.direction}`, open_app: `open ${a.app}`, wait: `wait ${a.seconds}s`, done: "done", fail: "stop" })[a.type] || a.type;
