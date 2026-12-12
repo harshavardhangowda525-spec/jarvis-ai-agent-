@@ -145,3 +145,52 @@ export const portalPreviewTool: ToolDefinition<z.infer<typeof previewSchema>> = 
     return { data: r, summary: `Demo v${r.version} is on ${r.client}'s portal${r.notified ? " — they've been notified" : ""}.` };
   },
 };
+
+const msSchema = z.object({
+  project: z.string().min(1).max(200).describe("The client or project name as in the portal."),
+  milestones: z.array(z.object({
+    title: z.string().min(1).max(200),
+    description: z.string().max(2000).optional(),
+    due_date: z.string().max(10).optional().describe("YYYY-MM-DD, only if the user said a date."),
+    weight: z.number().min(0).max(1000).optional().describe("Relative size for the progress bar (default 1)."),
+  })).min(1).max(20),
+});
+export const portalMilestonesTool: ToolDefinition<z.infer<typeof msSchema>> = {
+  name: "portal_milestones_add",
+  description: "Add milestones to a client's project in the Client Portal when the user asks: 'add milestones for Regain — design, development, launch'. They're added after the project's existing ones as not started; the client sees them on their project page. Read back what was added.",
+  schema: msSchema,
+  inputSchema: { type: "object", properties: { project: { type: "string" }, milestones: { type: "array", items: { type: "object", properties: { title: { type: "string" }, description: { type: "string" }, due_date: { type: "string" }, weight: { type: "number" } }, required: ["title"] } } }, required: ["project", "milestones"] },
+  agentScope: "jarvis",
+  activityLabel: "Adding milestones in the portal",
+  async execute(i) {
+    const { addPortalMilestones } = await import("@/lib/portal/billing");
+    const r = await guard(() => addPortalMilestones(i.project, i.milestones));
+    return { data: r, summary: `Added ${r.added.length} milestone${r.added.length === 1 ? "" : "s"} to ${r.project} (${r.client}).` };
+  },
+};
+
+const billSchema = z.object({
+  project: z.string().min(1).max(200).describe("The client or project name as in the portal."),
+  amount: z.number().positive().max(10_000_000).optional().describe("Only an amount the USER said."),
+  milestone: z.string().max(200).optional().describe("A payment milestone from the client's proposal schedule, e.g. 'initial advance' — the amount comes from the proposal."),
+  title: z.string().max(200).optional(),
+  description: z.string().max(2000).optional(),
+  due_days: z.number().min(0).max(90).optional().describe("Days until due (default 7)."),
+  confirmed: z.boolean().optional().describe("true ONLY after the user heard this exact bill (client, title, amount, due date) and said yes."),
+});
+export const portalBillTool: ToolDefinition<z.infer<typeof billSchema>> = {
+  name: "portal_bill",
+  description: "Issue a bill (invoice) to a client in the Client Portal: 'bill Regain the initial advance', 'raise an invoice of 4,999 for Muscle House'. Two steps: without confirmed → returns the bill (client, title, amount, due date) and writes nothing; read it to the user and ask. Only after their yes, call again with the same details and confirmed=true → issued with the portal's own number and the client notified. Amount only from the user or the proposal's payment schedule — never invent one. No GST is added.",
+  schema: billSchema,
+  inputSchema: { type: "object", properties: { project: { type: "string" }, amount: { type: "number" }, milestone: { type: "string" }, title: { type: "string" }, description: { type: "string" }, due_days: { type: "number" }, confirmed: { type: "boolean" } }, required: ["project"] },
+  agentScope: "jarvis",
+  activityLabel: "Preparing a bill in the portal",
+  async execute(i) {
+    const { planPortalBill, issuePortalBill } = await import("@/lib/portal/billing");
+    const plan = await guard(() => planPortalBill(i));
+    const show = { client: plan.client, project: plan.project, title: plan.title, amount: `₹${plan.amount.toLocaleString("en-IN")}`, due: plan.due, from: plan.label ? `proposal schedule: ${plan.label}` : "amount you said" };
+    if (!i.confirmed) return { data: { needs_approval: true, ...show, next: "Nothing issued yet. Read this to the user and ask: shall I issue it? Only on a yes, call again with confirmed=true." }, summary: `Bill for ${plan.client}: ${show.amount} — waiting for your yes.` };
+    const r = await guard(() => issuePortalBill(plan));
+    return { data: { issued: true, number: r.number, ...show, client_notified: r.notified > 0 }, summary: `Issued ${r.number} to ${plan.client}: ${show.amount}, due ${plan.due}.` };
+  },
+};

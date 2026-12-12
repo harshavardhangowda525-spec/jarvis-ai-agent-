@@ -58,7 +58,7 @@ import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./what
 import { outreachDraftTool, outreachSendTool, outreachStatusTool, instagramConnectTool } from "./outreach";
 import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
 import { compassSummaryTool, compassCrmTool, compassOpenTool } from "./compass-summary";
-import { portalOverviewTool, portalProjectTool, portalReplyTool, portalProposalDraftTool, portalPriceListTool, portalPreviewTool } from "./portal";
+import { portalOverviewTool, portalProjectTool, portalReplyTool, portalProposalDraftTool, portalPriceListTool, portalPreviewTool, portalMilestonesTool, portalBillTool } from "./portal";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
 import { businessIntelTool } from "./intel";
@@ -156,6 +156,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   portalReplyTool as ToolDefinition,
   portalProposalDraftTool as ToolDefinition,
   portalPriceListTool as ToolDefinition,
+  portalMilestonesTool as ToolDefinition,
+  portalBillTool as ToolDefinition,
   portalPreviewTool as ToolDefinition,
   niosTool as ToolDefinition,
   activityTool as ToolDefinition,
