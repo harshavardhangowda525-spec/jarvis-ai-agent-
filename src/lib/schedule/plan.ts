@@ -59,6 +59,10 @@ export const EVERY_N: { at: string; title: string; every: number; from: string }
   { at: "07:30", title: "Replace your towel", every: 3, from: "2026-12-12" },
   { at: "20:45", title: "Replace your pillow cover", every: 3, from: "2026-12-12" },
 ];
+/** Every N months on the same day of the month as the start date. */
+export const EVERY_MONTHS: { at: string; title: string; months: number; from: string }[] = [
+  { at: "05:05", title: "Replace your toothbrush", months: 6, from: "2026-12-12" },
+];
 const dayNo = (ymd: string) => Math.round(Date.parse(`${ymd}T00:00:00Z`) / 86_400_000);
 
 export const JOURNAL = ["What did I accomplish today?", "What was my biggest win?", "What did I struggle with?", "What did I learn?", "How did I perform in my business?", "What can I improve tomorrow?", "What are tomorrow's top priorities?"];
@@ -101,6 +105,12 @@ export function dueNow(now: Date, windowMin = 6): Due[] {
     const d = dayNo(date) - dayNo(r.from);
     if (d < 0 || d % r.every !== 0 || !inWin(min(r.at))) continue;
     out.push({ key: `${date}|n|${r.at}|${r.title}`, title: r.title, text: `Reminder, buddy: ${r.title.toLowerCase()} today.`, at: r.at });
+  }
+  for (const r of EVERY_MONTHS) {
+    const [y, m, d] = date.split("-").map(Number), [fy, fm, fd] = r.from.split("-").map(Number);
+    const months = (y - fy) * 12 + (m - fm);
+    if (d !== fd || months <= 0 || months % r.months !== 0 || !inWin(min(r.at))) continue;
+    out.push({ key: `${date}|m|${r.at}|${r.title}`, title: r.title, text: `Reminder, buddy: ${r.title.toLowerCase()} today — it's been ${r.months} months.`, at: r.at });
   }
   return out;
 }

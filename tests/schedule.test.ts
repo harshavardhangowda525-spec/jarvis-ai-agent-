@@ -31,3 +31,11 @@ describe("every-3-days reminders from 12 Dec", () => {
     expect(dueNow(new Date("2026-12-13T07:30:00+05:30")).map((d) => d.title)).not.toContain("Replace your towel");
   });
 });
+
+describe("toothbrush every 6 months from 12 Dec 2026", () => {
+  it("comes on 12 Jun 2027 at 05:05, not before", () => {
+    expect(dueNow(new Date("2027-06-12T05:05:00+05:30")).map((d) => d.title)).toContain("Replace your toothbrush");
+    expect(dueNow(new Date("2027-03-12T05:05:00+05:30")).map((d) => d.title)).not.toContain("Replace your toothbrush");
+    expect(dueNow(new Date("2027-12-12T05:05:00+05:30")).map((d) => d.title)).toContain("Replace your toothbrush");
+  });
+});
