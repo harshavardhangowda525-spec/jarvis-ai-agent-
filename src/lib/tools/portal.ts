@@ -67,3 +67,70 @@ export const portalReplyTool: ToolDefinition<z.infer<typeof replySchema>> = {
     return { data: r, summary: `Posted to ${r.client} (${r.project}); ${r.notified} client user${r.notified === 1 ? "" : "s"} notified.` };
   },
 };
+
+const itemSchema = z.object({ service: z.string().max(200), quantity: z.number().positive().max(1000).optional(), price: z.number().positive().max(10_000_000).optional().describe("Only if the USER said this price.") });
+const proposalSchema = z.object({
+  client: z.string().min(1).max(200).describe("The client's business or owner name as in the portal."),
+  title: z.string().min(1).max(200).describe("e.g. 'Website with online ordering'."),
+  project_type: z.enum(["website", "android_app", "ios_app", "cross_platform_app", "website_app", "custom_software"]).optional(),
+  brief: z.string().min(5).max(4000).describe("Everything the user said about what the client needs."),
+  items: z.array(itemSchema).max(30).optional().describe("Services to include — names from the price list (portal_price_list), with a price only if the user gave one."),
+  total: z.number().positive().max(10_000_000).optional().describe("A total price the USER stated (used as one package line if no items)."),
+});
+export const portalProposalDraftTool: ToolDefinition<z.infer<typeof proposalSchema>> = {
+  name: "portal_proposal_draft",
+  description:
+    "Write a full proposal for a client INTO the Client Portal as a DRAFT: 'make a proposal for Muscle House for a website with online ordering', 'prepare a proposal for Ravi's café at 25k'. " +
+    "Prices come only from the user's portal price list or a price the user said — never invent one; if neither, ask. The draft is NOT sent and the client can't see it: tell the user the number and total and that they review and send it in the portal (Proposals). Read back any notes it returns.",
+  schema: proposalSchema,
+  inputSchema: { type: "object", properties: { client: { type: "string" }, title: { type: "string" }, project_type: { type: "string", enum: ["website", "android_app", "ios_app", "cross_platform_app", "website_app", "custom_software"] }, brief: { type: "string" }, items: { type: "array", items: { type: "object", properties: { service: { type: "string" }, quantity: { type: "number" }, price: { type: "number" } }, required: ["service"] } }, total: { type: "number" } }, required: ["client", "title", "brief"] },
+  agentScope: "jarvis",
+  activityLabel: "Drafting a proposal in the portal",
+  async execute(i, ctx) {
+    const { draftPortalProposal } = await import("@/lib/portal/proposals");
+    const { inr } = await import("@/lib/portal/service");
+    const r = await guard(() => draftPortalProposal(ctx.userId, { client: i.client, title: i.title, projectType: i.project_type, brief: i.brief, items: i.items?.map((x) => ({ service: x.service, quantity: x.quantity, price: x.price })), total: i.total }));
+    return {
+      data: { number: r.number, client: r.client, total: inr(r.total), items: r.items.map((x) => `${x.name} — ${inr(x.amount)}${x.source === "price_list" ? " (price list)" : ""}`), valid_until: r.validUntil, notes: r.notes, status: r.status },
+      summary: `Draft proposal ${r.number} for ${r.client}: ${inr(r.total)} — not sent yet.`,
+    };
+  },
+};
+
+export const portalPriceListTool: ToolDefinition<Record<string, never>> = {
+  name: "portal_price_list",
+  description: "The user's own service price list from the Client Portal (name, category, price range). Use before a proposal to pick services, or for 'what do we charge for X?'.",
+  schema: z.object({}),
+  inputSchema: { type: "object", properties: {} },
+  agentScope: "jarvis",
+  activityLabel: "Reading your price list",
+  async execute() {
+    const { portalPriceList } = await import("@/lib/portal/proposals");
+    const list = await guard(() => portalPriceList());
+    return { data: list.map((s) => ({ category: s.category, name: s.name, price: s.default_price ?? (s.min_price != null ? `₹${s.min_price}${s.max_price ? `–₹${s.max_price}` : "+"}` : "on request"), unit: s.unit })), summary: `${list.length} services on your price list.` };
+  },
+};
+
+const previewSchema = z.object({
+  project: z.string().min(1).max(200).describe("The portal project or client name."),
+  url: z.string().url().describe("The public https demo link (e.g. ASTON's preview)."),
+  title: z.string().max(200).optional(),
+  notes: z.string().max(2000).optional().describe("What changed / what to look at."),
+  confirmed: z.boolean().describe("true only after the user said yes to publishing THIS link to THIS client."),
+});
+export const portalPreviewTool: ToolDefinition<z.infer<typeof previewSchema>> = {
+  name: "portal_preview_publish",
+  description:
+    "Show a client a demo in their portal: publishes a demo link (ASTON's preview or any public https site) on their project, they get a 'new preview' notification and can review it / request changes. " +
+    "Client-facing: first tell the user the client, project and link, and call with confirmed=true only after they say yes.",
+  schema: previewSchema,
+  inputSchema: { type: "object", properties: { project: { type: "string" }, url: { type: "string" }, title: { type: "string" }, notes: { type: "string" }, confirmed: { type: "boolean" } }, required: ["project", "url", "confirmed"] },
+  agentScope: "jarvis",
+  activityLabel: "Publishing a demo to the portal",
+  async execute(i) {
+    if (!i.confirmed) throw new ToolError("Tell the user which client and link, and publish only after they say yes.");
+    const { publishPortalPreview } = await import("@/lib/portal/proposals");
+    const r = await guard(() => publishPortalPreview(i.project, i.url, i.title, i.notes));
+    return { data: r, summary: `Demo v${r.version} is on ${r.client}'s portal${r.notified ? " — they've been notified" : ""}.` };
+  },
+};

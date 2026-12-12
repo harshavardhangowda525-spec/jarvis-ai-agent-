@@ -60,7 +60,7 @@ async function admin(): Promise<Admin> {
 }
 
 /** Run as your portal admin, inside the portal's Row Level Security. */
-async function asAdmin<T>(fn: (tx: Tx, a: Admin) => Promise<T>): Promise<T> {
+export async function asAdmin<T>(fn: (tx: Tx, a: Admin) => Promise<T>): Promise<T> {
   const a = await admin();
   return sql().begin(async (tx) => {
     await tx`select set_config('app.role', 'admin', true), set_config('app.user_id', ${a.id}, true), set_config('app.client_id', '', true)`;
@@ -143,7 +143,7 @@ export function pickProject<T extends { name: string; client: string; owner: str
   return hits.length === 1 ? hits[0] : hits.length ? hits.slice(0, 5) : null;
 }
 
-async function resolveProject(q: string) {
+export async function resolveProject(q: string) {
   const o = await portalOverview();
   const hit = pickProject(q, o.projects);
   if (!hit) throw new PortalError(`I couldn't find a portal project for "${q}".${o.projects.length ? ` Projects: ${o.projects.slice(0, 8).map((p) => `${p.name} (${p.client})`).join(", ")}.` : ""}`);

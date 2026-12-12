@@ -19,6 +19,7 @@ import { memoryTool } from "./memory";
 import { tasksTool } from "./tasks";
 import { notesTool } from "./notes";
 import { navigationTool } from "./navigation";
+import { geoNearbyTool, geoFocusTool } from "./geo";
 import { openLinkTool } from "./openLink";
 import { openAppTool } from "./openApp";
 import { gmailTool } from "./gmail";
@@ -52,7 +53,7 @@ import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./what
 import { outreachDraftTool, outreachSendTool, outreachStatusTool, instagramConnectTool } from "./outreach";
 import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
 import { compassSummaryTool, compassCrmTool, compassOpenTool } from "./compass-summary";
-import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
+import { portalOverviewTool, portalProjectTool, portalReplyTool, portalProposalDraftTool, portalPriceListTool, portalPreviewTool } from "./portal";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
 import { businessIntelTool } from "./intel";
@@ -86,6 +87,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   tasksTool as ToolDefinition,
   notesTool as ToolDefinition,
   navigationTool as ToolDefinition,
+  geoNearbyTool as ToolDefinition,
+  geoFocusTool as ToolDefinition,
   openLinkTool as ToolDefinition,
   openAppTool as ToolDefinition,
   gmailTool as ToolDefinition,
@@ -139,6 +142,9 @@ const ALL_TOOLS: ToolDefinition[] = [
   portalOverviewTool as ToolDefinition,
   portalProjectTool as ToolDefinition,
   portalReplyTool as ToolDefinition,
+  portalProposalDraftTool as ToolDefinition,
+  portalPriceListTool as ToolDefinition,
+  portalPreviewTool as ToolDefinition,
   niosTool as ToolDefinition,
   activityTool as ToolDefinition,
   mikeAnalyzeTool as ToolDefinition,
