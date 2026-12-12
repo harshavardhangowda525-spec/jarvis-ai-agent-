@@ -452,7 +452,7 @@ const BRIDGES = new Set(["claude", "antigravity", "codex"]);
 /** How long to wait for a PC bridge's first word before the next brain answers. Pure (tested). */
 export function bridgeFirstWordMs(e: NodeJS.ProcessEnv = process.env): number {
   const n = Number((e.CLAUDE_FIRST_WORD_MS ?? "").trim());
-  return Number.isFinite(n) && n >= 5_000 ? Math.min(n, 300_000) : 30_000;
+  return Number.isFinite(n) && n >= 5_000 ? Math.min(n, 300_000) : 15_000;
 }
 
 export function parkFor(err: unknown, provider = ""): number {

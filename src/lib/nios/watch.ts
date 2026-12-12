@@ -108,8 +108,18 @@ export async function readSource(src: NiosSource) {
   return result;
 }
 
+/** A link without its one-time signature (NIOS's S3 links carry X-Amz-* that change on every visit). Pure (tested). */
+export function stableUrl(url: string): string {
+  const u = url.trim();
+  try {
+    const x = new URL(u);
+    for (const k of [...x.searchParams.keys()]) if (/^x-amz-|^(signature|expires|awsaccesskeyid|token|sig|se|sp|sv|sr)$/i.test(k)) x.searchParams.delete(k);
+    return x.toString().replace(/\?$/, "").toLowerCase();
+  } catch { return u.toLowerCase(); }
+}
+
 export const noticeFingerprint = (source: string, n: Pick<ParsedNotice, "url" | "title">) =>
-  createHash("sha256").update(`${source}|${n.url.trim().toLowerCase()}|${n.title.trim().toLowerCase().replace(/\s+/g, " ")}`).digest("hex").slice(0, 40);
+  createHash("sha256").update(`${source}|${stableUrl(n.url)}|${n.title.trim().toLowerCase().replace(/\s+/g, " ")}`).digest("hex").slice(0, 40);
 
 // ------------------------------------------------------------------ checking
 
@@ -141,7 +151,11 @@ export async function checkForUser(userId: string, opts: { force?: boolean } = {
     const known = new Set((await db.niosNotice.findMany({
       where: { userId, fingerprint: { in: withFp.map((x) => x.fp) } }, select: { fingerprint: true },
     })).map((x) => x.fingerprint));
-    const fresh = withFp.filter((x) => !known.has(x.fp));
+    // …and a notice already stored under the same title (its link may have been a signed one that changed)
+    const titled = new Set((await db.niosNotice.findMany({
+      where: { userId, source: s.key, title: { in: withFp.map((x) => x.n.title.slice(0, 2000)) } }, select: { title: true },
+    })).map((x) => x.title));
+    const fresh = withFp.filter((x) => !known.has(x.fp) && !titled.has(x.n.title.slice(0, 2000)));
     const firstRead = !baselined.has(s.key) && r.notices.length > 0;
     let announced = 0;
     for (const { n, fp } of fresh) {

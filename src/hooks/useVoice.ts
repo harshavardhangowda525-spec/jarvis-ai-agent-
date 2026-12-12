@@ -82,6 +82,8 @@ export type VoiceProfile = "jarvis" | "ev" | "darwin" | "ultron" | "mike" | "rob
 
 interface UseVoiceOptions {
   onTranscript: (text: string) => void;
+  /** Heard, but not taken as a command (e.g. it didn't sound like your voice). */
+  onIgnored?: (text: string, why: "voice") => void;
   onError?: (message: string) => void;
   autoListen?: boolean;
   /** Agent persona whose voice to use (server TTS voice + free browser voice). */
@@ -129,7 +131,7 @@ const TTS_TIMEOUT_MS = 20_000;
 const STT_TIMEOUT_MS = 30_000;
 const timeout = (ms: number): AbortSignal | undefined => (typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(ms) : undefined);
 
-export function useVoice({ onTranscript, onError, autoListen = true, voiceProfile = "jarvis" }: UseVoiceOptions) {
+export function useVoice({ onTranscript, onError, onIgnored, autoListen = true, voiceProfile = "jarvis" }: UseVoiceOptions) {
   const profileRef = useRef<VoiceProfile>(voiceProfile);
   const pendingSpeechRef = useRef("");
   const finishTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -211,6 +213,8 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
   const deliver = (text: string) => { if (muteCmdRef.current(text)) return; onTranscriptRef.current(text); };
   const onTranscriptRef = useRef(onTranscript);
   onTranscriptRef.current = onTranscript;
+  const onIgnoredRef = useRef(onIgnored);
+  onIgnoredRef.current = onIgnored;
 
   const fail = useCallback(
     (message: string, s: VoiceStatus = "error") => {
@@ -297,6 +301,8 @@ export function useVoice({ onTranscript, onError, autoListen = true, voiceProfil
       // JARVIS knows your voice and this wasn't you (someone else in the room, a video): ignore it
       if (json.data?.me === false) {
         console.info(`[voice] ignored another voice (${json.data?.score ?? "?"}): "${text.slice(0, 80)}"`);
+        // say so on screen — silently dropping it looked like "processing" forever
+        if (text) onIgnoredRef.current?.(text, "voice");
         if (enabledRef.current && !mutedRef.current) setStatusBoth("listening");
         return;
       }

@@ -229,12 +229,22 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   // what you just said, shown as a subtitle until JARVIS answers (speech-to-text on the server has no live words)
   const [youSaid, setYouSaid] = useState("");
   const youSaidTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showHeardHint = useCallback((text: string) => {
+    setYouSaid(text);
+    if (youSaidTimer.current) clearTimeout(youSaidTimer.current);
+    youSaidTimer.current = setTimeout(() => setYouSaid(""), 6_000);
+  }, []);
   const voice = useVoice({
     // only what's said TO JARVIS: "Jarvis, …", or a follow-up right after it spoke / you tapped the mic —
     // never the room (people talking, a video, speech-to-text inventing "Gracias." from noise)
     onTranscript: (t) => {
       const said = heardForJarvis(t, voiceActiveAtRef.current, Date.now(), { calledAt: voiceCalledAtRef.current });
-      if (!said) { console.info(`[voice] ignored (not said to JARVIS): "${t.slice(0, 80)}"`); return; }
+      if (!said) {
+        console.info(`[voice] ignored (not said to JARVIS): "${t.slice(0, 80)}"`);
+        // show it, so it never looks like JARVIS is stuck on "processing"
+        if (t.trim().split(/\s+/).length >= 3) showHeardHint(`${t.slice(0, 70)}${t.length > 70 ? "…" : ""} — say "Jarvis" first`);
+        return;
+      }
       // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
       if (/^Jarvis\b/i.test(said)) voiceCalledAtRef.current = Date.now();
       setYouSaid(said);
@@ -242,6 +252,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       youSaidTimer.current = setTimeout(() => setYouSaid(""), 12_000);
       sendRef.current(said);
     },
+    onIgnored: (t) => showHeardHint(`${t.slice(0, 60)}${t.length > 60 ? "…" : ""} — didn't sound like your voice (say "Jarvis, learn my voice" if this keeps happening)`),
     autoListen: true,
     voiceProfile: "jarvis",
   });

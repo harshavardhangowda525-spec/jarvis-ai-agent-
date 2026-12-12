@@ -48,11 +48,11 @@ describe("Codex on the PC (ChatGPT plan) after Google", () => {
 });
 
 describe("a stuck PC bridge doesn't leave JARVIS on 'processing'", () => {
-  it("waits 30 s for the first word by default (CLAUDE_FIRST_WORD_MS changes it)", async () => {
+  it("waits 15 s for the first word by default (CLAUDE_FIRST_WORD_MS changes it)", async () => {
     const { bridgeFirstWordMs } = await import("@/lib/ai/agent");
-    expect(bridgeFirstWordMs({} as never)).toBe(30_000);
+    expect(bridgeFirstWordMs({} as never)).toBe(15_000);
     expect(bridgeFirstWordMs({ CLAUDE_FIRST_WORD_MS: "45000" } as never)).toBe(45_000);
-    expect(bridgeFirstWordMs({ CLAUDE_FIRST_WORD_MS: "100" } as never)).toBe(30_000);
+    expect(bridgeFirstWordMs({ CLAUDE_FIRST_WORD_MS: "100" } as never)).toBe(15_000);
   });
   it("skips Claude for 5 minutes after it timed out, so the next replies come from Groq straight away", async () => {
     const { parkFor } = await import("@/lib/ai/agent");

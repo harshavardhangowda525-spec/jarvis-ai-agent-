@@ -59,3 +59,14 @@ describe("phantom speech from the room (log of 11 Dec)", () => {
     expect(looksForeign("no, not that one")).toBe(false);
   });
 });
+
+describe("NIOS notices aren't re-announced when their link is re-signed", () => {
+  it("drops the one-time S3 signature from the link", async () => {
+    const { stableUrl, noticeFingerprint } = await import("@/lib/nios/watch");
+    const a = "https://media-voc.s3.ap-south-1.amazonaws.com/2026/Aug/04/aGBff9.pdf?X-Amz-Credential=abc&X-Amz-Signature=111&X-Amz-Date=1";
+    const b = "https://media-voc.s3.ap-south-1.amazonaws.com/2026/Aug/04/aGBff9.pdf?X-Amz-Credential=xyz&X-Amz-Signature=222&X-Amz-Date=2";
+    expect(stableUrl(a)).toBe("https://media-voc.s3.ap-south-1.amazonaws.com/2026/aug/04/agbff9.pdf");
+    expect(noticeFingerprint("voc", { url: a, title: "Fee" })).toBe(noticeFingerprint("voc", { url: b, title: "Fee" }));
+    expect(stableUrl("https://nios.ac.in/notice?id=5")).toBe("https://nios.ac.in/notice?id=5");
+  });
+});
