@@ -82,16 +82,18 @@ export function AppShell({
   // (each follow-up/demo is emailed once; the server decides what's due)
   // smooth on any laptop: decide lite / full rendering once
   useEffect(() => { initPerfMode(); }, []);
-  // tell the laptop's orb the dashboard is open and on screen, so it stops listening (the dashboard has its own mic)
+  // tell the laptop's orb when the dashboard is listening itself (so they don't both answer)
   useEffect(() => {
     const send = (action: "beat" | "away") => {
       const body = JSON.stringify({ action });
       if (action === "away" && navigator.sendBeacon) { navigator.sendBeacon("/api/desktop/presence", new Blob([body], { type: "application/json" })); return; }
       void fetch("/api/desktop/presence", { method: "POST", headers: { "Content-Type": "application/json" }, body, keepalive: true }).catch(() => {});
     };
-    const tick = () => send(document.visibilityState === "visible" ? "beat" : "away");
+    // only while the dashboard's OWN mic is on (JARVIS console, voice started, not muted). On the map, the calendar,
+    // settings… or before you start the voice, nothing here listens — so the orb must keep listening.
+    const tick = () => send(document.visibilityState === "visible" && (window as unknown as { __jvMicOn?: boolean }).__jvMicOn === true ? "beat" : "away");
     tick();
-    const id = setInterval(tick, 10_000);
+    const id = setInterval(tick, 5_000);
     const onVis = () => tick();
     const onHide = () => send("away");
     document.addEventListener("visibilitychange", onVis);

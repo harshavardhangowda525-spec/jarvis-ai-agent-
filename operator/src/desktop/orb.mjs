@@ -258,6 +258,11 @@ export class CornerOrb {
       }
       this.set("thinking", { mode: "thinking", tag: "BRAIN", title: subtitle(cmd, 160), wave: "0" });
       const r = await this.api("/api/desktop/ask", { text: cmd });
+      // "pull up the calendar", "show me the nearest cafés", "show me the studio": open that page in front of you
+      if (typeof r.navigate === "string" && r.navigate.startsWith("/dashboard")) {
+        const l = this.link();
+        if (l) { try { (this.openImpl ?? openApp)(`${l.url}${r.navigate}`); this.h.cmd("front", "JARVIS"); } catch (e) { log.warn(`[orb] couldn't open ${r.navigate}: ${e.message}`); } }
+      }
       const did = (r.did ?? []).slice(0, 4).map((t) => ({ t: subtitle(t, 70), s: "done" }));
       await this.say(r.reply || "Done.", did, r.popup);
     } catch (e) {

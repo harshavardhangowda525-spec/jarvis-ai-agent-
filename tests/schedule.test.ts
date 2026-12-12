@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { dueNow, istParts } from "@/lib/schedule/plan";
 
 const ist = (d: string, hm: string) => new Date(`${d}T${hm}:00+05:30`);
@@ -76,5 +76,17 @@ describe("away from the laptop → JARVIS calls instead", () => {
   it("away but no call possible (quiet hours) → says it on the laptop", async () => {
     const r = await mk(600, { ok: true, data: { called: false, why: "quiet hours" } });
     expect(r.said).toEqual(["Hey buddy…"]);
+  });
+});
+
+describe("orb opens the page JARVIS chose (calendar, map, studio)", () => {
+  it("'pull up the calendar' through the orb opens the calendar window", async () => {
+    const { CornerOrb } = await import("../operator/src/desktop/orb.mjs");
+    const open = vi.fn();
+    const fetchImpl = async () => new Response(JSON.stringify({ ok: true, data: { reply: "Here's your week, sir.", did: [], navigate: "/dashboard/calendar" } }));
+    const orb = new CornerOrb({ handsImpl: { on() {}, cmd() {}, card() {} } as never, link: () => ({ url: "http://localhost:3000", token: "t" }), fetchImpl: fetchImpl as never, platform: "win32", env: {} as never, open: open as never });
+    orb.say = (async () => {}) as never;
+    await orb.heard("jarvis pull up the calendar", "");
+    expect(open).toHaveBeenCalledWith("http://localhost:3000/dashboard/calendar");
   });
 });

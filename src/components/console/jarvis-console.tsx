@@ -944,6 +944,12 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
     wasStreaming.current = agent.streaming;
   }, [agent.streaming, agent.activity]);
 
+  // the orb on this laptop stays quiet only while THIS mic is really listening (see app-shell)
+  const micOn = voiceStarted && !voice.muted && voice.enabled && voice.status !== "denied" && voice.status !== "error";
+  useEffect(() => {
+    (window as unknown as { __jvMicOn?: boolean }).__jvMicOn = micOn;
+    return () => { (window as unknown as { __jvMicOn?: boolean }).__jvMicOn = false; };
+  }, [micOn]);
   const orbState: OrbState = (() => {
     if (voice.status === "denied" || voice.status === "error") return "error";
     if (voice.status === "speaking") return "speaking";
