@@ -54,6 +54,13 @@ export const RECURRING: { at: string; title: string; days: number[] }[] = [
   { at: "07:00", title: "Weekly body measurement", days: [0] },
 ];
 
+/** Every N days from a start date (counted in IST days). */
+export const EVERY_N: { at: string; title: string; every: number; from: string }[] = [
+  { at: "07:30", title: "Replace your towel", every: 3, from: "2026-12-12" },
+  { at: "20:45", title: "Replace your pillow cover", every: 3, from: "2026-12-12" },
+];
+const dayNo = (ymd: string) => Math.round(Date.parse(`${ymd}T00:00:00Z`) / 86_400_000);
+
 export const JOURNAL = ["What did I accomplish today?", "What was my biggest win?", "What did I struggle with?", "What did I learn?", "How did I perform in my business?", "What can I improve tomorrow?", "What are tomorrow's top priorities?"];
 
 export const LEAD_MIN = 3;
@@ -89,6 +96,11 @@ export function dueNow(now: Date, windowMin = 6): Due[] {
     if (r.days.length && !r.days.includes(dow)) continue;
     if (!inWin(min(r.at))) continue;
     out.push({ key: `${date}|r|${r.at}|${r.title}`, title: r.title, text: `Reminder, buddy: ${r.title}.`, at: r.at });
+  }
+  for (const r of EVERY_N) {
+    const d = dayNo(date) - dayNo(r.from);
+    if (d < 0 || d % r.every !== 0 || !inWin(min(r.at))) continue;
+    out.push({ key: `${date}|n|${r.at}|${r.title}`, title: r.title, text: `Reminder, buddy: ${r.title.toLowerCase()} today.`, at: r.at });
   }
   return out;
 }

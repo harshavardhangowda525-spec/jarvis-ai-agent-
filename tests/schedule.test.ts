@@ -23,3 +23,11 @@ describe("daily schedule reminders (IST)", () => {
     expect(a[0].key).toBe(b[0].key);
   });
 });
+
+describe("every-3-days reminders from 12 Dec", () => {
+  it("towel at 07:30 and pillow cover at 20:45 on the 12th, 15th, 18th…", () => {
+    expect(dueNow(new Date("2026-12-12T07:30:00+05:30")).map((d) => d.title)).toContain("Replace your towel");
+    expect(dueNow(new Date("2026-12-15T20:45:00+05:30")).map((d) => d.title)).toContain("Replace your pillow cover");
+    expect(dueNow(new Date("2026-12-13T07:30:00+05:30")).map((d) => d.title)).not.toContain("Replace your towel");
+  });
+});
