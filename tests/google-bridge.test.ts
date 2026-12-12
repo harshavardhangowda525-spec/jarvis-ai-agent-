@@ -65,8 +65,9 @@ describe("a stuck PC bridge doesn't leave JARVIS on 'processing'", () => {
 describe("brain order: Claude first, then Groq, then Codex — never Gemini", () => {
   it("is the default for every agent", async () => {
     const { brainOrder } = await import("@/lib/ai/agent");
-    expect(brainOrder({} as never)).toEqual(["claude", "groq", "codex"]);
-    expect(brainOrder({ BRAIN_ORDER: "claude, codex, groq" } as never)).toEqual(["claude", "codex", "groq"]);
+    expect(brainOrder({} as never)).toEqual(["claude", "claude2", "codex"]);
+    expect(brainOrder({ BRAIN_ORDER: "claude,groq,gemini,codex" } as never)).toEqual(["claude", "codex"]);
+    expect(brainOrder({ BRAIN_ORDER: "claude, codex, groq" } as never)).toEqual(["claude", "codex"]);
     expect(brainOrder({ BRAIN_ORDER: "off" } as never)).toBeNull();
   });
 });
@@ -74,8 +75,8 @@ describe("brain order: Claude first, then Groq, then Codex — never Gemini", ()
 describe("ASTON builds websites with Codex first", () => {
   it("codex, then claude — not groq (keeps Groq's free limit for your chat), never gemini", async () => {
     const { astonOrder } = await import("@/lib/ai/agent");
-    expect(astonOrder({} as never)).toEqual(["codex", "claude"]);
-    expect(astonOrder({ ASTON_BRAIN_ORDER: "codex,gemini,groq" } as never)).toEqual(["codex", "groq"]);
+    expect(astonOrder({} as never)).toEqual(["codex", "claude", "claude2"]);
+    expect(astonOrder({ ASTON_BRAIN_ORDER: "codex,gemini,groq" } as never)).toEqual(["codex"]);
     expect(astonOrder({ ASTON_BRAIN_ORDER: "off" } as never)).toBeNull();
   });
 });

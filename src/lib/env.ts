@@ -379,7 +379,7 @@ const AI_DEFAULT_MODEL: Record<string, string> = {
 };
 
 /** Order tried when falling back (a provider is skipped if not configured). */
-const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "antigravity", "codex", "ollama"];
+const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "claude2", "antigravity", "codex", "ollama"];
 
 /** Human labels for the provider picker. */
 export const AI_PROVIDER_LABELS: Record<string, string> = {
@@ -464,6 +464,11 @@ function buildAiConfig(provider: string, brain?: BrainEndpoint | null): AiConfig
         timeoutMs: env.claudeTimeoutMs,
       };
     }
+    case "claude2":
+      // your second Claude account's bridge on this PC (same key, its own sign-in) — after "claude"
+      return (process.env.CLAUDE2_BRIDGE_URL ?? "").trim() && env.claudeBridgeKey
+        ? { provider, kind: "openai", apiKey: env.claudeBridgeKey, baseUrl: ollamaV1(process.env.CLAUDE2_BRIDGE_URL!.trim()), model: env.claudeModel || AI_DEFAULT_MODEL.claude, timeoutMs: env.claudeTimeoutMs }
+        : null;
     case "antigravity":
       // Gemini CLI on this PC, signed in with your Google AI plan (only when JARVIS runs on the PC)
       return env.googleBridgeUrl && env.googleBridgeKey

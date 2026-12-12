@@ -382,7 +382,7 @@ export function withCodex(list: string[], on: boolean): string[] {
 export function astonOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
   const raw = (e.ASTON_BRAIN_ORDER ?? "").trim();
   if (/^(off|0|false|no)$/i.test(raw)) return null;
-  const list = (raw || "codex,claude").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini");
+  const list = (raw || "codex,claude,claude2").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini" && p !== "groq" && p !== "antigravity");
   return list.length ? [...new Set(list)] : null;
 }
 
@@ -390,8 +390,9 @@ export function astonOrder(e: NodeJS.ProcessEnv = process.env): string[] | null 
 export function brainOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
   const raw = (e.BRAIN_ORDER ?? "").trim();
   if (/^(off|0|false|no|legacy)$/i.test(raw)) return null;
-  const list = (raw || "claude,groq,codex").toLowerCase().split(/[\s,>]+/).filter(Boolean).filter((p) => p !== "auto");
-  return list.length ? [...new Set(list)] : ["claude", "groq", "codex"];
+  // only your two Claude accounts, then Codex — never Groq, Gemini or Antigravity
+  const list = (raw || "claude,claude2,codex").toLowerCase().split(/[\s,>]+/).filter(Boolean).filter((p) => !["auto", "groq", "gemini", "antigravity"].includes(p));
+  return list.length ? [...new Set(list)] : ["claude", "claude2", "codex"];
 }
 
 export function withClaude(own: string[], o: { all: boolean; fallback: boolean }): string[] {
@@ -469,7 +470,7 @@ export function geminiTextBackups(e: NodeJS.ProcessEnv = process.env): string[] 
 }
 
 /** How long to skip a provider after this error (0 = don't). */
-const BRIDGES = new Set(["claude", "antigravity", "codex"]);
+const BRIDGES = new Set(["claude", "claude2", "antigravity", "codex"]);
 /** How long to wait for a PC bridge's first word before the next brain answers. Pure (tested). */
 export function bridgeFirstWordMs(e: NodeJS.ProcessEnv = process.env): number {
   const n = Number((e.CLAUDE_FIRST_WORD_MS ?? "").trim());
@@ -481,7 +482,7 @@ export function parkFor(err: unknown, provider = ""): number {
   // a PC bridge that didn't answer in time: skip it for 5 minutes so the next replies are instant
   if (BRIDGES.has(provider) && (err as Error)?.name === "FirstTokenTimeout") return 5 * 60_000;
   // Claude's plan limit lasts hours/days: check again every 10 minutes (Google answers meanwhile), not every reply
-  if ((provider === "claude" || provider === "antigravity" || provider === "codex") && e?.status === 429) return 10 * 60_000;
+  if ((provider === "claude" || provider === "claude2" || provider === "antigravity" || provider === "codex") && e?.status === 429) return 10 * 60_000;
   const h = e?.headers as any;
   const retryAfter = Number(typeof h?.get === "function" ? h.get("retry-after") : h?.["retry-after"]);
   if (e?.status === 429) return Math.min(Math.max(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 20_000, 5_000), 10 * 60_000);

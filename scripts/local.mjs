@@ -427,6 +427,19 @@ if (claudeWanted) {
   else say("  ! The Claude bridge didn't start (see the [claude] lines above) — the agents use their other brains.");
 }
 
+// ---- 4b2. Your SECOND Claude account (CLAUDE2_CONFIG_DIR = a separate Claude sign-in folder) — the brain after Claude
+let claude2Url = "";
+if (claudeWanted && (appEnv.CLAUDE2_CONFIG_DIR || "").trim()) {
+  const port2 = CLAUDE_PORT + 1;
+  if (await up(`http://127.0.0.1:${port2}/health`)) say("  Second Claude bridge already running — using it.");
+  else {
+    say("  Starting the second Claude bridge (your other Claude account)…");
+    start("claude2", ["claude-bridge.mjs"], { cwd: EDITH, env: { CLAUDE_CONFIG_DIR: appEnv.CLAUDE2_CONFIG_DIR.trim(), CLAUDE_BRIDGE_LOCAL_ONLY: "1", CLAUDE_BRIDGE_KEY: claudeKey, CLAUDE_BRIDGE_PORT: String(port2), ...(appEnv.CLAUDE_MODEL ? { CLAUDE_MODEL: appEnv.CLAUDE_MODEL } : {}), ...(appEnv.CLAUDE_BIN ? { CLAUDE_BIN: appEnv.CLAUDE_BIN } : {}) } });
+  }
+  if (await waitFor(`http://127.0.0.1:${port2}/health`, 45)) claude2Url = `http://127.0.0.1:${port2}`;
+  else say("  ! The second Claude bridge didn't start (see the [claude2] lines above).");
+}
+
 // ---- 4c. Google on this PC (your Antigravity / Google AI plan) — the brain right after Claude -------------
 // Antigravity can't be asked things by apps, so this uses Google's Gemini CLI signed in with the same Google
 // account. Installed (npm i -g @google/gemini-cli, then `gemini` once → Login with Google) → started here.
@@ -525,6 +538,7 @@ start("jarvis", [nextBin, "start", "-p", String(PORT)], {
       BRAIN_PRIORITY: appEnv.BRAIN_PRIORITY || "first",        // only matters with JARVIS_PROVIDER=auto
     } : {}),
     ...(claudeUrl ? { CLAUDE_BRIDGE_URL: claudeUrl, CLAUDE_BRIDGE_KEY: claudeKey, CLAUDE_MODEL: appEnv.CLAUDE_MODEL || "sonnet" } : {}),
+    ...(claude2Url ? { CLAUDE2_BRIDGE_URL: claude2Url } : {}),
     ...(googleUrl ? { GOOGLE_BRIDGE_URL: googleUrl, GOOGLE_BRIDGE_KEY: googleKey } : {}),
     ...(codexUrl ? { CODEX_BRIDGE_URL: codexUrl, CODEX_BRIDGE_KEY: codexKey } : {}),
     ...aiKeys.values,
