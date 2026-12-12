@@ -239,7 +239,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
     // only what's said TO JARVIS: "Jarvis, …", or a follow-up right after it spoke / you tapped the mic —
     // never the room (people talking, a video, speech-to-text inventing "Gracias." from noise)
     onTranscript: (t) => {
-      const said = heardForJarvis(t, voiceActiveAtRef.current, Date.now(), { calledAt: voiceCalledAtRef.current, requireWake: /^(1|on|true|yes)$/i.test(process.env.NEXT_PUBLIC_JARVIS_WAKE_WORD ?? "") });
+      const said = heardForJarvis(t, voiceActiveAtRef.current, Date.now(), { calledAt: voiceCalledAtRef.current, requireWake: /^(1|on|true|yes)$/i.test(process.env.NEXT_PUBLIC_JARVIS_WAKE_WORD ?? ""), musicPlaying: (window as unknown as { __jvMusic?: boolean }).__jvMusic === true });
       if (!said) {
         console.info(`[voice] ignored (not said to JARVIS): "${t.slice(0, 80)}"`);
         // show it, so it never looks like JARVIS is stuck on "processing"

@@ -48,7 +48,7 @@ export const SESSION_MS = 90_000;
 const MAX_FOLLOW_UP_WORDS = 30;
 
 // common words of the languages a TV/video in the room tends to be in (Whisper writes them out as text)
-const FOREIGN_WORD = /^(el|la|los|las|un|una|que|de|del|y|en|es|no|para|por|con|pero|muy|ahora|vamos|tener|estábamos|hacer|caer|crédito|su|ver|como|qué|está|estoy|ainda|não|nao|você|voce|uma|um|os|as|do|da|dos|das|em|com|mas|isso|isto|então|aqui|adiós|adios|hola|bueno|vale|tchau|olá|oui|non|je|tu|il|elle|nous|vous|les|des|est|et|mais|pas|ça|c'est|der|die|das|und|ist|nicht|ich|du|ja|nein)$/i;
+const FOREIGN_WORD = /^(el|la|los|las|un|una|que|de|del|y|en|es|no|para|por|con|pero|muy|ahora|vamos|tener|estábamos|hacer|caer|crédito|su|ver|como|qué|está|estoy|ainda|não|nao|você|voce|uma|um|os|as|do|da|dos|das|em|com|mas|isso|isto|então|aqui|adiós|adios|hola|bueno|vale|tchau|olá|aí|oi|tudo|bem|beleza|cara|né|oui|non|je|tu|il|elle|nous|vous|les|des|est|et|mais|pas|ça|c'est|der|die|das|und|ist|nicht|ich|du|ja|nein)$/i;
 
 /** Spanish / Portuguese / French / German speech (from a video, TV, people nearby) — not you talking to JARVIS. */
 export function looksForeign(text: string): boolean {
@@ -61,7 +61,21 @@ export function looksForeign(text: string): boolean {
   return hits >= 2 ? hits / words.length >= 0.25 : words.length <= 2 && hits === 1 && !/^no$/.test(words[0]);
 }
 
+// one or two words only count when they're a real command ("mute", "stop", "next song"); otherwise they're
+// almost always speech-to-text guessing at music, a video or the room ("Banili.", "Oh, mute." from a song)
+const SHORT_OK = /^(jarvis\b.*|(open|show|close|call|play|stop|pause|resume|mute|unmute|next|skip|louder|quieter|volume|turn|go|pull|search|find|order|remind|cancel|wake|shut|sleep|start|send|read|check|what|what's|how|who|where|when|zoom|navigate|book|text|message|email)\b.*)$/i;
+
+/** Speech-to-text stuttering on music / a video: the same few words over and over ("It's on the... It's on the..."). Pure (tested). */
+export function isMumble(text: string): boolean {
+  const words = String(text || "").toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+  if (words.length < 4) return false;
+  const uniq = new Set(words).size;
+  return uniq / words.length <= 0.5;
+}
+
 export type HeardOptions = {
+  /** music is playing on this computer: only "Jarvis, …" counts (otherwise the lyrics become commands) */
+  musicPlaying?: boolean;
   /** true = only "Jarvis, …" (and short follow-ups right after it spoke) count — NEXT_PUBLIC_JARVIS_WAKE_WORD=on */
   requireWake?: boolean;
   /** when you last said "Jarvis…" or tapped the mic on — follow-ups only inside that conversation */
@@ -87,7 +101,9 @@ export function heardForJarvis(text: string, activeAt: number | null, now = Date
   }
   // no "Jarvis" needed (any length) — only noise, filler and other languages from a TV/video are dropped.
   // opts.requireWake brings the old rule back (follow-ups only right after JARVIS spoke).
-  if (looksForeign(t)) return null;
+  if (looksForeign(t) || isMumble(t)) return null;
+  if (t.replace(/[^\p{L}\p{N}' ]+/gu, " ").trim().split(/\s+/).length <= 2 && !SHORT_OK.test(t.replace(/[.!?,]+/g, "").trim())) return null;
+  if (opts.musicPlaying) return null;
   if (!opts.requireWake) return t;
   if (activeAt == null || now - activeAt > FOLLOW_UP_MS) return null;
   const calledAt = opts.calledAt === undefined ? activeAt : opts.calledAt;

@@ -84,3 +84,22 @@ describe("no wake word needed (default)", () => {
     expect(heardForJarvis("okay", null, 1)).toBeNull();
   });
 });
+
+describe("phantom words from music / videos (log of 12 Dec)", () => {
+  it.each(["Banili.", "E aí", "It's on the... It's on the... I'll get the... I'll get the...", "Hmm yeah"])("drops %s", (t) => {
+    expect(heardForJarvis(t, null, 1)).toBeNull();
+  });
+  it("keeps real short commands", () => {
+    expect(heardForJarvis("mute", null, 1)).toBe("mute");
+    expect(heardForJarvis("next song", null, 1)).toBe("next song");
+    expect(heardForJarvis("stop the music", null, 1)).toBe("stop the music");
+  });
+  it("while music plays, only 'Jarvis, …' counts", () => {
+    expect(heardForJarvis("I'm going to go to the next video.", null, 1, { musicPlaying: true })).toBeNull();
+    expect(heardForJarvis("Oh, mute.", null, 1, { musicPlaying: true })).toBeNull();
+    expect(heardForJarvis("Jarvis, turn the music down", null, 1, { musicPlaying: true })).toMatch(/^Jarvis/);
+  });
+  it("normal long commands still go through without 'Jarvis'", () => {
+    expect(heardForJarvis("Okay buddy, I just wanted to check out what's on my email inbox", null, 1)).toBeTruthy();
+  });
+});

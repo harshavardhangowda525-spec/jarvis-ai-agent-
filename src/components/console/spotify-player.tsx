@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
  */
 type SpotifyPlayerApi = {
   connect: () => Promise<boolean>; disconnect: () => void; activateElement?: () => Promise<void>;
-  addListener: (ev: string, cb: (x: { device_id?: string; message?: string }) => void) => void;
+  addListener: (ev: string, cb: (x: { device_id?: string; message?: string } & Record<string, unknown>) => void) => void;
 };
 declare global {
   interface Window { Spotify?: { Player: new (o: { name: string; getOAuthToken: (cb: (t: string) => void) => void; volume?: number }) => SpotifyPlayerApi }; onSpotifyWebPlaybackSDKReady?: () => void; __jvSpotify?: SpotifyPlayerApi }
@@ -34,6 +34,8 @@ export function SpotifyPlayer({ armed }: { armed: boolean }) {
       const boot = () => {
         if (dead || !window.Spotify || window.__jvSpotify) return;
         const p = new window.Spotify.Player({ name: "JARVIS", volume: 0.8, getOAuthToken: (cb) => { void token().then((t) => t && cb(t)); } });
+        // music playing here → JARVIS only takes "Jarvis, …" (so song lyrics don't become commands)
+        p.addListener("player_state_changed", (st) => { (window as unknown as { __jvMusic?: boolean }).__jvMusic = !!st && !(st as unknown as { paused?: boolean }).paused; });
         p.addListener("ready", ({ device_id }) => console.info(`[spotify] the dashboard is a Spotify speaker now ("JARVIS" ${device_id?.slice(0, 6)}…)`));
         for (const ev of ["initialization_error", "authentication_error", "account_error"]) p.addListener(ev, ({ message }) => console.warn(`[spotify] ${ev}: ${message} — reconnect Spotify in Settings → Integrations (Premium needed)`));
         window.__jvSpotify = p;
