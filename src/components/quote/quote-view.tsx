@@ -10,7 +10,7 @@ import { useEffect, useRef } from "react";
 export type QuotePrint = {
   id: string; number: string; business: string; client: string | null; date: string; validUntil: string | null;
   lines: { service: string; description: string | null; quantity: number; amount: string }[];
-  subtotal: string; discount: string | null; tax: string | null; total: string;
+  portal?: string | null; subtotal: string; discount: string | null; tax: string | null; total: string;
 };
 
 const day = (s: string | null) => (s ? new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -39,6 +39,7 @@ export function QuoteView({ q, onSay, onClose }: { q: QuotePrint; onSay: (t: str
         <div style={{ animationDelay: "1s" }}>Quotation {q.number} created</div>
         <div style={{ animationDelay: "3s" }}>Terms &amp; agreement added</div>
         <div style={{ animationDelay: "4.7s" }}>PDF downloaded to this PC</div>
+        {q.portal && <div style={{ animationDelay: "5s" }}>Portal proposal {q.portal} drafted</div>}
       </div>
       <div className="printer"><span>JARVIS PRINT</span><i /></div>
       <div className="clip"><div className="paper"><div className="laser" />
