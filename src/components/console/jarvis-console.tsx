@@ -22,6 +22,7 @@ import { heardForJarvis } from "@/lib/voice/addressed";
 import { SpotifyPlayer } from "./spotify-player";
 import { GeoView } from "@/components/geo/geo-view";
 import { CalendarView } from "@/components/calendar/calendar-view";
+import { SwiggyView, type SwiggyState } from "@/components/swiggy/swiggy-view";
 import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
@@ -220,6 +221,10 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   // the map and the calendar open OVER the console, so JARVIS keeps listening and talking there; "back to normal" closes them
   const [overlay, setOverlay] = useState<null | { kind: "geo" | "calendar"; q?: string }>(null);
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
+  // The Swiggy order screen: steps are noted quietly; it opens once a cart is touched or the bill is ready.
+  const [swiggy, setSwiggy] = useState<SwiggyState | null>(null);
+  const swiggyRef = useRef(swiggy); swiggyRef.current = swiggy;
+  const swiggySteps = useRef<string[]>([]);
   const onNavigate = useCallback((path: string) => {
     if (path.startsWith("/dashboard/geo")) {
       const q = new URL(path, "http://x").searchParams.get("q") ?? undefined;
@@ -258,6 +263,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
         return;
       }
       // "back to normal" / "close the map": the map or calendar closes, back to the dashboard
+      if (swiggyRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(order|swiggy|bill|window)|go back)\b/i.test(said)) { setSwiggy(null); return; }
       if (overlayRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(map|calendar|window)|exit (the )?(map|calendar)|go back)\b/i.test(said)) { setOverlay(null); return; }
       // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
       if (/^Jarvis\b/i.test(said)) voiceCalledAtRef.current = Date.now();
@@ -340,6 +346,17 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       holdExecuting();
       if (t.status === "ok") turnTool.current = true;
       else if (!turnFailed.current) { turnFailed.current = true; motion.current?.anomaly(); }
+    },
+    onSwiggy: (e) => {
+      if (e.phase === "step" && e.step) {
+        swiggySteps.current = [...swiggySteps.current, e.step].slice(-12);
+        if (swiggyRef.current || /cart/i.test(e.step)) setSwiggy((p) => ({ ...p, steps: swiggySteps.current }));
+      } else if (e.phase === "checkout") setSwiggy({ steps: swiggySteps.current, bill: e.bill });
+      else if (e.phase === "placed") {
+        setSwiggy((p) => ({ steps: p?.steps ?? swiggySteps.current, bill: p?.bill, placed: true }));
+        swiggySteps.current = [];
+        setTimeout(() => setSwiggy((p) => (p?.placed ? null : p)), 30000);
+      }
     },
     onNavigate,
     onOpenApp: (names) => { void openAppsRef.current("", names); },
@@ -1323,6 +1340,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
 
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
       <SpotifyPlayer armed={voiceStarted} />
+      {swiggy && <SwiggyView state={swiggy} onSay={(t) => void agent.send(t)} onClose={() => { setSwiggy(null); swiggySteps.current = []; }} />}
       {overlay && (
         <Suspense fallback={null}>
           {overlay.kind === "geo" ? <GeoView key={overlay.q ?? "geo"} q={overlay.q} onClose={() => setOverlay(null)} /> : <CalendarView onClose={() => setOverlay(null)} />}

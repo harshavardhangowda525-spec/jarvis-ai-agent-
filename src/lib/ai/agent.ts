@@ -49,6 +49,8 @@ export type AgentEvent =
   | { type: "link"; url: string; label: string }
   /** A task started on JARVIS's own cloud PC (Hyperbrowser) — the phone app can watch it live. */
   | { type: "cloud_task"; id: string; liveUrl: string | null }
+  /** A Swiggy order in progress — the console shows the steps and the bill (cash on delivery). */
+  | { type: "swiggy"; phase: "step" | "checkout" | "placed"; step?: string; bill?: unknown }
   /** A Magic Hour render still in progress — the app keeps checking and shows it when done. */
   | { type: "pending_media"; kind: "image" | "video"; projectId: string; label: string; fallback?: { prompt: string; seconds?: number; aspect?: "square" | "portrait" | "landscape" } }
   | { type: "provider"; name: string }
@@ -581,6 +583,12 @@ async function* runOneTool(
     }
     if (data && typeof data.openUrl === "string") {
       yield { type: "open", url: data.openUrl, label: String(data.label ?? "link") };
+    }
+    if (tool.name === "swiggy_order" && data) {
+      yield data.placed === true ? { type: "swiggy", phase: "placed" } : { type: "swiggy", phase: "checkout", bill: data.bill };
+    } else if (tool.name === "swiggy") {
+      const ri = rawInput as { domain?: unknown; name?: unknown } | null;
+      if ((ri?.domain === "food" || ri?.domain === "im") && typeof ri.name === "string") yield { type: "swiggy", phase: "step", step: ri.name.slice(0, 60) };
     }
     if (data && typeof data.cloudTaskId === "string") {
       yield { type: "cloud_task", id: data.cloudTaskId, liveUrl: typeof data.liveUrl === "string" && data.liveUrl.startsWith("https://") ? data.liveUrl : null };
