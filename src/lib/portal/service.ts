@@ -61,11 +61,19 @@ async function admin(): Promise<Admin> {
 
 /** Run as your portal admin, inside the portal's Row Level Security. */
 export async function asAdmin<T>(fn: (tx: Tx, a: Admin) => Promise<T>): Promise<T> {
-  const a = await admin();
-  return sql().begin(async (tx) => {
-    await tx`select set_config('app.role', 'admin', true), set_config('app.user_id', ${a.id}, true), set_config('app.client_id', '', true)`;
-    return fn(tx as unknown as Tx, a);
-  }) as Promise<T>;
+  const run = async () => {
+    const a = await admin();
+    return sql().begin(async (tx) => {
+      await tx`select set_config('app.role', 'admin', true), set_config('app.user_id', ${a.id}, true), set_config('app.client_id', '', true)`;
+      return fn(tx as unknown as Tx, a);
+    }) as Promise<T>;
+  };
+  try { return await run(); } catch (e) {
+    // a dropped / cold connection (Neon waking up) is retried once — the transaction rolled back, so it's safe
+    if (!/ECONNRESET|CONNECTION_ENDED|CONNECTION_CLOSED|terminating connection|Connection terminated|ETIMEDOUT|EPIPE|socket hang up/i.test(String((e as Error)?.message ?? e))) throw e;
+    await new Promise((r) => setTimeout(r, 800));
+    return run();
+  }
 }
 
 /** Weighted share of completed milestones — the portal's own formula. Pure (tested). */

@@ -44,7 +44,7 @@ async function toPortal(userId: string, business: string, q: Q): Promise<{ draft
     const brief = `Quotation ${q.number} for ${business}: ${q.items.map((x) => `${x.service}${x.quantity > 1 ? ` × ${x.quantity}` : ""}${x.description ? ` (${x.description})` : ""}`).join("; ")}.${q.discount ? ` Quotation includes a discount of ${money(q.discount, q.currency)} — total ${money(q.total, q.currency)}.` : ""}`;
     const r = await draftPortalProposal(userId, {
       client: business, title: `${q.items[0]?.service ?? "Services"}${q.items.length > 1 ? ` + ${q.items.length - 1} more` : ""} — ${q.number}`, brief,
-      items: q.items.map((x) => ({ service: x.service, quantity: x.quantity, price: x.unitPrice })), terms, textTimeoutMs: 45_000,
+      items: q.items.map((x) => ({ service: x.service, quantity: x.quantity, price: x.unitPrice })), terms, textTimeoutMs: 25_000,
     });
     const notes = [...r.notes, ...(q.discount ? [`Apply the ${money(q.discount, q.currency)} discount in the portal so its total matches the quotation.`] : [])];
     return { drafted: true, number: r.number, note: `Draft proposal ${r.number} in the portal (not sent — review and send it there).${notes.length ? ` ${notes.join(" ")}` : ""}` };

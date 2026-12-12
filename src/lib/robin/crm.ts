@@ -279,19 +279,27 @@ export async function findLeadsByName(userId: string, query: string, take = 5): 
     where: { userId, OR: [{ businessName: { contains: query.trim(), mode: "insensitive" } }, ...words.map((w) => ({ businessName: { contains: w, mode: "insensitive" as const } }))] },
     take: 60, orderBy: { updatedAt: "desc" },
   });
+  // filler words don't count when comparing names ("Physiotherapy Regain and Rehab Center" = "Regain Physiotherapy and Rehab")
+  const FILL = new Set(["the", "and", "of", "a", "an", "center", "centre", "clinic", "pvt", "ltd", "private", "limited", "co", "company"]);
+  const key = (s: string) => s.split(" ").filter((w) => w && !FILL.has(w));
+  const qk = key(q).length ? key(q) : q.split(" ");
   const rank = (l: RobinLead) => {
     const n = normName(l.businessName);
     if (n === q) return 100;
+    const nk = key(n);
+    if (nk.length && nk.length === qk.length && qk.every((w) => nk.includes(w))) return 95; // same words, any order
     if (n.startsWith(q)) return 80;
     if (n.includes(q)) return 60;
-    const nw = new Set(n.split(" "));
-    const hit = q.split(" ").filter((w) => nw.has(w)).length;
-    return hit ? 20 + (hit / q.split(" ").length) * 30 : 0;
+    const nw = new Set(nk);
+    const hit = qk.filter((w) => nw.has(w)).length;
+    return hit ? 20 + (hit / Math.max(qk.length, nk.length || 1)) * 50 : 0;
   };
   const ranked = cands.map((l) => ({ l, r: rank(l) })).filter((x) => x.r > 0).sort((a, b) => b.r - a.r);
   if (!ranked.length) return [];
   // a clearly best match wins on its own
   if (ranked.length === 1 || ranked[0].r >= 80 && ranked[0].r > (ranked[1]?.r ?? 0)) return [ranked[0].l];
+  // a clear lead over the next best also wins — no "which one?" round trip
+  if (ranked[0].r >= 45 && ranked[0].r - (ranked[1]?.r ?? 0) >= 15) return [ranked[0].l];
   return ranked.slice(0, take).map((x) => x.l);
 }
 

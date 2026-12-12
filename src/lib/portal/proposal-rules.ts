@@ -19,7 +19,16 @@ export function pickClient<T extends { business_name: string; owner_name: string
   const exact = list.filter((c) => norm(c.business_name) === w || norm(c.owner_name) === w || c.email.toLowerCase() === q.trim().toLowerCase());
   if (exact.length === 1) return exact[0];
   const hits = list.filter((c) => [c.business_name, c.owner_name].some((s) => norm(s).includes(w) || w.split(" ").every((t) => norm(s).includes(t))));
-  return hits.length === 1 ? hits[0] : hits.length ? hits.slice(0, 5) : null;
+  if (hits.length === 1) return hits[0];
+  // otherwise score by shared words (filler words ignored); a clear winner is taken without asking
+  const FILL = new Set(["the", "and", "of", "a", "an", "center", "centre", "clinic", "pvt", "ltd", "private", "limited"]);
+  const words = (s: string) => norm(s).split(" ").filter((t) => t && !FILL.has(t));
+  const qw = words(q);
+  if (!qw.length) return hits.length ? hits.slice(0, 5) : null;
+  const score = (c: T) => Math.max(...[c.business_name, c.owner_name].map((s) => { const sw = words(s); return sw.length ? qw.filter((t) => sw.includes(t)).length / Math.max(qw.length, sw.length) : 0; }));
+  const ranked = list.map((c) => ({ c, r: score(c) })).filter((x) => x.r > 0).sort((a, b) => b.r - a.r);
+  if (ranked.length && ranked[0].r >= 0.6 && ranked[0].r - (ranked[1]?.r ?? 0) >= 0.2) return ranked[0].c;
+  return hits.length ? hits.slice(0, 5) : ranked.length ? ranked.slice(0, 5).map((x) => x.c) : null;
 }
 
 /** A requested service → the closest one on the price list (by shared words). */
