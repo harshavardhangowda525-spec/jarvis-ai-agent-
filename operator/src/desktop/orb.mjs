@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { isOpenCompass } from "../crm/compass.mjs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import { log } from "../log.mjs";
 import { readLink } from "../maps/finder.mjs";
 import { hands as sharedHands } from "./worker.mjs";
@@ -121,6 +121,17 @@ export class CornerOrb {
     const r = await this.go(l, "/api/schedule/tick", { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(15_000) });
     const j = await r.json().catch(() => null);
     const due = r.ok && j?.ok ? j.data?.due ?? [] : [];
+    // away from the laptop (no keyboard / mouse for ORB_AWAY_MIN minutes, default 5): JARVIS phones you instead
+    const awayMin = Number(this.env.ORB_AWAY_MIN) || 5;
+    const idle = due.length && this.env.ORB_AWAY_CALLS !== "off" ? await (this.idleImpl ?? idleSeconds)().catch(() => 0) : 0;
+    if (idle >= awayMin * 60) {
+      const d = due[0];
+      log.info(`[orb] schedule: ${d.title} — you've been away ${Math.round(idle / 60)} min, calling your phone`);
+      const c = await this.go(l, "/api/schedule/call", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ title: due.map((x) => x.title).join(" and "), at: d.at || undefined }), signal: AbortSignal.timeout(30_000) }).catch(() => null);
+      const cj = await c?.json().catch(() => null);
+      if (cj?.ok && cj.data?.called) return;
+      log.info(`[orb] schedule: no call (${cj?.data?.why ?? cj?.error?.message ?? cj?.error ?? "couldn't reach JARVIS"}) — saying it here instead`);
+    }
     for (const d of due) {
       log.info(`[orb] schedule: ${d.title} (${d.at}${d.end ? `–${d.end}` : ""})`);
       if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
@@ -583,6 +594,15 @@ export function taskReply(t) {
   if (/\b(snooze|later|remind me|in a bit|not now|after)\b/.test(s)) { const m = s.match(/(\d{1,3})\s*(min|minute|m\b)?/); const h = /\bhour\b/.test(s) ? 60 : 0; return { action: "snooze", minutes: m ? Math.min(1440, Number(m[1]) * (/\bhours?\b/.test(s) ? 60 : 1)) : h || 10 }; }
   if (/\b(done|finished|completed|did it|yes|yeah|yep|it's done|all done)\b/.test(s)) return { action: "done" };
   return null;
+}
+
+/** Seconds since the last keyboard / mouse input on this Windows PC (0 if it can't tell). */
+export function idleSeconds() {
+  return new Promise((resolve) => {
+    if (process.platform !== "win32") return resolve(0);
+    const ps = "Add-Type -TypeDefinition 'using System;using System.Runtime.InteropServices;public static class JvIdle{[StructLayout(LayoutKind.Sequential)]struct L{public uint s;public uint t;}[DllImport(\"user32.dll\")]static extern bool GetLastInputInfo(ref L l);public static uint Ms(){L l=new L();l.s=8;GetLastInputInfo(ref l);return (uint)Environment.TickCount-l.t;}}'; [JvIdle]::Ms()";
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { windowsHide: true, timeout: 8000 }, (err, out) => resolve(err ? 0 : Math.floor((Number(String(out).trim()) || 0) / 1000)));
+  });
 }
 
 export const startsAsleep = (env = process.env) => /^(1|true|yes|on)$/i.test(String(env.JARVIS_QUIET || "").trim());
