@@ -45,7 +45,7 @@ export function getAnthropicClient(cfg: AiConfig): Anthropic {
  * Cached per apiKey+baseUrl so multiple providers can be used in one turn.
  */
 export function getOpenAiClient(cfg: AiConfig): OpenAI {
-  const cacheKey = `${cfg.apiKey}::${cfg.baseUrl ?? ""}::${cfg.timeoutMs ?? ""}`;
+  const cacheKey = `${cfg.apiKey}::${cfg.baseUrl ?? ""}::${cfg.timeoutMs ?? ""}::${cfg.headers ? JSON.stringify(cfg.headers) : ""}`;
   let c = openaiClients.get(cacheKey);
   if (!c) {
     c = new OpenAI({

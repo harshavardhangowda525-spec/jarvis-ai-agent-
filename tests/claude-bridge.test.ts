@@ -8,6 +8,7 @@ import OpenAI from "openai";
 import * as P from "../edith/src/claude-protocol.mjs";
 // these check each agent's own brain list (the old mode); the default is now one fixed order (see google-bridge.test.ts)
 process.env.BRAIN_ORDER = "off";
+process.env.ASTON_BRAIN_ORDER = "off";
 
 const tools = [{ type: "function", function: { name: "get_time", description: "Current time.", parameters: { type: "object", properties: { timezone: { type: "string" } } } } }];
 

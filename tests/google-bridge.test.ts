@@ -72,9 +72,9 @@ describe("brain order: Claude first, then Groq, then Codex — never Gemini", ()
 });
 
 describe("ASTON builds websites with Codex first", () => {
-  it("codex, then claude, then groq (never gemini)", async () => {
+  it("codex, then claude — not groq (keeps Groq's free limit for your chat), never gemini", async () => {
     const { astonOrder } = await import("@/lib/ai/agent");
-    expect(astonOrder({} as never)).toEqual(["codex", "claude", "groq"]);
+    expect(astonOrder({} as never)).toEqual(["codex", "claude"]);
     expect(astonOrder({ ASTON_BRAIN_ORDER: "codex,gemini,groq" } as never)).toEqual(["codex", "groq"]);
     expect(astonOrder({ ASTON_BRAIN_ORDER: "off" } as never)).toBeNull();
   });
@@ -86,5 +86,15 @@ describe("Codex bridge: model and reasoning", () => {
     const a = codexArgs("out.txt", "gpt-6.3-astra", "medium");
     expect(a.slice(0, 5)).toEqual(["exec", "-m", "gpt-6.3-astra", "-c", "model_reasoning_effort=medium"]);
     expect(codexArgs("out.txt", "", "")).not.toContain("-c");
+  });
+});
+
+describe("a website build never blocks your chat", () => {
+  it("builds use all but one bridge slot", async () => {
+    const { laneCanRun } = await import("../edith/claude-lanes.mjs");
+    expect(laneCanRun(0, 2, true)).toBe(true);
+    expect(laneCanRun(1, 2, true)).toBe(false); // the last slot is kept for chat
+    expect(laneCanRun(1, 2, false)).toBe(true);
+    expect(laneCanRun(0, 1, true)).toBe(true);  // a one-slot bridge still works
   });
 });

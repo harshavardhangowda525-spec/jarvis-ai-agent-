@@ -67,14 +67,19 @@ function runCodex(input, signal) {
 
 let running = 0;
 const waiting = [];
-const slot = () => new Promise((r) => { if (running < MAX_PARALLEL) { running++; r(); } else waiting.push(r); });
-const release = () => { const n = waiting.shift(); if (n) n(); else running--; };
+import { laneCanRun } from "./claude-lanes.mjs";
+const slot = (build = false) => new Promise((r) => { if (laneCanRun(running, MAX_PARALLEL, build)) { running++; r(); } else if (build) waiting.push({ r, build }); else waiting.unshift({ r, build }); });
+const release = () => {
+  running--;
+  const i = waiting.findIndex((q) => laneCanRun(running, MAX_PARALLEL, q.build));
+  if (i >= 0) { const [q] = waiting.splice(i, 1); running++; q.r(); }
+};
 
 async function think(body, signal) {
   const { system, prompt, toolNames } = buildRequest(body);
   // Codex has no separate system prompt: JARVIS's instructions go first, plainly marked
   const input = `# Your instructions (follow them exactly; do not run commands or edit files — just answer)\n${system || "You are a helpful assistant."}\n\n# The conversation\n${prompt}${jsonInstructions(toolNames)}`;
-  await slot();
+  await slot(body?.__lane === "build");
   try { const { answer, err } = await runCodex(input, signal); return parseCodex(answer, err, toolNames); }
   finally { release(); }
 }

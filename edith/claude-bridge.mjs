@@ -171,8 +171,14 @@ function runClaude(args, input, signal, onDelta, onThinking) {
 // ---- one request at a time per slot ----------------------------------------
 let running = 0;
 const queue = [];
-const slot = () => new Promise((r) => { if (running < MAX_PARALLEL) { running++; r(); } else queue.push(r); });
-const release = () => { const next = queue.shift(); if (next) next(); else running--; };
+// lanes: ASTON's builds ("x-jarvis-lane: build") use all but ONE slot, so your chat always has one; chat jumps ahead of waiting builds
+import { laneCanRun } from "./claude-lanes.mjs";
+const slot = (build = false) => new Promise((r) => { if (laneCanRun(running, MAX_PARALLEL, build)) { running++; r(); } else if (build) queue.push({ r, build }); else queue.unshift({ r, build }); });
+const release = () => {
+  running--;
+  const i = queue.findIndex((q) => laneCanRun(running, MAX_PARALLEL, q.build));
+  if (i >= 0) { const [q] = queue.splice(i, 1); running++; q.r(); }
+};
 
 /** One JARVIS turn → one `claude -p` run → { text, toolCalls }. */
 async function think(body, signal, onDelta, onThinking) {
@@ -182,7 +188,7 @@ async function think(body, signal, onDelta, onThinking) {
   const live = !!onDelta && !toolNames.length; // tool turns need the whole structured answer first
   const sysFile = path.join(WORKDIR, `system-${crypto.randomBytes(6).toString("hex")}.txt`);
   fs.writeFileSync(sysFile, system || "You are a helpful assistant.");
-  await slot();
+  await slot(body?.__lane === "build");
   try {
     const stdout = await runClaude(claudeArgs({ model, systemFile: sysFile, schema, stream: live, images: pics }), stdinFor(prompt, images), signal, live ? onDelta : undefined, live ? onThinking : undefined);
     if (DEBUG_DIR) fs.writeFileSync(path.join(DEBUG_DIR, `${Date.now()}.json`), JSON.stringify({ system, prompt, schema, stdout }, null, 1));
@@ -218,6 +224,7 @@ export const server = http.createServer(async (req, res) => {
 
   let body;
   try { body = JSON.parse(await readBody(req)); } catch { return json(400, { error: { message: "Invalid JSON body" } }); }
+  body.__lane = String(req.headers["x-jarvis-lane"] ?? "");
   const t0 = Date.now();
   const stamp = () => new Date().toLocaleTimeString();
   say(`  ${stamp()}  ← request from JARVIS (${(body.tools ?? []).length} tools${queue.length || running >= MAX_PARALLEL ? `, waiting for a free slot` : ""})`);

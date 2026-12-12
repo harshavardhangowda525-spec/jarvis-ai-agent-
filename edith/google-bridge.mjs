@@ -122,6 +122,7 @@ export function serveBridge({ key: KEY, kind, label, model, think, busy }) {
     if (!keyOk(req.headers.authorization)) return json(401, { error: { message: "Invalid bridge key" } });
     let body;
     try { body = JSON.parse(await readBody(req)); } catch { return json(400, { error: { message: "Invalid JSON body" } }); }
+    body.__lane = String(req.headers["x-jarvis-lane"] ?? "");
     const ac = new AbortController();
     res.on("close", () => { if (!res.writableFinished) ac.abort(); });
     const t0 = Date.now();

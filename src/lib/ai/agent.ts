@@ -338,10 +338,10 @@ export async function* runAgent(
       console.warn(`[agent] ${cfg.provider} (${cfg.model}) skipped: ${why.trim()}${i + 1 < chain.length ? " — trying the next brain" : ""}`);
       const park = parkFor(err, cfg.provider);
       if (park) parkedUntil.set(parkKey(cfg), Date.now() + park);
-      failures.push(`${label(cfg.provider)}: ${shortReason(err, cfg.timeoutMs)}`);
+      failures.push(`${label(cfg.provider)}: ${shortReason(err, s.firstTokenMs ?? cfg.timeoutMs)}`);
       const next = chain[i + 1];
       if (!committed && next) {
-        yield { type: "activity", label: `${label(cfg.provider)} ${shortReason(err, cfg.timeoutMs)} — switching to ${label(next.provider)}…` };
+        yield { type: "activity", label: `${label(cfg.provider)} ${shortReason(err, s.firstTokenMs ?? cfg.timeoutMs)} — switching to ${label(next.provider)}…` };
         continue;
       }
       // Several providers tried → say what happened to EACH, not just the last.
@@ -378,11 +378,11 @@ export function withCodex(list: string[], on: boolean): string[] {
   return [...list.slice(0, at), "codex", ...list.slice(at)];
 }
 
-/** ASTON's brains: Codex on your PC first for building websites (ASTON_BRAIN_ORDER). null = off. Pure (tested). */
+/** ASTON's brains: Codex on your PC first, then Claude — not Groq, so a build never uses up Groq's free limit that your chat needs (ASTON_BRAIN_ORDER). null = off. Pure (tested). */
 export function astonOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
   const raw = (e.ASTON_BRAIN_ORDER ?? "").trim();
   if (/^(off|0|false|no)$/i.test(raw)) return null;
-  const list = (raw || "codex,claude,groq").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini");
+  const list = (raw || "codex,claude").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini");
   return list.length ? [...new Set(list)] : null;
 }
 
@@ -441,7 +441,8 @@ export function agentConfigs(
     const c = all.find((x) => x.provider === p);
     if (c && !configs.some((x) => x.provider === c.provider)) configs.push(c);
   }
-  if (configs.length) return { configs };
+  // ASTON's builds are marked, so the PC bridges always keep a slot free for your chat
+  if (configs.length) return { configs: agent === "aston" ? configs.map((c) => (BRIDGES.has(c.provider) ? { ...c, headers: { ...(c.headers ?? {}), "x-jarvis-lane": "build" } } : c)) : configs };
   const name = AGENT_NAMES[agent];
   // Claude only added as the backup brain doesn't belong in the "add a key" message
   if (!env.claudeForAllAgents && !own.includes("claude")) picks.splice(0, picks.length, ...own);
