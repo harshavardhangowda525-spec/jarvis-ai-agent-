@@ -7,6 +7,8 @@ vi.hoisted(() => {
 });
 import { env } from "@/lib/env";
 import { agentConfigs } from "@/lib/ai/agent";
+// these check each agent's own brain list (the old mode); the default is now one fixed order (see google-bridge.test.ts)
+process.env.BRAIN_ORDER = "off";
 
 describe("which brain each agent uses (defaults)", () => {
   const pcBrain = { baseUrl: "http://127.0.0.1:11500", model: "qwen2.5:3b" };

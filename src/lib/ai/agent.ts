@@ -378,6 +378,14 @@ export function withCodex(list: string[], on: boolean): string[] {
   return [...list.slice(0, at), "codex", ...list.slice(at)];
 }
 
+/** The brains, in order, for every agent (BRAIN_ORDER; default Claude → Groq → Codex). null = off. Pure (tested). */
+export function brainOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
+  const raw = (e.BRAIN_ORDER ?? "").trim();
+  if (/^(off|0|false|no|legacy)$/i.test(raw)) return null;
+  const list = (raw || "claude,groq,codex").toLowerCase().split(/[\s,>]+/).filter(Boolean).filter((p) => p !== "auto");
+  return list.length ? [...new Set(list)] : ["claude", "groq", "codex"];
+}
+
 export function withClaude(own: string[], o: { all: boolean; fallback: boolean }): string[] {
   if (own.includes("claude") || own.includes("auto")) return own;
   if (o.all) return ["claude", ...own];
@@ -408,7 +416,10 @@ export function agentConfigs(
   // CLAUDE_FOR_ALL_AGENTS=1 → Claude on your PC first for every agent; its own list stays as the backup
   // …then Google on your PC (Antigravity plan) right after Claude, when its bridge is running
   // …then Codex on your PC (ChatGPT plan) after Google
-  const picks = withCodex(withGoogle(withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback }), !!(env.googleBridgeUrl && env.googleBridgeKey)), !!(env.codexBridgeUrl && env.codexBridgeKey));
+  // BRAIN_ORDER (default "claude,groq,codex"): the same fixed order for every agent — Claude first, then
+  // Groq, then Codex; never Gemini. BRAIN_ORDER=off goes back to each agent's own list.
+  const fixed = brainOrder();
+  const picks = fixed ?? withCodex(withGoogle(withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback }), !!(env.googleBridgeUrl && env.googleBridgeKey)), !!(env.codexBridgeUrl && env.codexBridgeKey));
   if (picks.includes("auto")) {
     try { return { configs: getAiConfigs((agent === "jarvis" && preferred) || undefined, brain) }; }
     catch (e) { if (!(e instanceof AiNotConfiguredError)) throw e; return { configs: [], missing: `${AGENT_NAMES[agent]} has no AI key to answer with. Add ${KEY_HINT.groq} or ${KEY_HINT.gemini} to .env.local (or your Vercel environment variables), then restart.` }; }

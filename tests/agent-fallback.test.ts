@@ -29,6 +29,8 @@ vi.mock("@/lib/ai/client", async (orig) => {
 import { runAgent, agentConfigs, type AgentEvent } from "@/lib/ai/agent";
 import { env } from "@/lib/env";
 import { getDb, isDbConfigured } from "@/lib/db";
+// these check each agent's own brain list (the old mode); the default is now one fixed order (see google-bridge.test.ts)
+process.env.BRAIN_ORDER = "off";
 
 describe("EV and DARWIN: Groq first, Gemini as the backup", () => {
   it("the chain is exactly Groq → Gemini (never the PC brain or anything else)", () => {

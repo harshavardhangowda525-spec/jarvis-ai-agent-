@@ -61,3 +61,12 @@ describe("a stuck PC bridge doesn't leave JARVIS on 'processing'", () => {
     expect(parkFor(t, "groq")).toBe(0);
   });
 });
+
+describe("brain order: Claude first, then Groq, then Codex — never Gemini", () => {
+  it("is the default for every agent", async () => {
+    const { brainOrder } = await import("@/lib/ai/agent");
+    expect(brainOrder({} as never)).toEqual(["claude", "groq", "codex"]);
+    expect(brainOrder({ BRAIN_ORDER: "claude, codex, groq" } as never)).toEqual(["claude", "codex", "groq"]);
+    expect(brainOrder({ BRAIN_ORDER: "off" } as never)).toBeNull();
+  });
+});
