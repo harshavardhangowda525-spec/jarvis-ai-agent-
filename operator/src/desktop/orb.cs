@@ -599,6 +599,7 @@ public static class Ears {
   static System.Threading.Timer watchdog;
   static DateTime lastAudio = DateTime.Now;
   static SpeechRecognitionEngine amb;
+  static DateTime lastHint = DateTime.MinValue;
   static readonly object gate = new object();
 
   /** Start recognition again (it must never stay off). Already running = nothing happens. */
@@ -649,8 +650,10 @@ public static class Ears {
       eng.SetInputToDefaultAudioDevice();
       gOpen = new Grammar(new GrammarBuilder(new Choices("jarvis open up", "jarvis open the dashboard", "jarvis show the dashboard", "hey jarvis open up", "open up jarvis", "jarvis wake up", "hey jarvis wake up", "wake up jarvis", "jarvis wake up daddy's home", "jarvis wake up i'm home")));
       gOpen.Name = "open";
-      gWake = new Grammar(new GrammarBuilder(new Choices("jarvis", "hey jarvis", "okay jarvis"))); gWake.Name = "wake";
-      GrammarBuilder cb = new GrammarBuilder(new Choices("jarvis", "hey jarvis")); cb.AppendWildcard();
+      // "Jarvis" is enough — the rest are just other ways people say it
+      string[] calls = new string[] { "jarvis", "hey jarvis", "okay jarvis", "ok jarvis", "hi jarvis", "hello jarvis", "yo jarvis", "jarvis please", "buddy jarvis" };
+      gWake = new Grammar(new GrammarBuilder(new Choices(calls))); gWake.Name = "wake";
+      GrammarBuilder cb = new GrammarBuilder(new Choices(calls)); cb.AppendWildcard();
       gCmd = new Grammar(cb); gCmd.Name = "cmd";
       gDict = new DictationGrammar(); gDict.Name = "dict"; gDict.Enabled = false;
       // "Orb": the orb comes up, asks what you need, then listens. "Orb, <anything>" works like "Jarvis, <anything>".
@@ -659,6 +662,12 @@ public static class Ears {
       Grammar gOrbCmd = new Grammar(ob); gOrbCmd.Name = "cmd";
       eng.LoadGrammar(gOpen); eng.LoadGrammar(gWake); eng.LoadGrammar(gCmd); eng.LoadGrammar(gDict); eng.LoadGrammar(gSummon); eng.LoadGrammar(gOrbCmd);
       eng.SpeechRecognized += OnHeard;
+      // react fast: stop waiting long after you finish a word (Windows' defaults add ~1 s)
+      try { eng.EndSilenceTimeout = TimeSpan.FromMilliseconds(350); eng.EndSilenceTimeoutAmbiguous = TimeSpan.FromMilliseconds(500); eng.BabbleTimeout = TimeSpan.Zero; eng.InitialSilenceTimeout = TimeSpan.Zero; } catch (Exception) { }
+      // the moment "Jarvis" is heard (before the sentence ends) the orb lights up, so you know it caught it
+      eng.SpeechHypothesized += delegate (object s2, SpeechHypothesizedEventArgs h) {
+        try { if (!Muted && !MicRec.On && h.Result.Text.ToLowerInvariant().IndexOf("jarvis") >= 0 && (DateTime.Now - lastHint).TotalSeconds > 2) { lastHint = DateTime.Now; JvOverlay.Emit("hint"); } } catch (Exception) { }
+      };
       // never stop listening: if Windows ends recognition (mic unplugged, device change, an error), start it again
       eng.RecognizeCompleted += delegate { Resume(); };
       watchdog = new System.Threading.Timer(delegate { Watch(); }, null, 15000, 15000);
@@ -684,9 +693,9 @@ public static class Ears {
     string g = e.Result.Grammar == null ? "" : e.Result.Grammar.Name;
     float conf = e.Result.Confidence;
     if (g == "open" && conf >= 0.55f) { waiting = false; JvOverlay.Emit("openup\t" + e.Result.Text.Replace("\t", " ")); return; } // the words: "wake up" greets, "open up" opens the dashboard
-    if (g == "wake" && conf >= 0.6f) { Listen(); return; }
+    if (g == "wake" && conf >= 0.45f) { Listen(); return; }
     if (g == "summon" && conf >= 0.7f && !waiting) { JvOverlay.Emit("summon"); return; }
-    if (g == "cmd" && conf >= 0.5f && e.Result.Words.Count > 1) { Send(e.Result); return; }
+    if (g == "cmd" && conf >= 0.4f && e.Result.Words.Count > 1) { Send(e.Result); return; }
     if (g == "dict" && waiting) { waiting = false; try { gDict.Enabled = false; } catch (Exception) { } Send(e.Result); }
   }
 

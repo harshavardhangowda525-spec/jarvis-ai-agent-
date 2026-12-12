@@ -133,10 +133,12 @@ export class CornerOrb {
     if (ev === "ambient") { this.hear(a[0]); return; }
     if (ev === "vad") { void this.vad(a[0]).catch((e) => log.warn(`[orb] ${e.message}`)); return; }
     if (ev === "ears") { log.info("[orb] the mic went quiet — listening again"); return; }
-    // asleep: only "Jarvis, wake up / open up" counts
+    // asleep: just "Jarvis" wakes it ("Jarvis" alone → "Yes, sir?" and it listens; "Jarvis, <command>" → wakes and does it)
     if (this.asleep) {
       if (ev === "openup" || (ev === "heard" && isOpenUp(command(a[0] || "")))) return this.openUp(a[0] || "");
-      return;
+      // ("wake" = Windows already started recording what you say next → just come up and show it's listening)
+      if (ev === "wake" || ev === "heard") { this.asleep = false; this.h.cmd("orb-show"); }
+      else return;
     }
     if (ev === "speech") {
       if (a[0] === "vad") {
@@ -163,6 +165,7 @@ export class CornerOrb {
       this.h.cmd("listen"); return;
     }
     if (ev === "rec-done") { this.recording = false; return; }
+    if (ev === "hint") { if (!this.busy && !this.pending && !this.steps.length) this.h.cmd("orb", "listening"); return; }
     if (ev === "wake") { if (this.pending || this.steps.length) return; this.cancelVoice(); this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (I'll go when you stop talking)", wave: "1" }); this.idleSoon(12_000); return; }
     if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
@@ -281,6 +284,16 @@ export class CornerOrb {
     try { spawn("shutdown.exe", args, { detached: true, stdio: "ignore", windowsHide: true }).unref(); } catch (e) { log.warn(`[orb] shutdown: ${e.message}`); }
   }
 
+  /** "Jarvis" (alone) while asleep: the orb comes up, says "Yes, sir?" and listens. */
+  wakeQuick() {
+    this.asleep = false;
+    this.h.cmd("orb-show");
+    void this.say(this.env.ORB_WAKE_REPLY || "Yes, sir?").then(() => {
+      this.h.cmd("listen");
+      if (this.speech === "vad") this.expectUntil = Date.now() + 15_000;
+    }).catch(() => {});
+  }
+
   /** "Jarvis, open up": the orb flies to the centre and the dashboard opens full-size. */
   /** "Jarvis, wake up" greets you and listens; "Jarvis, open up" opens the dashboard. */
   async openUp(said = "") {
@@ -379,7 +392,12 @@ export class CornerOrb {
       if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now())) return; this.expectUntil = 0; return this.heard(said, ""); }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
       const cmd = command(wake);
-      if (this.asleep) { if (isOpenUp(cmd) || isOpenUp(wake)) await this.openUp(wake); return; }
+      if (this.asleep) {
+        if (isOpenUp(cmd) || isOpenUp(wake)) { await this.openUp(wake); return; }
+        // just "Jarvis" wakes it
+        this.asleep = false; this.h.cmd("orb-show");
+        if (!cmd) { this.wakeQuick(); return; }
+      }
       if (!cmd) {
         if (this.pending || this.steps.length) return;
         this.expectUntil = Date.now() + 10_000;

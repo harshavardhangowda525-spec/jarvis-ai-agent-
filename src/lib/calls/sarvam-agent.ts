@@ -126,7 +126,9 @@ export function orderApp(e: NodeJS.ProcessEnv = process.env): { app_id: string; 
   const g = (k: string) => (e[k] ?? "").trim();
   const id = g("SARVAM_ORDER_APP_ID") || g("SARVAM_RESTAURANT_APP_ID");
   const ver = Number(g("SARVAM_ORDER_APP_VERSION") || g("SARVAM_RESTAURANT_APP_VERSION"));
-  return id ? { app_id: id, app_version: Number.isSafeInteger(ver) && ver >= 1 ? ver : 1 } : { ...ORDER_AGENT };
+  // no (valid) version set → 4, never Sarvam's version 1
+  const version = Number.isSafeInteger(ver) && ver >= 1 ? ver : ORDER_AGENT.app_version;
+  return { app_id: id || ORDER_AGENT.app_id, app_version: version };
 }
 
 /** Place a call now. Returns the call record. */
@@ -135,6 +137,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
   // every call to a business (orders, tables, enquiries) → ONLY your ordering agent, never Sarvam's default
   const ordering = i.kind === "business";
   const app = ordering ? orderApp() : agentApp(i.kind);
+  console.info(`[calls] Sarvam agent ${app.app_id} version ${app.app_version} (${i.kind})`);
   const cfg = callsConfigured(ordering);
   if (!cfg.ok) throw new CallError(`Phone calls aren't set up yet — add ${cfg.missing.join(", ")} to .env.local (npm run set-key).`);
   const to = e164(i.to);
@@ -198,7 +201,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
   }
   await db().agentCall.updateMany({ where: { id: call.id, finishedAt: null }, data: { attemptId: j.attempt_id, status: "ringing" } });
   const placed = await db().agentCall.findUniqueOrThrow({ where: { id: call.id } });
-  void recordActivity(userId, { category: "communication", agent: "JARVIS", source: "calls", action: i.kind !== "business" ? "Called you" : `Called ${i.toName || to}`, result: i.purpose.slice(0, 200), status: "info" });
+  void recordActivity(userId, { category: "communication", agent: "JARVIS", source: "calls", action: i.kind !== "business" ? "Called you" : `Called ${i.toName || to}`, result: `[Sarvam agent ${app.app_id} v${app.app_version}] ${i.purpose}`.slice(0, 260), status: "info" });
   return placed;
 }
 

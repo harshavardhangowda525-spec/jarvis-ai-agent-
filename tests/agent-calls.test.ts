@@ -80,5 +80,7 @@ describe("orders always use the Sarvam ordering agent", () => {
   });
   it("can be overridden", () => {
     expect(orderApp({ SARVAM_ORDER_APP_ID: "x", SARVAM_ORDER_APP_VERSION: "5" } as never)).toEqual({ app_id: "x", app_version: 5 });
+    expect(orderApp({ SARVAM_ORDER_APP_ID: "Conversatio-a91caafa-adee" } as never).app_version).toBe(4);
+    expect(orderApp({ SARVAM_RESTAURANT_APP_VERSION: "3" } as never)).toEqual({ app_id: "Conversatio-a91caafa-adee", app_version: 3 });
   });
 });
