@@ -125,7 +125,25 @@ export class CornerOrb {
       log.info(`[orb] schedule: ${d.title} (${d.at}${d.end ? `–${d.end}` : ""})`);
       if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
       await this.say(d.text);
+      // a task: wait for "done" / "snooze 10" / "skip" (no "Jarvis" needed)
+      if (d.taskId) { this.taskAsk = { id: d.taskId, title: d.title, until: Date.now() + 20_000 }; this.h.cmd("listen"); if (this.speech === "vad") this.expectUntil = Date.now() + 20_000; }
     }
+  }
+
+  /** "done" / "snooze 10" / "skip" right after a task reminder. Returns true if it was an answer. */
+  async taskAnswer(cmd) {
+    const t = this.taskAsk;
+    if (!t || t.until < Date.now()) return false;
+    const a = taskReply(cmd);
+    if (!a) return false;
+    this.taskAsk = null;
+    const l = this.link();
+    if (!l) return true;
+    try {
+      await this.go(l, "/api/schedule/task", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${l.token}` }, body: JSON.stringify({ id: t.id, ...a }), signal: AbortSignal.timeout(15_000) });
+      await this.say(a.action === "done" ? `Nice work, buddy. ${t.title} is done.` : a.action === "snooze" ? `Okay, I'll remind you again in ${a.minutes} minutes.` : `Skipped. I won't remind you about it again.`);
+    } catch { await this.say("I couldn't update that task — check Tasks on the dashboard."); }
+    return true;
   }
 
   set(state, card = null) {
@@ -200,6 +218,7 @@ export class CornerOrb {
       if (wavB64) { const t = await this.stt(wavB64).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; }); if (t) text = t; }
       if (!String(text).trim() && wavB64) { await this.say("Sorry, I didn't catch that — try again?"); return; }
       const cmd = command(text);
+      if (await this.taskAnswer(cmd || text)) return;
       // waiting for "yes" to "Shall I shut the laptop down?"
       if (this.confirmOff > Date.now()) {
         const yn = yesNo(cmd);
@@ -557,6 +576,15 @@ export class CornerOrb {
 }
 
 /** Started at sign-in to wait quietly for "Jarvis, wake up". Pure (tested). */
+/** The answer to a task reminder: "done / finished / yes" · "snooze (10) / later / remind me in 20 minutes" · "skip / cancel". Pure (tested). */
+export function taskReply(t) {
+  const s = String(t || "").toLowerCase();
+  if (/\b(skip|cancel|drop it|forget it|not today)\b/.test(s)) return { action: "skip" };
+  if (/\b(snooze|later|remind me|in a bit|not now|after)\b/.test(s)) { const m = s.match(/(\d{1,3})\s*(min|minute|m\b)?/); const h = /\bhour\b/.test(s) ? 60 : 0; return { action: "snooze", minutes: m ? Math.min(1440, Number(m[1]) * (/\bhours?\b/.test(s) ? 60 : 1)) : h || 10 }; }
+  if (/\b(done|finished|completed|did it|yes|yeah|yep|it's done|all done)\b/.test(s)) return { action: "done" };
+  return null;
+}
+
 export const startsAsleep = (env = process.env) => /^(1|true|yes|on)$/i.test(String(env.JARVIS_QUIET || "").trim());
 
 /** Open the dashboard as its own full-size app window (Edge), else in the default browser. A Meet opens as a normal tab. */

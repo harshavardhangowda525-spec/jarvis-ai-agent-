@@ -39,3 +39,15 @@ describe("toothbrush every 6 months from 12 Dec 2026", () => {
     expect(dueNow(new Date("2027-12-12T05:05:00+05:30")).map((d) => d.title)).toContain("Replace your toothbrush");
   });
 });
+
+describe("answering a task reminder through the orb", () => {
+  it("understands done / snooze / skip", async () => {
+    const { taskReply } = await import("../operator/src/desktop/orb.mjs");
+    expect(taskReply("yeah it's done")).toEqual({ action: "done" });
+    expect(taskReply("snooze 20 minutes")).toEqual({ action: "snooze", minutes: 20 });
+    expect(taskReply("remind me later")).toEqual({ action: "snooze", minutes: 10 });
+    expect(taskReply("remind me in 2 hours")).toEqual({ action: "snooze", minutes: 120 });
+    expect(taskReply("skip it")).toEqual({ action: "skip" });
+    expect(taskReply("what's the weather")).toBeNull();
+  });
+});
