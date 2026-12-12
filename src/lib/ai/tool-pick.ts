@@ -13,6 +13,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(websites?|demos?|aston|landing page|site)\b/i, ["aston_demo", "website_project"]],
   [/\b(quot(e|es|ation|ations)|estimates?|proposals?|pdf)\b/i, ["quotation_prepare", "quotation_whatsapp"]],
   [/\b(whats ?app|wa|message (him|her|them|the client))\b/i, ["whatsapp_send", "whatsapp_inbox", "whatsapp_connect", "quotation_whatsapp"]],
+  [/\b(nifty|bees|niftybees|chart|stop ?loss|entry|target|prediction|trade|candles?|15 ?min(ute)?)\b/i, ["chart_prediction"]],
   [/\b(scripts?|teleprompter|prompter|calling script|call script|what (do|should) i say)\b/i, ["script_write", "script_open"]],
   [/\b(founder videos?|reels?|instagram (queue|post|posts|upload)|queued|caption|post(ed|ing)? (it )?(on|to) (insta|instagram))\b/i, ["instagram_queue"]],
   [/\b(near(est|by| me)?|close by|closest|around (me|here)|cafes?|cafés?|restaurants?|coffee shops?|how far|distance|satellite|zoom (in|into)|the (first|second|third|fourth|fifth|last) one|map|globe|walk there|drive there)\b/i, ["geo_nearby", "geo_focus"]],
