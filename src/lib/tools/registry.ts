@@ -20,6 +20,7 @@ import { tasksTool } from "./tasks";
 import { notesTool } from "./notes";
 import { navigationTool } from "./navigation";
 import { instagramQueueTool } from "./instagram-queue";
+import { scriptWriteTool, scriptOpenTool } from "./scripts";
 import { geoNearbyTool, geoFocusTool } from "./geo";
 import { openLinkTool } from "./openLink";
 import { openAppTool } from "./openApp";
@@ -90,6 +91,8 @@ const ALL_TOOLS: ToolDefinition[] = [
   notesTool as ToolDefinition,
   navigationTool as ToolDefinition,
   instagramQueueTool as ToolDefinition,
+  scriptWriteTool as ToolDefinition,
+  scriptOpenTool as ToolDefinition,
   geoNearbyTool as ToolDefinition,
   geoFocusTool as ToolDefinition,
   openLinkTool as ToolDefinition,

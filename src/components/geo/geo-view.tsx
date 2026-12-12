@@ -27,7 +27,7 @@ async function api(body?: object) {
   return (j.data ?? j) as { state?: GeoState | null };
 }
 
-export function GeoView() {
+export function GeoView({ q: qProp, onClose }: { q?: string; onClose?: () => void } = {}) {
   const router = useRouter();
   const params = useSearchParams();
   const box = useRef<HTMLDivElement>(null);
@@ -78,7 +78,7 @@ export function GeoView() {
   useEffect(() => {
     if (!ready || asked.current) return;
     asked.current = true;
-    const q = params.get("q");
+    const q = qProp ?? params.get("q");
     if (!("geolocation" in navigator)) { setLine("This browser can't share your location."); return; }
     setStatus("LOCATING · GPS FIX");
     if (q) setLine(`Locating you, sir… scanning for ${q} nearby.`);
@@ -94,7 +94,7 @@ export function GeoView() {
       () => { setStatus("LOCATION BLOCKED"); setLine("I need your location — allow it for this site in the address bar, then ask again."); },
       { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
     );
-  }, [ready, params]);
+  }, [ready, params, qProp]);
 
   // follow what JARVIS's voice tools change (search / pick)
   useEffect(() => {
@@ -174,7 +174,7 @@ export function GeoView() {
       <i className="geo-c tl" /><i className="geo-c tr" /><i className="geo-c bl" /><i className="geo-c br" />
       <div className="geo-title">JARVIS // GEO-INTEL<b>{phase}</b></div>
       <div className="geo-status"><span className="dot" />{status}</div>
-      <button className="geo-back" onClick={() => router.push("/dashboard")}>✕ CLOSE</button>
+      <button className="geo-back" onClick={() => (onClose ? onClose() : router.push("/dashboard"))}>✕ CLOSE</button>
 
       <div className={`geo-list geo-glass${state?.places.length ? " on" : ""}`}>
         <h3>{(state?.label || "places").toUpperCase()} · NEAREST FIRST</h3>

@@ -16,7 +16,7 @@ const istDay = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_00
 const hm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export function CalendarView() {
+export function CalendarView({ onClose }: { onClose?: () => void } = {}) {
   const router = useRouter();
   const [w, setW] = useState<Week | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -28,10 +28,10 @@ export function CalendarView() {
       if (j?.ok) setW(j.data); else setErr(j?.error?.message ?? j?.error ?? "Couldn't load your calendar.");
     }).catch(() => setErr("Couldn't reach JARVIS."));
     const t = setInterval(() => setNow(Date.now()), 1000);
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") router.push("/dashboard"); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { if (onClose) onClose(); else router.push("/dashboard"); } };
     window.addEventListener("keydown", esc);
     return () => { clearInterval(t); window.removeEventListener("keydown", esc); };
-  }, [router]);
+  }, [router, onClose]);
 
   const today = istDay(new Date(now).toISOString());
   const google = useMemo(() => (w?.events ?? []).filter((e) => e.kind === "google"), [w]);
@@ -54,7 +54,7 @@ export function CalendarView() {
           <div><div className="cal-t">JARVIS // CALENDAR</div><h1>{range || "This week"}</h1></div>
           <div className="cal-src"><span><b style={{ background: "#38e8ff" }} />Google</span><span><b style={{ background: "#4dffa6" }} />Your schedule</span>
             {w && w.google !== "ok" && <span className="warn">{w.google === "not_connected" ? "Google not connected — Settings → Integrations" : "Couldn't read Google Calendar"}</span>}
-            <button onClick={() => router.push("/dashboard")}>✕</button></div>
+            <button onClick={() => (onClose ? onClose() : router.push("/dashboard"))}>✕</button></div>
         </div>
         <div className="cal-side">
           <div className="cal-card cal-next">

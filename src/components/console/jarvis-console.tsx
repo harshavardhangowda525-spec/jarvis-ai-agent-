@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isVoiceSilent, setVoiceSilent, typedMute } from "@/lib/voice/silence";
 import { isMikeActivation } from "@/lib/mike/wake";
 import { isRobinActivation, robinCommand } from "@/lib/robin/wake";
@@ -20,6 +20,8 @@ import { OmegaStage } from "@/components/omega/omega-stage";
 import { CoreStage, type CoreJob } from "@/components/core/core-stage";
 import { heardForJarvis } from "@/lib/voice/addressed";
 import { SpotifyPlayer } from "./spotify-player";
+import { GeoView } from "@/components/geo/geo-view";
+import { CalendarView } from "@/components/calendar/calendar-view";
 import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
@@ -215,8 +217,17 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
 
   // agents open as floating windows over the console — never a page change
   const dockRef = useRef<DockApi>(null);
+  // the map and the calendar open OVER the console, so JARVIS keeps listening and talking there; "back to normal" closes them
+  const [overlay, setOverlay] = useState<null | { kind: "geo" | "calendar"; q?: string }>(null);
+  const overlayRef = useRef(overlay); overlayRef.current = overlay;
   const onNavigate = useCallback((path: string) => {
-    if (!path.startsWith("/dashboard") || path === "/dashboard") return;
+    if (path.startsWith("/dashboard/geo")) {
+      const q = new URL(path, "http://x").searchParams.get("q") ?? undefined;
+      setOverlay((prev) => ({ kind: "geo", q: q ?? (prev?.kind === "geo" ? prev.q : undefined) }));
+      return;
+    }
+    if (path.startsWith("/dashboard/calendar")) { setOverlay({ kind: "calendar" }); return; }
+    if (!path.startsWith("/dashboard") || path === "/dashboard") { if (path === "/dashboard") setOverlay(null); return; }
     const chat = path.match(/^\/dashboard\/chat\/([a-z]+)/)?.[1];
     if (chat && (JOB_AGENTS as readonly string[]).includes(chat) && !RETIRED_AGENTS.has(chat)) { dockRef.current?.openAgent(chat as JobAgent); return; }
     if (/^\/dashboard\/aston\/studio/.test(path)) { dockRef.current?.openAgent("aston"); return; }
@@ -246,6 +257,8 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
         if (t.trim().split(/\s+/).length >= 3) showHeardHint(`${t.slice(0, 70)}${t.length > 70 ? "…" : ""} — sounded like background, not you`);
         return;
       }
+      // "back to normal" / "close the map": the map or calendar closes, back to the dashboard
+      if (overlayRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(map|calendar|window)|exit (the )?(map|calendar)|go back)\b/i.test(said)) { setOverlay(null); return; }
       // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
       if (/^Jarvis\b/i.test(said)) voiceCalledAtRef.current = Date.now();
       setYouSaid(said);
@@ -1310,6 +1323,19 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
 
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
       <SpotifyPlayer armed={voiceStarted} />
+      {overlay && (
+        <Suspense fallback={null}>
+          {overlay.kind === "geo" ? <GeoView key={overlay.q ?? "geo"} q={overlay.q} onClose={() => setOverlay(null)} /> : <CalendarView onClose={() => setOverlay(null)} />}
+          {/* JARVIS stays with you here: what you said and what it answered, above the map / calendar */}
+          {voiceStarted && (youSaid || agent.streaming || lastAssistant) && (
+            <div className="pointer-events-none fixed left-1/2 top-3 z-[80] max-w-[min(720px,90vw)] -translate-x-1/2 rounded-2xl border border-cyan-300/30 bg-black/60 px-4 py-2 text-center text-[13px] text-white/90 backdrop-blur-md">
+              {youSaid && <div className="text-cyan-200/80">“{youSaid}”</div>}
+              <div className="truncate">{agent.streaming ? "JARVIS is on it…" : String(lastAssistant?.content ?? "").slice(0, 180)}</div>
+              <div className="mt-0.5 text-[10px] tracking-widest text-white/40">SAY “BACK TO NORMAL” TO CLOSE</div>
+            </div>
+          )}
+        </Suspense>
+      )}
       {core && <CoreStage state={orbState} getLevel={() => (voice.status === "recording" ? voice.level : voice.status === "speaking" ? voice.getOutputLevel() : 0)} userName={userName} services={services}
         jobs={jobs.jobs as unknown as CoreJob[]} heard={voiceStarted && !voice.muted ? voice.transcript || youSaid : undefined} />}
       {homeView === "omega" && <OmegaStage phase={homePhase} userName={userName} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.status === "speaking" ? voice.getOutputLevel : undefined} />}
