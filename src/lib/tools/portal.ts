@@ -107,16 +107,17 @@ export const portalProposalDraftTool: ToolDefinition<z.infer<typeof proposalSche
   },
 };
 
-export const portalPriceListTool: ToolDefinition<Record<string, never>> = {
+export const portalPriceListTool: ToolDefinition<{ category?: string }> = {
   name: "portal_price_list",
   description: "The user's own service price list from the Client Portal (name, category, price range). Use before a proposal to pick services, or for 'what do we charge for X?'.",
-  schema: z.object({}),
-  inputSchema: { type: "object", properties: {} },
+  schema: z.object({ category: z.string().max(40).optional() }),
+  inputSchema: { type: "object", properties: { category: { type: "string", description: "Optional: website, app, ai… (omit for everything)." } } },
   agentScope: "jarvis",
   activityLabel: "Reading your price list",
-  async execute() {
+  async execute(i) {
     const { portalPriceList } = await import("@/lib/portal/proposals");
-    const list = await guard(() => portalPriceList());
+    const all = await guard(() => portalPriceList());
+    const list = i.category ? all.filter((s) => s.category.toLowerCase().includes(i.category!.toLowerCase())) : all;
     return { data: list.map((s) => ({ category: s.category, name: s.name, price: s.default_price ?? (s.min_price != null ? `₹${s.min_price}${s.max_price ? `–₹${s.max_price}` : "+"}` : "on request"), unit: s.unit })), summary: `${list.length} services on your price list.` };
   },
 };

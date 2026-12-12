@@ -226,6 +226,9 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   const voiceActiveAtRef = useRef<number | null>(null);
   // when YOU last said "Jarvis…" or tapped the mic — follow-ups without "Jarvis" only count inside that
   const voiceCalledAtRef = useRef<number | null>(null);
+  // what you just said, shown as a subtitle until JARVIS answers (speech-to-text on the server has no live words)
+  const [youSaid, setYouSaid] = useState("");
+  const youSaidTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voice = useVoice({
     // only what's said TO JARVIS: "Jarvis, …", or a follow-up right after it spoke / you tapped the mic —
     // never the room (people talking, a video, speech-to-text inventing "Gracias." from noise)
@@ -234,6 +237,9 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       if (!said) { console.info(`[voice] ignored (not said to JARVIS): "${t.slice(0, 80)}"`); return; }
       // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
       if (/^Jarvis\b/i.test(said)) voiceCalledAtRef.current = Date.now();
+      setYouSaid(said);
+      if (youSaidTimer.current) clearTimeout(youSaidTimer.current);
+      youSaidTimer.current = setTimeout(() => setYouSaid(""), 12_000);
       sendRef.current(said);
     },
     autoListen: true,
@@ -1286,7 +1292,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
 
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
       {core && <CoreStage state={orbState} getLevel={() => (voice.status === "recording" ? voice.level : voice.status === "speaking" ? voice.getOutputLevel() : 0)} userName={userName} services={services}
-        jobs={jobs.jobs as unknown as CoreJob[]} heard={voiceStarted && !voice.muted ? voice.transcript : undefined} />}
+        jobs={jobs.jobs as unknown as CoreJob[]} heard={voiceStarted && !voice.muted ? voice.transcript || youSaid : undefined} />}
       {homeView === "omega" && <OmegaStage phase={homePhase} userName={userName} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.status === "speaking" ? voice.getOutputLevel : undefined} />}
       {!omega && <JarvisMotion ref={motion} className="absolute inset-0" cssTarget={stageRef}
         state={jState} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.getOutputLevel}
@@ -1462,10 +1468,10 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       )}
 
       {/* what JARVIS is hearing */}
-      {voiceStarted && !voice.muted && (voice.transcript || voice.error) && (
+      {voiceStarted && !voice.muted && (voice.transcript || youSaid || voice.error) && (
         <div className={omega ? "os-heard" : "pointer-events-none absolute inset-x-0 bottom-[5.6rem] z-20 flex justify-center px-6"}>
-          <span key={voice.transcript} className="jv-voice-text max-w-xl truncate text-[13px] font-light text-white/80" style={{ animation: "ultron-word .4s ease both" }}>
-            {voice.transcript ? <>“{voice.transcript}”</> : <span className="text-amber-200/80">{voice.error}</span>}
+          <span key={voice.transcript || youSaid} className="jv-voice-text max-w-xl truncate text-[13px] font-light text-white/80" style={{ animation: "ultron-word .4s ease both" }}>
+            {voice.transcript || youSaid ? <>“{voice.transcript || youSaid}”</> : <span className="text-amber-200/80">{voice.error}</span>}
           </span>
         </div>
       )}

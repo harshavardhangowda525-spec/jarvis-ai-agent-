@@ -138,7 +138,7 @@ export function CoreStage({ state, getLevel, userName, services, jobs, heard }: 
         </div>
         <div className={cn("core-state", active && "on")}><Decode text={STATE_WORD[state]} /></div>
         <Spectrum getLevel={level} bars={48} className="mt-2 h-8 w-[min(340px,60vw)]" />
-        {heard && state === "listening" && <div className="core-live">“{heard}”</div>}
+        {heard && <div className="core-live" key={heard}><span className="core-you">YOU</span>“{heard}”</div>}
       </div>
 
       {/* left HUD */}
@@ -276,6 +276,7 @@ const CORE_CSS = `
 .os-reply{position:absolute;left:50%;bottom:92px;z-index:20;width:min(46vw,42rem);transform:translateX(-50%)}
 .os-reply .jv-voice-text{text-align:center;text-shadow:0 0 10px rgba(103,232,249,.35)}
 .os-heard{display:none}
+.core-you{font-family:ui-monospace,monospace;font-size:9px;letter-spacing:.3em;opacity:.6;margin-right:8px;vertical-align:middle}
 .os-cmd{position:absolute;left:0;right:0;bottom:20px;z-index:20;display:flex;flex-direction:column;align-items:center;padding:0 16px}
 @media (max-width: 900px){
   .core-col{display:none}

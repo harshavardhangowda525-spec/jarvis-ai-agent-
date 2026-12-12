@@ -295,7 +295,9 @@ export async function* runAgent(
       maxTokens: local ? 512 : tight ? 900 : 2048,
       // Headers arrive at once from the gateway, so the limit JARVIS enforces is
       // "time until the FIRST WORD" — then it falls back to the cloud.
-      firstTokenMs: local ? cfg.timeoutMs : undefined,
+      // …and the PC bridges (Claude / Google / Codex): if the bridge is stuck or out of usage, Groq answers
+      // after this instead of the dashboard sitting on "processing" for minutes (CLAUDE_FIRST_WORD_MS)
+      firstTokenMs: local ? cfg.timeoutMs : BRIDGES.has(cfg.provider) ? bridgeFirstWordMs() : undefined,
       leanTools: local || tight,
       // gpt-oss "thinks" before answering; a low effort keeps the first word quick.
       reasoningEffort: /gpt-oss/i.test(cfg.model) && ["groq", "cerebras"].includes(cfg.provider) && !["none", "off", "default"].includes(env.reasoningEffort)
@@ -446,8 +448,17 @@ export function geminiTextBackups(e: NodeJS.ProcessEnv = process.env): string[] 
 }
 
 /** How long to skip a provider after this error (0 = don't). */
+const BRIDGES = new Set(["claude", "antigravity", "codex"]);
+/** How long to wait for a PC bridge's first word before the next brain answers. Pure (tested). */
+export function bridgeFirstWordMs(e: NodeJS.ProcessEnv = process.env): number {
+  const n = Number((e.CLAUDE_FIRST_WORD_MS ?? "").trim());
+  return Number.isFinite(n) && n >= 5_000 ? Math.min(n, 300_000) : 30_000;
+}
+
 export function parkFor(err: unknown, provider = ""): number {
   const e = err as { status?: number; headers?: Record<string, string> | Headers };
+  // a PC bridge that didn't answer in time: skip it for 5 minutes so the next replies are instant
+  if (BRIDGES.has(provider) && (err as Error)?.name === "FirstTokenTimeout") return 5 * 60_000;
   // Claude's plan limit lasts hours/days: check again every 10 minutes (Google answers meanwhile), not every reply
   if ((provider === "claude" || provider === "antigravity" || provider === "codex") && e?.status === 429) return 10 * 60_000;
   const h = e?.headers as any;
