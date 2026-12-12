@@ -62,6 +62,8 @@ export function looksForeign(text: string): boolean {
 }
 
 export type HeardOptions = {
+  /** true = only "Jarvis, …" (and short follow-ups right after it spoke) count — NEXT_PUBLIC_JARVIS_WAKE_WORD=on */
+  requireWake?: boolean;
   /** when you last said "Jarvis…" or tapped the mic on — follow-ups only inside that conversation */
   calledAt?: number | null;
 };
@@ -83,9 +85,13 @@ export function heardForJarvis(text: string, activeAt: number | null, now = Date
     if (isSmallTalk(rest) || isNoise(rest) || looksForeign(rest)) return null;
     return called;
   }
+  // no "Jarvis" needed (any length) — only noise, filler and other languages from a TV/video are dropped.
+  // opts.requireWake brings the old rule back (follow-ups only right after JARVIS spoke).
+  if (looksForeign(t)) return null;
+  if (!opts.requireWake) return t;
   if (activeAt == null || now - activeAt > FOLLOW_UP_MS) return null;
   const calledAt = opts.calledAt === undefined ? activeAt : opts.calledAt;
   if (calledAt == null || now - calledAt > SESSION_MS) return null;
-  if (looksForeign(t) || t.split(" ").length > MAX_FOLLOW_UP_WORDS) return null;
+  if (t.split(" ").length > MAX_FOLLOW_UP_WORDS) return null;
   return t;
 }
