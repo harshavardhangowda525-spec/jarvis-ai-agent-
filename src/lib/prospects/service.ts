@@ -420,7 +420,24 @@ export async function tick(now = new Date()) {
   const finders = await db().mapsFinder.findMany({ where: { scheduleOn: true } });
   for (const f of finders) {
     const tz = validTz(await tzOf(f.userId));
-    if (!scheduleDue(f, now, tz)) continue;
+    // tonight's search already started: keep searching (next business type × area) until the night's number is reached
+    if (!scheduleDue(f, now, tz)) {
+      const { date } = localParts(now, tz);
+      if (f.lastScheduled !== date || !f.categories.length || !f.areas.length) continue;
+      const open = await db().mapsSearch.count({ where: { userId: f.userId, status: { in: ["queued", "running", "stopping"] } } });
+      if (open) continue;
+      const added = await addedTodayCount(f.userId, now, tz);
+      const tonight = await db().mapsSearch.count({ where: { userId: f.userId, trigger: "schedule", createdAt: { gte: startOfLocalDay(now, tz).start } } });
+      // stop when the number is reached, or every combination has been tried twice tonight (nothing new left to find)
+      if (added >= f.dailyLimit || tonight >= Math.max(3, f.categories.length * f.areas.length * 2)) continue;
+      const pick = rotation(f.categories, f.areas, f.rotateIndex);
+      await db().mapsFinder.update({ where: { id: f.id }, data: { rotateIndex: f.rotateIndex + 1 } });
+      try {
+        await queueSearch(f.userId, { ...pick, city: f.city, limit: f.dailyLimit - added, trigger: "schedule" });
+        results.push({ userId: f.userId, queued: `${pick.category} in ${pick.area} (${added}/${f.dailyLimit} so far)` });
+      } catch (e) { results.push({ userId: f.userId, error: (e as Error).message }); }
+      continue;
+    }
     const { date } = localParts(now, tz);
     // several different searches a night (business type × area), so 60 fresh leads are actually there to find
     const combos = Math.max(1, f.categories.length * f.areas.length);
