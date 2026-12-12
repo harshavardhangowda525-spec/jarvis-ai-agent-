@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ToolDefinition } from "./types";
 import { ToolError } from "./types";
 import { getDb } from "@/lib/db";
-import { CrmError, createProspect, findProspects, queueSearch, updateProspect, finderStatus } from "@/lib/prospects/service";
+import { CrmError, createProspect, findProspects, queueSearch, updateProspect, finderStatus, saveSchedule, MAX_DAILY } from "@/lib/prospects/service";
 import { STATUSES, STATUS_LABEL, LOST_REASONS, MAX_SCORE_NOTE } from "@/lib/prospects/rules";
 
 /**
@@ -17,7 +17,7 @@ const findSchema = z.object({
   category: z.string().min(1).max(80).describe("What kind of business, e.g. gyms, cafés, dental clinics."),
   area: z.string().min(1).max(80).describe("The area, e.g. Indiranagar, HSR Layout."),
   city: z.string().max(60).optional().describe("City; defaults to the CRM's city (Bengaluru)."),
-  limit: z.number().int().min(1).max(30).optional().describe("How many NEW leads to add (max 30 a day)."),
+  limit: z.number().int().min(1).max(60).optional().describe("How many NEW leads to add (max 60 a day)."),
 });
 export const crmFindLeadsTool: ToolDefinition<z.infer<typeof findSchema>> = {
   name: "crm_find_leads",
@@ -26,7 +26,7 @@ export const crmFindLeadsTool: ToolDefinition<z.infer<typeof findSchema>> = {
     "(with a 'JARVIS is working' label), reads each listing, and keeps only businesses with no website (or a broken/outdated one). " +
     "Use for 'find gyms without websites in Indiranagar', 'get me 20 salon leads in HSR'. It runs in the background; results appear in the CRM live.",
   schema: findSchema,
-  inputSchema: { type: "object", properties: { category: { type: "string" }, area: { type: "string" }, city: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 30 } }, required: ["category", "area"] },
+  inputSchema: { type: "object", properties: { category: { type: "string" }, area: { type: "string" }, city: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 60 } }, required: ["category", "area"] },
   agentScope: "jarvis",
   activityLabel: "Starting a Google Maps search",
   async execute(i, ctx) {
@@ -204,5 +204,26 @@ export const computerTaskTool: ToolDefinition<z.infer<typeof computerSchema>> = 
       const t = await queueTask(ctx.userId, i.goal);
       return { data: { taskId: t.id, note: "Started on your laptop — JARVIS picks it up within a few seconds and works on screen (Stop on the bar or Ctrl+Alt+Backspace stops it). If nothing happens, JARVIS isn't running on the laptop (start-jarvis.cmd) or the laptop isn't connected (CRM → Connect this laptop)." }, summary: "Working on your laptop." };
     } catch (e) { if (e instanceof DesktopError) throw new ToolError(e.message); throw e; }
+  },
+};
+
+const nightSchema = z.object({
+  categories: z.array(z.string().min(1).max(60)).min(1).max(12).describe("Business types, e.g. ['cafés','gyms','salons','clinics']."),
+  areas: z.array(z.string().min(1).max(60)).min(1).max(12).describe("Areas, e.g. ['Indiranagar','HSR Layout','Koramangala']."),
+  city: z.string().max(60).optional(),
+  perNight: z.number().int().min(1).max(200).optional().describe("Fresh leads a night (default 60)."),
+  time: z.string().regex(/^\d{2}:\d{2}$/).optional().describe("When to start, HH:MM (default 01:00)."),
+  on: z.boolean().optional().describe("false = stop the nightly search."),
+});
+export const crmNightlyTool: ToolDefinition<z.infer<typeof nightSchema>> = {
+  name: "crm_nightly_leads",
+  description: "Set up (or stop) JARVIS's overnight lead search: every night it searches Google Maps on the laptop for fresh businesses without a (good) website — default 60 a night, several business types × areas in rotation — and adds them to the CRM. 'Find 60 new leads every night: cafés, gyms and salons in Indiranagar, HSR and Koramangala'.",
+  schema: nightSchema,
+  inputSchema: { type: "object", properties: { categories: { type: "array", items: { type: "string" } }, areas: { type: "array", items: { type: "string" } }, city: { type: "string" }, perNight: { type: "integer" }, time: { type: "string" }, on: { type: "boolean" } }, required: ["categories", "areas"] },
+  agentScope: "jarvis",
+  activityLabel: "Setting up the nightly lead search",
+  async execute(i, ctx) {
+    const f = await wrap(() => saveSchedule(ctx.userId, { scheduleOn: i.on !== false, scheduleDays: [0, 1, 2, 3, 4, 5, 6], scheduleTime: i.time ?? "01:00", dailyLimit: Math.min(MAX_DAILY, i.perNight ?? 60), categories: i.categories, areas: i.areas, ...(i.city ? { city: i.city } : {}) }));
+    return { data: { on: f.scheduleOn, time: f.scheduleTime, perNight: f.dailyLimit, categories: f.categories, areas: f.areas, city: f.city, needs: "The laptop on with JARVIS running overnight (Google Maps runs in its browser)." }, summary: f.scheduleOn ? `Every night at ${f.scheduleTime}: up to ${f.dailyLimit} fresh leads into the CRM.` : "Nightly lead search stopped." };
   },
 };

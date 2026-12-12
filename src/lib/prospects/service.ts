@@ -18,7 +18,7 @@ import {
 const db = () => getDb();
 export class CrmError extends Error {}
 
-export const MAX_DAILY = 30; // manual 4.4: max ~30 leads per day
+export const MAX_DAILY = Math.max(1, Math.min(200, Number(process.env.LEADS_MAX_DAILY) || 60)); // up to 60 fresh leads a night (LEADS_MAX_DAILY)
 export const STALE_MS = 5 * 60_000;
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 
@@ -422,13 +422,18 @@ export async function tick(now = new Date()) {
     const tz = validTz(await tzOf(f.userId));
     if (!scheduleDue(f, now, tz)) continue;
     const { date } = localParts(now, tz);
-    const pick = rotation(f.categories, f.areas, f.rotateIndex);
-    await db().mapsFinder.update({ where: { id: f.id }, data: { lastScheduled: date, rotateIndex: f.rotateIndex + 1 } });
-    try {
-      const r = await queueSearch(f.userId, { ...pick, city: f.city, limit: f.dailyLimit, trigger: "schedule" });
-      results.push({ userId: f.userId, queued: `${pick.category} in ${pick.area}` });
-      if (!r.finderOnline) await event(f.userId, null, "search", `Daily search queued (${pick.category} in ${pick.area}), but the JARVIS Operator on your laptop isn't running — it starts when the operator does.`);
-    } catch (e) { results.push({ userId: f.userId, error: (e as Error).message }); }
+    // several different searches a night (business type × area), so 60 fresh leads are actually there to find
+    const combos = Math.max(1, f.categories.length * f.areas.length);
+    const n = Math.min(3, combos);
+    await db().mapsFinder.update({ where: { id: f.id }, data: { lastScheduled: date, rotateIndex: f.rotateIndex + n } });
+    for (let k = 0; k < n; k++) {
+      const pick = rotation(f.categories, f.areas, f.rotateIndex + k);
+      try {
+        const r = await queueSearch(f.userId, { ...pick, city: f.city, limit: Math.ceil(f.dailyLimit / n), trigger: "schedule" });
+        results.push({ userId: f.userId, queued: `${pick.category} in ${pick.area}` });
+        if (!r.finderOnline && k === 0) await event(f.userId, null, "search", `Tonight's lead search is queued (${pick.category} in ${pick.area} and more), but the JARVIS Operator on your laptop isn't running — it starts when the operator does.`);
+      } catch (e) { results.push({ userId: f.userId, error: (e as Error).message }); break; }
+    }
   }
   return { results, closed: stale.length };
 }

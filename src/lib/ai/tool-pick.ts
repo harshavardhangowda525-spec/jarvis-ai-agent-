@@ -6,7 +6,7 @@ const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", 
 const GROUPS: [RegExp, string[]][] = [
   [/\b(spotify|music|song|tracks?|playlists?|play|playing|pause|resume|skip|playback|volume)\b/i, ["spotify"]],
   [/\b(swiggy|instamart|dineout|scenes|food|groceries|grocery|order|cart|delivery|book a table|restaurants?|menu|coffee|tea|biryani|pizza|burger|dosa|milk|place (it|the order)|yes,? place)\b/i, ["swiggy", "swiggy_order"]],
-  [/\b(leads?|crm|prospects?|google maps|gyms?|salons?|caf[eé]s?|clinics?|restaurants?|call (my |the |today'?s )?(leads|clients|list)|calling hours|follow.?ups?)\b/i, ["crm_find_leads", "crm_leads", "crm_update", "crm_add", "crm_plan_calls"]],
+  [/\b(leads?|crm|prospects?|google maps|gyms?|salons?|caf[eé]s?|clinics?|restaurants?|call (my |the |today'?s )?(leads|clients|list)|calling hours|follow.?ups?|overnight|every night|nightly)\b/i, ["crm_find_leads", "crm_nightly_leads", "crm_leads", "crm_update", "crm_add", "crm_plan_calls"]],
   [/\b(portal|projects?|clients?|invoices?|owes?|owed|payments?|milestones?|proposals?|client messages?|price list|what do we charge|demo|preview|changes?|tweaks?)\b/i, ["portal_overview", "portal_project", "portal_reply", "portal_proposal_draft", "portal_price_list", "portal_preview_publish"]],
   [/\b(stocks?|shares?|markets?|nifty|sensex|trading|trades?|charts?|crypto|bitcoin|mike)\b/i, ["mike_market_summary", "mike_chart", "trading_review"]],
   [/\b(news|business (environment|intel)|intel|opportunit(y|ies)|briefing)\b/i, ["business_intel"]],

@@ -48,7 +48,7 @@ import { darwinFollowUpTool } from "./darwin/followup";
 import { darwinOutreachTool } from "./darwin/outreach";
 import { darwinMessageTool } from "./darwin/message";
 import { darwinMapTool } from "./darwin/map";
-import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool } from "./crm";
+import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool, crmNightlyTool } from "./crm";
 import { saveContactTool } from "./personal";
 import { spotifyTool } from "./spotify";
 import { swiggyTool } from "./swiggy";
@@ -126,6 +126,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   darwinMessageTool as ToolDefinition,
   darwinMapTool as ToolDefinition,
   crmFindLeadsTool as ToolDefinition,
+  crmNightlyTool as ToolDefinition,
   crmLeadsTool as ToolDefinition,
   crmUpdateTool as ToolDefinition,
   crmAddTool as ToolDefinition,
