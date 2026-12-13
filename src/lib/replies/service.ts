@@ -31,6 +31,8 @@ const SYSTEM = (brief: string) => `You handle incoming messages for the owner of
 
 ${brief}
 
+Every ack and reply is in plain English only (never Hindi/Hinglish/Kannada), for family too.
+
 For the message you're given, answer ONLY with JSON: {"kind": "...", "ack": "...", "reply": "..."}
 - kind: "business" (a client, lead or business enquiry), "personal" (friends, family, personal chats) or "skip" (OTP, bank/delivery alert, promo, spam, group chatter, just "ok"/"thanks"/emoji).
 - ack: for business only — a short, warm acknowledgement that can go out instantly with nobody checking it: NO prices, numbers, dates, deadlines, discounts or promises (e.g. "Thanks for reaching out! Noted — I'll get back to you with the details shortly."). Empty for personal/skip.
@@ -101,7 +103,8 @@ async function refreshOnce(userId: string) {
   }
   // busy / away: everyone (clients AND family) gets the busy note at once — fixed text, no drafting, so it's seconds
   const noted = new Set<string>();
-  if (fresh.length && busyNow(d)) {
+  const busy = busyNow(d);
+  if (fresh.length && busy) {
     d.busyNoted ??= {};
     for (const f of fresh) {
       if (isAlert(f.who, f.text)) continue;
@@ -129,7 +132,7 @@ async function refreshOnce(userId: string) {
       const at = new Date().toISOString();
       // business: a safe acknowledgement goes out instantly; the full answer (if any) waits for your yes
       let acked = false;
-      if (p.kind === "business" && safeAck(p.ack) && !noted.has(f.key)) {
+      if (p.kind === "business" && safeAck(p.ack) && !noted.has(f.key) && !busy) {
         try {
           const jobId = await deliver(userId, f.kind, f.target, p.ack!);
           d.drafts.push({ id: `${f.key}:ack`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: p.ack!, at, status: "sent", auto: true, reported: false, jobId, confirmed: !jobId });
@@ -137,12 +140,13 @@ async function refreshOnce(userId: string) {
         } catch (e) { console.warn(`[replies] couldn't send the instant reply to ${f.who}:`, (e as Error).message); }
       }
       const full = p.reply && p.reply !== p.ack ? p.reply : acked || noted.has(f.key) ? null : p.ack;
-      if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending" });
+      // busy: nothing asks you for permission — the draft waits and is asked once you're back
+      if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending", ...(busy ? { held: true } : {}) });
     }
   }
   if (fresh.length || changed) await save(userId, d);
   return {
-    pending: d.drafts.filter((x) => x.status === "pending"),
+    pending: d.drafts.filter((x) => x.status === "pending" && !(busy && x.held)),
     autoSent: d.drafts.filter((x) => x.auto && !x.reported && x.status === "sent" && x.confirmed),
     failed: d.drafts.filter((x) => !x.reported && x.status === "failed"),
   };
@@ -173,7 +177,8 @@ export async function answerDraft(userId: string, id: string, action: "send" | "
   const reply = (text ?? x.reply).trim();
   if (x.kind === "whatsapp") {
     const r = await queueWhatsAppChat(userId, { chat: x.target, text: reply });
-    x.status = "sent"; x.jobId = r.job.id; x.confirmed = false; await save(userId, d);
+    // keep the text that really went out (you may have edited it), so it's recognised when it shows in the chat list
+    x.reply = reply; x.status = "sent"; x.jobId = r.job.id; x.confirmed = false; await save(userId, d);
     return { ok: true, note: r.loggedIn ? `Sending to ${x.who} on WhatsApp now — I'll tell you if it doesn't go through.` : `Queued — it goes to ${x.who} as soon as WhatsApp Web is linked.` };
   }
   const r = await portalReply(x.target, reply);

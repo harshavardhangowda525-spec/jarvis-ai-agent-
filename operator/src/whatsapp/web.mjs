@@ -69,7 +69,7 @@ export function parseRow(raw, title) {
  */
 /** Two message texts are the same when their first 40 characters match (a chat preview cuts long ones). */
 export const sameStart = (a, b) => {
-  const n = (t) => String(t || "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40);
+  const n = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 40);
   return !!n(a) && n(a) === n(b);
 };
 
@@ -210,7 +210,9 @@ export class WhatsAppWeb {
         return {
           raw: e.innerText, title: t ? t.getAttribute("title") : "",
           unread: !!e.querySelector('[aria-label*="unread" i]'),
-          mine: !!e.querySelector('[data-icon*="check"], [data-icon*="msg-time"], [data-icon*="status-"]'),
+          // yours = tick marks (any icon style, or WhatsApp's "Read"/"Delivered"/"Sent" labels) or a "You:" preview
+          mine: !!e.querySelector('[data-icon*="check"], [data-icon*="msg-time"], [data-icon*="status-"], [data-icon*="dblcheck"], [aria-label^="Read" i], [aria-label^="Delivered" i], [aria-label^="Sent" i], [aria-label*=" read " i], [aria-label*="delivered" i], [aria-label^="Pending" i]')
+            || /(^|\n)You:\s/.test(e.innerText),
           group: !!e.querySelector('[data-icon*="group"]'),
         };
       })).catch(() => []);

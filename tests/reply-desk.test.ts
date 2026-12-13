@@ -67,3 +67,9 @@ describe("never answers our own words or broken rows", () => {
     expect(realIncoming({ chat: "Home Minister", text: "Hello" }, ours)).toBe(true);
   });
 });
+
+describe("emoji-less echo of our own reply", () => {
+  it("is still recognised as ours", () => {
+    expect(realIncoming({ chat: "Home Minister", text: "Hi Bolo, kya hua?" }, [{ chat: "Home Minister", text: "Hi 😊 Bolo, kya hua?" }])).toBe(false);
+  });
+});

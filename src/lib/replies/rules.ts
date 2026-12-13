@@ -3,6 +3,8 @@ export type Draft = {
   id: string; kind: "whatsapp" | "portal"; who: string; where: string; target: string; incoming: string; reply: string; at: string;
   status: "pending" | "sent" | "skipped" | "failed"; auto?: boolean; reported?: boolean;
   jobId?: string; confirmed?: boolean; error?: string;
+  /** drafted while you were busy: not asked about until busy mode is off */
+  held?: boolean;
 };
 export type Desk = {
   drafts: Draft[]; seen: string[]; portalSince: string;
@@ -87,14 +89,14 @@ export function isAlert(chat: string, text: string): boolean {
 
 /** A WhatsApp message counts as new for 15 minutes; older ones were seen (or answered by you) already. */
 export const FRESH_MS = 15 * 60_000;
-const head = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40);
+const head = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().slice(0, 40);
 /**
  * A real message from someone else, not: our own reply or busy note read back from the chat list, your own
  * "message yourself" chat, a half-typed draft, or a broken row ("1 unread message" as the chat name). Pure (tested).
  */
 export function realIncoming(m: { chat: string; text: string }, ours: { chat: string; text: string }[], busy?: string) {
   const t = head(m.text);
-  if (!t || /^(\(you\)|draft:)/.test(t) || /^\d+ unread messages?$/i.test(m.chat.trim())) return false;
+  if (!t || /^\s*(\(you\)|draft:)/i.test(m.text) || /^\d+ unread messages?$/i.test(m.chat.trim())) return false;
   if (head(busyText(busy)) === t || /is a bit busy right now/.test(t)) return false;
   return !ours.some((o) => o.chat === m.chat && head(o.text) === t);
 }
