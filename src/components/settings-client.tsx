@@ -301,10 +301,10 @@ export function SettingsClient() {
                   </button>
                 ) : (
                   <a
-                    href={it.id === "swiggy" ? "/api/swiggy" : `/api/integrations/${it.id}/connect`}
+                    href={it.id === "swiggy" ? "/api/swiggy" : it.id === "zepto" ? "/api/zepto" : `/api/integrations/${it.id}/connect`}
                     className="flex items-center gap-1 text-[11px] text-accent hover:underline"
                   >
-                    <Link2 className="h-3 w-3" /> Connect{["spotify","swiggy"].includes(it.id) ? " " + it.label : ""}
+                    <Link2 className="h-3 w-3" /> Connect{["spotify","swiggy","zepto"].includes(it.id) ? " " + it.label : ""}
                   </a>
                 )}
               </div>

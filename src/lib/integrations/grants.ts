@@ -4,7 +4,7 @@ import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { ToolError } from "@/lib/tools/types";
 
-export type Service = "spotify" | "swiggy";
+export type Service = "spotify" | "swiggy" | "zepto";
 type Fields = Record<string,string>;
 type Grant = {access_token:string; refresh_token?:string; expires_in:number; scope?:string};
 const refreshes = new Map<string,Promise<string>>();
@@ -26,17 +26,17 @@ function open(value:string, context:string) {
   return Buffer.concat([cipher.update(bytes.subarray(12,-16)),cipher.final()]).toString("utf8");
 }
 export async function exchange(provider:Service, fields:Fields):Promise<Grant> {
-  const spotify = provider==="spotify";
-  const headers:Fields = {"Content-Type":"application/json"};
+  const spotify = provider==="spotify", zepto = provider==="zepto";
+  const headers:Fields = {"Content-Type":zepto?"application/x-www-form-urlencoded":"application/json"};
   if (spotify) {
     const id = process.env.SPOTIFY_CLIENT_ID, secret = process.env.SPOTIFY_CLIENT_SECRET;
     if (!id || !secret) throw reconnect(provider);
     headers.Authorization = "Basic "+Buffer.from(id+":"+secret).toString("base64");
     headers["Content-Type"]="application/x-www-form-urlencoded";
   }
-  const r = await fetch(spotify?"https://accounts.spotify.com/api/token":"https://mcp.swiggy.com/auth/token",{
+  const r = await fetch(spotify?"https://accounts.spotify.com/api/token":zepto?"https://auth.zepto.co.in/token":"https://mcp.swiggy.com/auth/token",{
     method:"POST", headers, signal:AbortSignal.timeout(12000),redirect:"error",cache:"no-store",
-    body:spotify?new URLSearchParams(fields):JSON.stringify(fields),
+    body:spotify||zepto?new URLSearchParams(fields):JSON.stringify(fields),
   });
   if (r.status===429) throw new ToolError("Authorization rate limited. Retry in "+(Number(r.headers.get("retry-after"))||60)+" seconds.");
   if (!r.ok) throw reconnect(provider);
@@ -70,7 +70,7 @@ export async function access(userId:string,provider:Service,rejected?:string):Pr
     if (!row.refreshToken) throw reconnect(provider);
     const {refresh,client} = JSON.parse(open(row.refreshToken,context+":refresh"));
     const grant = await exchange(provider,{grant_type:"refresh_token",refresh_token:refresh,
-      ...(provider==="swiggy"?{client_id:client}:{})});
+      ...(provider==="swiggy"||provider==="zepto"?{client_id:client}:{})});
     const saved = await db.updateMany({where:{id:row.id,status:"connected",accessToken:row.accessToken},
       data:encrypted(userId,provider,grant,client)});
     if (!saved.count) throw reconnect(provider);

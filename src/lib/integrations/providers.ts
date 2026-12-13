@@ -91,6 +91,7 @@ export interface DisplayIntegration {
 export const DISPLAY_INTEGRATIONS: DisplayIntegration[] = [
   { id: "spotify", label: "Spotify", kind: "oauth" },
   { id: "swiggy", label: "Swiggy", kind: "oauth" },
+  { id: "zepto", label: "Zepto", kind: "oauth" },
   { id: "google", label: "Google Workspace", kind: "oauth" },
   { id: "github", label: "GitHub", kind: "oauth" },
   { id: "slack", label: "Slack", kind: "oauth" },
@@ -113,7 +114,7 @@ export function getProvider(id: string): OAuthProvider | undefined {
 }
 
 export function isProviderConfigured(id: string): boolean {
-  if (id === "swiggy") return true;
+  if (id === "swiggy" || id === "zepto") return true;
   if (id === "spotify") return !!(read("SPOTIFY_CLIENT_ID") && read("SPOTIFY_CLIENT_SECRET") && read("SPOTIFY_REDIRECT_URI") === spotifyRedirect);
   const p = OAUTH_PROVIDERS[id];
   return !!p && p.clientId.length > 0 && p.clientSecret.length > 0;
@@ -165,5 +166,6 @@ export const spotifyRedirect = "http://127.0.0.1:3000/api/auth/spotify/callback"
 export function callbackUrl(id: string, origin: string = env.appUrl): string {
   if (id==="spotify") return spotifyRedirect;
   if (id==="swiggy") return "http://localhost:3000/api/swiggy";
+  if (id==="zepto") return "http://localhost:3000/api/zepto";
   return `${origin}/api/integrations/${id}/callback`;
 }
