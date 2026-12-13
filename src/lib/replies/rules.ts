@@ -78,9 +78,9 @@ export function busyText(custom?: string | null, minutes = 10): string {
 
 /** Busy now? You said so, or the laptop has seen no keyboard/mouse for 5+ minutes (and reported it recently). */
 export function busyNow(d: Pick<Desk, "busyManual" | "awaySince" | "presenceAt">, now = Date.now()): boolean {
-  if (d.busyManual) return true;
-  const fresh = d.presenceAt && now - Date.parse(d.presenceAt) < 3 * 60_000;
-  return !!(fresh && d.awaySince && now - Date.parse(d.awaySince) >= 5 * 60_000);
+  // only when you SAY you're busy — being away from the laptop no longer sends busy notes (JARVIS answers itself)
+  void now;
+  return !!d.busyManual;
 }
 
 /** Alerts, OTPs, banks, offers, delivery updates — never replied to, busy or not. */

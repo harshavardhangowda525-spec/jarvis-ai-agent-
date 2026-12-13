@@ -40,10 +40,10 @@ describe("busy notes", () => {
     expect(busyText()).toBe("Hi! Harshavardhan Gowda is a bit busy right now — he'll get back to you in about 10 minutes.");
     expect(busyText("In a meeting, back soon")).toBe("In a meeting, back soon");
   });
-  it("busy when you said so, or away 5+ minutes (fresh report)", () => {
+  it("busy only when you say so (being away no longer counts)", () => {
     const now = Date.parse("2026-12-13T10:00:00Z");
     expect(busyNow({ busyManual: true }, now)).toBe(true);
-    expect(busyNow({ awaySince: "2026-12-13T09:54:00Z", presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(true);
+    expect(busyNow({ awaySince: "2026-12-13T09:54:00Z", presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(false);
     expect(busyNow({ awaySince: "2026-12-13T09:58:00Z", presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(false);
     expect(busyNow({ awaySince: "2026-12-13T09:00:00Z", presenceAt: "2026-12-13T09:30:00Z" }, now)).toBe(false); // laptop stopped reporting
     expect(busyNow({ awaySince: null, presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(false);
