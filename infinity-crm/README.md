@@ -68,3 +68,5 @@ Encrypt the dump immediately. Back up Auth identities, role definitions, Vault s
 - https://supabase.com/docs/guides/functions/schedule-functions
 - https://supabase.com/docs/guides/realtime/postgres-changes
 - https://supabase.com/docs/guides/platform/backups
+
+<!-- rebuilt 2026-12-13: deploys the lead-details JSON fix -->

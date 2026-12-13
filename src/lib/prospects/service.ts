@@ -402,6 +402,15 @@ async function ingest(userId: string, s: { id: string; category: string; area: s
       },
     });
     await event(userId, p.id, "created", `Found on Google Maps (${s.category} in ${s.area}) — ${signalsFor(sc)[0] ?? "lead"}, score ${p.leadScore}.`);
+    // Infinity Compass is the user's CRM: every lead found goes there too (a duplicate there is simply skipped)
+    void (async () => {
+      const { compassApi, compassCall } = await import("@/lib/tools/infinity-compass");
+      if (!compassApi()) return;
+      const info = Object.fromEntries(Object.entries({ phone: l.phone, category: l.category ?? s.category, address: l.address, website: l.website, instagram: l.instagram,
+        notes: `Found by JARVIS on Google Maps (${s.category} in ${s.area})${l.rating ? ` · ★ ${l.rating}${l.reviews ? ` (${l.reviews})` : ""}` : ""}${l.mapsUrl ? ` · ${cleanMapsUrl(l.mapsUrl)}` : ""}` })
+        .filter(([, v]) => v != null && v !== ""));
+      await compassCall("POST", "leads", { name: name.slice(0, 200), stage: 0, value: 0, info });
+    })().catch((e) => { if (!/duplicate/i.test(String((e as Error).message))) console.warn(`[leads] couldn't add ${name} to Compass:`, (e as Error).message); });
     await bump({ visited: { increment: 1 }, kept: { increment: 1 }, added: { increment: 1 }, currentText: `Added ${name} to the CRM.` });
     return { kept: true, added: true, prospectId: p.id, score: p.leadScore, signal: signalsFor(sc)[0] ?? null };
   } catch (e) {

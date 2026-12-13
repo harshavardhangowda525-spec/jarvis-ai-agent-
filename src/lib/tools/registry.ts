@@ -190,6 +190,8 @@ const ALL_TOOLS: ToolDefinition[] = [
  * the active agent. EV's marketing tools only appear when `agent` is "ev"; the
  * base JARVIS toolset never includes them (and never excludes anything it had).
  */
+/** Infinity Compass is the CRM now: JARVIS's own old lead lists aren't offered to the brain (finding leads still is — they go to Compass). */
+const REPLACED_BY_COMPASS = new Set(["crm_leads", "crm_update", "crm_add", "crm_plan_calls"]);
 const ROBIN_BASICS = new Set(["calculator", "get_time", "memory", "tasks", "notes", "web_search"]);
 
 export function availableTools(agent?: "ev" | "darwin" | "mike" | "robin" | "aston" | "friday"): ToolDefinition[] {
@@ -198,6 +200,7 @@ export function availableTools(agent?: "ev" | "darwin" | "mike" | "robin" | "ast
     // Agent-scoped tools (EV's) only surface for their agent.
     // DARWIN, RUBIN and MIKE are retired: their tools are never offered to anyone
     if (t.agentScope === "darwin" || t.agentScope === "robin" || t.agentScope === "mike") return false;
+    if (REPLACED_BY_COMPASS.has(t.name) && process.env.INFINITY_CRM_TOKEN?.trim()) return false;
     if (t.agentScope) return t.agentScope === (agent ?? "jarvis");
     // RUBIN stays on sales: its own tools plus a few basics (smaller requests, isolated context)
     if (agent === "robin" && !ROBIN_BASICS.has(t.name)) return false;
