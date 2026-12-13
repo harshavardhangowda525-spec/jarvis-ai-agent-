@@ -2,7 +2,7 @@ import {beforeEach,afterEach,it,expect,vi} from "vitest";
 import {createHash,randomUUID} from "node:crypto";
 import {access,saveGrant} from "@/lib/integrations/grants";
 import {beginSpotify,relaySpotify,finishSpotify,stateCookie} from "@/lib/integrations/spotify-auth";
-import {connect,runSwiggy,review,confirm} from "@/lib/swiggy";
+import {connect,runSwiggy,review,confirm,sameAddress,methodNames,pickCash} from "@/lib/swiggy";
 import {spotifyTool} from "@/lib/tools/spotify";
 import {pickTools} from "@/lib/ai/tool-pick";
 const db=vi.hoisted(()=>({findUnique:vi.fn(),upsert:vi.fn(),updateMany:vi.fn()}));
@@ -85,6 +85,35 @@ it("uses PKCE, discovers four services, blocks direct orders, changed totals and
   await confirm(uid,next.nonce);
   await expect(confirm(uid,next.nonce)).rejects.toThrow();
   expect(orders).toBe(1);
+});
+it("Instamart: bare cart address id matches, cash comes from payment options, and checkout pays cash",async()=>{
+  await saveGrant(uid,"swiggy",grant,"client");
+  let placed:any=null;
+  http.mockImplementation(async(url:string,init:RequestInit)=>{
+    const b=JSON.parse(String(init.body));
+    const result=(data:unknown)=>Response.json({id:b.id,result:data});
+    if (b.method==="initialize") return result({protocolVersion:b.params.protocolVersion});
+    if (b.method==="notifications/initialized") return new Response(null,{status:202});
+    if (b.method==="tools/list") return result({tools:[{name:"get_cart"},{name:"get_payment_options"},
+      {name:"checkout",inputSchema:{type:"object",properties:{addressId:{type:"string"},paymentMethod:{type:"string",enum:["COD","UPI"]}}}}]});
+    if (b.params.name==="get_cart") return result({structuredContent:{cartTotalAmount:"₹171",
+      billBreakdown:{toPay:{label:"To Pay",value:"₹171"},lineItems:[{label:"Item Total",value:"₹161.00"},{label:"Delivery Partner Fee",value:"FREE"}]},
+      items:[{itemName:"Flyer",quantity:1,mrp:0,isInStockAndAvailable:true},{itemName:"MOOZ Butter",quantity:1,discountedFinalPrice:161,isInStockAndAvailable:true}],
+      selectedAddressDetails:{id:"addr1",address:"Konanakunte",city:"Bengaluru"}}});
+    if (b.params.name==="get_payment_options") return result({structuredContent:{paymentMethods:[{name:"UPI"},{name:"COD"}]}});
+    if (b.params.name==="checkout") {placed=b.params.arguments;return result({structuredContent:{orderId:"9"}});}
+    throw Error("Unexpected request");
+  });
+  const r=await review(uid,"im","addr1__suffix");
+  expect(JSON.parse(r.summary)).toMatchObject({totalINR:"₹171",paymentMethod:"COD"});
+  await confirm(uid,r.nonce);
+  expect(placed).toEqual({addressId:"addr1__suffix",paymentMethod:"COD"});
+});
+it("never picks a non-cash method",()=>{
+  expect(sameAddress("a","a__x")).toBe(true);
+  expect(sameAddress("a","b__x")).toBe(false);
+  expect(pickCash(methodNames({data:{options:[{id:"UPI"},{id:"CARD"}]}}))).toBeUndefined();
+  expect(pickCash(methodNames(["upi","Cash on Delivery"]))).toBe("Cash on Delivery");
 });
 const device={name:"Home laptop",id:"D",type:"Computer",is_active:true,volume_percent:50};
 it.each(["pause","resume","skip","volume","track","playlist","transfer","current"])("checks Spotify state for %s",async action=>{

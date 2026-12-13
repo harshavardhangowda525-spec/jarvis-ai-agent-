@@ -127,6 +127,33 @@ export async function runSwiggy(uid:string,domain:Domain,name?:string,args:Recor
   return c.call(name,args);
 }
 
+/** Swiggy's address list adds a "__suffix" to ids the cart reports bare; compare the base. */
+export const sameAddress = (a:unknown,b:unknown) => typeof a==="string" && typeof b==="string" && a.split("__")[0]===b.split("__")[0];
+/** Every method name found in a payment list, whatever its shape (strings, or objects with a name/id/type). */
+export function methodNames(v:unknown, out:string[] = []):string[] {
+  if (typeof v==="string") out.push(v);
+  else if (Array.isArray(v)) v.forEach(x=>methodNames(x,out));
+  else if (v && typeof v==="object") {
+    const o = v as Record<string,unknown>;
+    for (const k of ["value","method","paymentMethod","id","code","type","name"]) if (typeof o[k]==="string") { out.push(o[k] as string); break; }
+    for (const k of ["availablePaymentMethods","paymentMethods","payment_methods","methods","options","data"]) if (o[k]) methodNames(o[k],out);
+  }
+  return out;
+}
+/** The cash-on-delivery choice only: exact "Cash"/"COD" first, then a name that clearly means cash. */
+export const pickCash = (names:string[]) =>
+  names.find(m=>/^(cash|cod)$/i.test(m)) ?? names.find(m=>/cash|\bcod\b|cash.?on.?delivery|pay.?on.?delivery/i.test(m));
+async function cashMethod(c:{call:(n:string,a:object)=>Promise<any>;tools:Promise<Tool[]>},domain:"food"|"im",outer:any,addressId:string) {
+  const listed = methodNames(outer?.availablePaymentMethods ?? []);
+  const schema = (await c.tools.catch(()=>[] as Tool[])).find(t=>t.name===(domain==="food"?"place_food_order":"checkout"))?.inputSchema as
+    {properties?:{paymentMethod?:{enum?:unknown[]}}} | undefined;
+  const allowedEnum = methodNames(schema?.properties?.paymentMethod?.enum ?? []);
+  let names = listed;
+  if (!names.length) names = methodNames(await c.call("get_payment_options",domain==="food"?{addressId}:{}).catch(()=>null));
+  const cash = pickCash(names) ?? pickCash(allowedEnum);
+  // Cash only: when the schema lists its choices, the pick must be one of them.
+  return cash && (!allowedEnum.length || allowedEnum.includes(cash)) ? cash : pickCash(allowedEnum);
+}
 async function snapshot(uid:string,domain:Delivery["domain"],addressId:string) {
   const c = await client(uid,domain);
   const food = domain==="food";
@@ -139,8 +166,9 @@ async function snapshot(uid:string,domain:Delivery["domain"],addressId:string) {
   const address = food ? (addresses.addresses ?? addresses.data?.addresses)?.find((a:{id:string})=>a.id===addressId)?.addressLine :
     [cart.selectedAddressDetails?.flatNo, cart.selectedAddressDetails?.address, cart.selectedAddressDetails?.area, cart.selectedAddressDetails?.city].filter(Boolean).join(", ");
   const total = food ? cart.pricing?.to_pay : cart.cartTotalAmount;
-  const paymentMethod = outer.availablePaymentMethods?.find((m:string)=>m==="Cash" || m==="COD");
-  if (!paymentMethod || !address || !addressId || (food ? outer.addressId : cart.selectedAddressDetails?.id)!==addressId ||
+  const paymentMethod = await cashMethod(c,domain,outer,addressId);
+  if (!paymentMethod) throw new Error("No cash option");
+  if (!address || !addressId || !sameAddress(food ? outer.addressId : cart.selectedAddressDetails?.id,addressId) ||
       !Array.isArray(cart.items) || !cart.items.length || cart.addressWarning || cart.cartWarning || cart.unserviceableItems?.length ||
       !cart.items.every((item:{name?:string;itemName?:string;quantity:number;isInStockAndAvailable?:boolean}) =>
         (food ? item.name : item.itemName) && item.quantity>0 && item.isInStockAndAvailable!==false) ||

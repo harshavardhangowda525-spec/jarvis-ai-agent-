@@ -9,7 +9,7 @@ import { useEffect, useRef } from "react";
  */
 export type SwiggyState = { steps: string[]; bill?: unknown; placed?: boolean };
 
-type Item = { name?: string; itemName?: string; quantity?: number; price?: unknown; final_price?: unknown; total?: unknown; subtotal?: unknown; totalPrice?: unknown; variant?: string };
+type Item = { name?: string; itemName?: string; quantity?: number; price?: unknown; final_price?: unknown; total?: unknown; subtotal?: unknown; totalPrice?: unknown; discountedFinalPrice?: unknown; mrp?: unknown; variant?: string };
 type Bill = { restaurant?: unknown; items?: Item[]; bill?: unknown; totalINR?: unknown; address?: string; domain?: string };
 
 const STEP_LABEL: [RegExp, string][] = [
@@ -30,10 +30,12 @@ const pretty = (k: string) => k.replace(/[_-]+/g, " ").replace(/([a-z])([A-Z])/g
 /** Bill lines from Swiggy's pricing block, whatever its shape (object of amounts or a list of {label,value}). */
 function lines(b: unknown): [string, string][] {
   if (!b || typeof b !== "object") return [];
+  const li = (b as { lineItems?: unknown }).lineItems; // Instamart: {toPay, lineItems:[{label,value}]}
+  if (Array.isArray(li)) return lines(li);
   if (Array.isArray(b)) return b.flatMap((x) => {
     const o = x as Record<string, unknown>;
     const l = o.label ?? o.name ?? o.title; const v = o.value ?? o.amount ?? o.total;
-    return l != null && v != null ? [[String(l), money(v)] as [string, string]] : [];
+    return l != null && v != null && v !== "" ? [[String(l), /^free$/i.test(String(v)) ? "FREE" : money(v)] as [string, string]] : [];
   });
   return Object.entries(b as Record<string, unknown>)
     .filter(([k, v]) => !/to_?pay|grand_?total/i.test(k) && (typeof v === "number" || /^(₹|INR)?\s*-?\d+(\.\d+)?$/.test(String(v))))
@@ -87,7 +89,7 @@ export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSa
             {items.map((it, i) => (
               <div key={i} className="it" style={{ animationDelay: `${.3 + i * .12}s` }}>
                 <div>{it.name ?? it.itemName} × {it.quantity ?? 1}{it.variant && <span>{it.variant}</span>}</div>
-                <div>{money(it.final_price ?? it.totalPrice ?? it.total ?? it.subtotal ?? it.price)}</div>
+                <div>{money(it.final_price ?? it.totalPrice ?? it.total ?? it.subtotal ?? it.price ?? it.discountedFinalPrice ?? it.mrp)}</div>
               </div>
             ))}
           </div>
