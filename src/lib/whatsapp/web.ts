@@ -26,7 +26,11 @@ async function save(userId: string, s: WaState) {
 
 export class WaError extends Error {}
 
-export async function queueWhatsApp(userId: string, m: { to: string; text: string; name?: string; file?: WaFile }) {
+/**
+ * Replies to people who messaged you are unlimited (that's normal use). Only NEW messages you start count toward
+ * WHATSAPP_DAILY_CAP (default 40) — bulk first messages are what gets a number banned.
+ */
+export async function queueWhatsApp(userId: string, m: { to: string; text: string; name?: string; file?: WaFile; reply?: boolean }) {
   const to = waNumber(m.to);
   if (!to) throw new WaError(`"${m.to}" doesn't look like a phone number — I need it with the country code, e.g. +91 98xxxxxxxx.`);
   const text = m.text.trim();
@@ -35,9 +39,10 @@ export async function queueWhatsApp(userId: string, m: { to: string; text: strin
   const today = dayKey();
   if (s.day !== today) { s.day = today; s.count = 0; }
   const cap = dailyCap();
-  if (s.count + s.queue.length >= cap) throw new WaError(`That's today's limit of ${cap} WhatsApp messages from your number (it keeps WhatsApp from banning it). WHATSAPP_DAILY_CAP changes it.`);
-  const job = { id: randomUUID(), to, text: text.slice(0, 4000), name: m.name?.slice(0, 120), at: new Date().toISOString(), ...(m.file ? { file: m.file } : {}) };
+  if (!m.reply && s.count + s.queue.filter((j) => !j.reply && !j.chat).length >= cap) throw new WaError(`That's today's limit of ${cap} new WhatsApp messages from your number (replies are unlimited; the limit keeps WhatsApp from banning it). WHATSAPP_DAILY_CAP changes it.`);
+  const job = { id: randomUUID(), to, text: text.slice(0, 4000), name: m.name?.slice(0, 120), at: new Date().toISOString(), ...(m.file ? { file: m.file } : {}), ...(m.reply ? { reply: true } : {}) };
   s.queue.push(job);
+  if (m.reply) s.replyIds = [...(s.replyIds ?? []), job.id].slice(-300);
   if (!s.device.loggedIn) s.wantOpen = true;
   await save(userId, s);
   return { job, online: deviceOnline(s), loggedIn: s.device.loggedIn };
@@ -48,13 +53,12 @@ export async function queueWhatsAppChat(userId: string, m: { chat: string; text:
   const chat = m.chat.trim().slice(0, 200), text = m.text.trim();
   if (!chat || !text) throw new WaError("Which chat, and what's the reply?");
   const num = waNumber(chat);
-  if (num) return queueWhatsApp(userId, { to: num, text, name: chat });
+  // a chat that already exists (a reply, or a saved contact): no daily limit
+  if (num) return queueWhatsApp(userId, { to: num, text, name: chat, reply: true });
   const s = await load(userId);
   const today = dayKey();
   if (s.day !== today) { s.day = today; s.count = 0; }
-  const cap = dailyCap();
-  if (s.count + s.queue.length >= cap) throw new WaError(`That's today's limit of ${cap} WhatsApp messages from your number.`);
-  const job = { id: randomUUID(), to: "", chat, text: text.slice(0, 4000), name: chat, at: new Date().toISOString() };
+  const job = { id: randomUUID(), to: "", chat, text: text.slice(0, 4000), name: chat, at: new Date().toISOString(), reply: true };
   s.queue.push(job);
   if (!s.device.loggedIn) s.wantOpen = true;
   await save(userId, s);
@@ -63,7 +67,7 @@ export async function queueWhatsAppChat(userId: string, m: { chat: string; text:
 
 export async function whatsappStatus(userId: string) {
   const s = await load(userId);
-  return { online: deviceOnline(s), loggedIn: s.device.loggedIn, needsQr: s.device.needsQr, queued: s.queue.length, sentToday: s.day === dayKey() ? s.count : 0, cap: dailyCap(), sent: s.sent.slice(-10).reverse(), inbox: s.inbox.slice(-20).reverse() };
+  return { online: deviceOnline(s), loggedIn: s.device.loggedIn, needsQr: s.device.needsQr, queued: s.queue.length, sentToday: s.day === dayKey() ? s.count : 0, cap: Number.isFinite(dailyCap()) ? dailyCap() : "unlimited", sent: s.sent.slice(-10).reverse(), inbox: s.inbox.slice(-20).reverse() };
 }
 
 /** "Connect WhatsApp": the laptop opens WhatsApp Web so you can scan the QR. */
@@ -84,7 +88,9 @@ export async function deviceCheckIn(userId: string, r: { loggedIn: boolean; need
   if (s.day !== today) { s.day = today; s.count = 0; }
   s.device = { loggedIn: r.loggedIn, needsQr: r.needsQr, seen: new Date().toISOString() };
   for (const x of r.sent ?? []) {
-    s.sent.push(x); if (x.ok) s.count++;
+    // only new messages you started count toward the daily limit; replies don't
+    const reply = !!(x as { chat?: string }).chat || (s.replyIds ?? []).includes(x.id);
+    s.sent.push(x); if (x.ok && !reply) s.count++;
     // a quotation that really went out on WhatsApp → marked sent in the CRM (stage moves to "quotation sent")
     if (x.ok && x.file?.kind === "quotation") await sendQuotation(userId, x.file.id, { via: "manual" }, "voice").catch((e) => console.warn("[whatsapp] couldn't mark the quotation sent:", (e as Error).message));
   }

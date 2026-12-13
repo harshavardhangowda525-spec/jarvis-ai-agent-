@@ -18,7 +18,7 @@ describe("outreach rules", () => {
     expect(gapReady(null, "", 0)).toBe(true);
     expect(gapReady(at, "x", +at + 60_000)).toBe(false);
     expect(gapReady(at, "x", +at + 241_000)).toBe(true);
-    expect(outreachCap("whatsapp", {})).toBe(20);
+    expect(outreachCap("whatsapp", {})).toBe(Infinity);
     expect(outreachCap("instagram", {})).toBe(15);
     expect(outreachCap("whatsapp", { OUTREACH_WHATSAPP_DAILY: "8" })).toBe(8);
   });

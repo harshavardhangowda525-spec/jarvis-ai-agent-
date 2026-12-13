@@ -74,7 +74,8 @@ export async function listOutreach(userId: string, status?: string) {
   const rows = await db().outreachMessage.findMany({ where: { userId, ...(status ? { status } : {}) }, orderBy: { createdAt: "desc" }, take: 200, select: { id: true, channel: true, to: true, name: true, text: true, status: true, error: true, sentAt: true, createdAt: true } });
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const sentToday = await db().outreachMessage.groupBy({ by: ["channel"], where: { userId, sentAt: { gte: today } }, _count: { _all: true } }).catch(() => []);
-  const caps = { whatsapp: outreachCap("whatsapp"), instagram: outreachCap("instagram") };
+  const show = (n: number) => (Number.isFinite(n) ? n : "unlimited");
+  const caps = { whatsapp: show(outreachCap("whatsapp")), instagram: show(outreachCap("instagram")) };
   const sent = Object.fromEntries((sentToday as { channel: string; _count: { _all: number } }[]).map((g) => [g.channel, g._count._all]));
   return { rows, caps, sentToday: { whatsapp: sent.whatsapp ?? 0, instagram: sent.instagram ?? 0 } };
 }

@@ -13,7 +13,8 @@ export function igHandle(raw: string): string | null {
 /** How many first messages a day per channel (new contacts: keep it low so the account isn't flagged). */
 export function outreachCap(channel: Channel, env: Record<string, string | undefined> = process.env): number {
   const v = Number(channel === "whatsapp" ? env.OUTREACH_WHATSAPP_DAILY : env.OUTREACH_INSTAGRAM_DAILY);
-  return Number.isFinite(v) && v > 0 ? Math.min(v, 100) : channel === "whatsapp" ? 20 : 15;
+  // WhatsApp outreach: no daily count limit unless OUTREACH_WHATSAPP_DAILY is set — one message every 1.5–4 min, each batch approved by you
+  return Number.isFinite(v) && v > 0 ? v : channel === "whatsapp" ? Infinity : 15;
 }
 
 /** One message every 90–240 s (the gap is fixed per previous message, so it doesn't change between checks). */

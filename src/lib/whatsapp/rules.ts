@@ -13,8 +13,9 @@ export function waNumber(raw: string): string | null {
 
 /** Messages a day from your own WhatsApp (slow and few keeps the number safe). WHATSAPP_DAILY_CAP changes it. */
 export function dailyCap(env: Record<string, string | undefined> = process.env): number {
+  // no daily limit unless you set one (WHATSAPP_DAILY_CAP); sends are still spaced out like a person
   const n = Number(env.WHATSAPP_DAILY_CAP);
-  return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 150) : 40;
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : Infinity;
 }
 
 export function dayKey(d = new Date(), tz = "Asia/Kolkata"): string {
@@ -23,13 +24,15 @@ export function dayKey(d = new Date(), tz = "Asia/Kolkata"): string {
 
 /** A document sent along with the message (the laptop downloads it from JARVIS and attaches it). */
 export interface WaFile { kind: "quotation"; id: string; name: string }
-export interface WaJob { id: string; to: string; text: string; name?: string; at: string; file?: WaFile; chat?: string }
+export interface WaJob { id: string; to: string; text: string; name?: string; at: string; file?: WaFile; chat?: string; /** a reply to someone who messaged you: no daily limit */ reply?: boolean }
 export interface WaSent { id: string; to: string; chat?: string; name?: string; ok: boolean; error?: string; at: string; text: string; file?: WaFile }
 export interface WaInbox { chat: string; text: string; at: string }
 export interface WaState {
   queue: WaJob[]; sent: WaSent[]; inbox: WaInbox[];
   device: { loggedIn: boolean; needsQr: boolean; seen: string | null };
   wantOpen: boolean; day: string; count: number;
+  /** ids of queued replies (not counted toward the daily limit of new messages) */
+  replyIds?: string[];
 }
 export const emptyState = (): WaState => ({ queue: [], sent: [], inbox: [], device: { loggedIn: false, needsQr: false, seen: null }, wantOpen: false, day: "", count: 0 });
 
@@ -39,6 +42,7 @@ export function readState(m: unknown): WaState {
   return {
     queue: Array.isArray(s.queue) ? s.queue : e.queue, sent: Array.isArray(s.sent) ? s.sent : e.sent, inbox: Array.isArray(s.inbox) ? s.inbox : e.inbox,
     device: { ...e.device, ...(s.device ?? {}) }, wantOpen: !!s.wantOpen, day: s.day ?? "", count: Number(s.count) || 0,
+    ...(Array.isArray(s.replyIds) ? { replyIds: s.replyIds } : {}),
   };
 }
 

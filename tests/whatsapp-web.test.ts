@@ -14,10 +14,10 @@ describe("whatsapp rules", () => {
     expect(waNumber("call me")).toBeNull();
   });
   it("caps per day", () => {
-    expect(dailyCap({})).toBe(40);
+    expect(dailyCap({})).toBe(Infinity);
     expect(dailyCap({ WHATSAPP_DAILY_CAP: "10" })).toBe(10);
-    expect(dailyCap({ WHATSAPP_DAILY_CAP: "9999" })).toBe(150);
-    expect(dailyCap({ WHATSAPP_DAILY_CAP: "x" })).toBe(40);
+    expect(dailyCap({ WHATSAPP_DAILY_CAP: "9999" })).toBe(9999);
+    expect(dailyCap({ WHATSAPP_DAILY_CAP: "x" })).toBe(Infinity);
   });
   it("merges inbox: the same message twice is one, the same text later is a new message", () => {
     const a = mergeInbox([], [{ chat: "Ravi", text: "ok", at: "2026-12-13T10:00:00Z" }, { chat: "Ravi", text: "ok", at: "2026-12-13T10:00:30Z" }, { chat: "", text: "x", at: "2026-12-13T10:00:00Z" }]);
