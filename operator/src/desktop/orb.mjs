@@ -36,6 +36,27 @@ export const yesNo = (t) => {
   return null;
 };
 export const SHUTDOWN_DELAY_SEC = 30;
+
+const words = (t) => String(t || "").toLowerCase().replace(/[^\p{L}\p{N}' ]+/gu, " ").split(/\s+/).filter(Boolean);
+/** JARVIS's own voice coming back through the mic (the tail of what it just said). Pure (tested). */
+export const echoOf = (heard, spoken) => {
+  const h = words(heard), s = new Set(words(spoken));
+  if (!h.length || !s.size) return false;
+  const hit = h.filter((w) => s.has(w)).length;
+  return h.length <= 2 ? hit === h.length && h.length > 0 && words(spoken).length <= 6 : hit / h.length >= 0.6;
+};
+const EN = new Set("i you he she we they it me my your this that the a an to of and or in on at for with is are was be do did does can could will would should please just go ahead send play stop pause skip open show tell what whats how who where when why yes no yeah ok okay sure not dont don't it's i'm im let lets make get put turn set call message reply check order add remove start up down next back now again more less volume music song".split(" "));
+/**
+ * A follow-up said WITHOUT "Jarvis" only counts when it sounds like English spoken to JARVIS — not a song, a
+ * video, a film or another language from the laptop's speakers. Pure (tested).
+ */
+export const likelyForMe = (t) => {
+  const s = String(t || "");
+  if (/[\u0400-\u04FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/.test(s)) return false;
+  const w = words(s);
+  if (!w.length) return false;
+  return w.filter((x) => EN.has(x)).length / w.length >= 0.3;
+};
 /** What you said, without the wake word. Pure (tested). */
 /**
  * Hands-free without Windows' speech pack: what JARVIS's speech-to-text read from something said near
@@ -151,7 +172,7 @@ export class CornerOrb {
       const next = pending[0];
       if (!next || this.busy || this.pending) return;
       await this.say(`Boss, you've got a message from ${next.who}${next.kind === "portal" ? " on the portal" : ""}. I've prepared a proper reply — is it okay to send it?`);
-      if (this.speech === "vad") this.expectUntil = Date.now() + 120_000; // a spoken "yes" / "no" answers it
+      if (this.speech === "vad") this.expectUntil = Date.now() + 30_000; // a spoken "yes" / "no" answers it
       const yes = await this.approve(`New message · ${subtitle(next.who, 60)} (${subtitle(next.where, 60)})`, `They said: "${subtitle(next.incoming, 220)}"\n\nMy reply: "${subtitle(next.reply, 400)}"`);
       const a = await this.api("/api/desktop/replies", { id: next.id, action: yes ? "send" : "skip" });
       await this.say(yes ? a.note : "Okay, I won't send that one.");
@@ -180,7 +201,7 @@ export class CornerOrb {
       const a = asks[0];
       if (!a || this.busy || this.pending) return;
       await this.say(`${a.title}. Shall I send this?`);
-      if (this.speech === "vad") this.expectUntil = Date.now() + 120_000;
+      if (this.speech === "vad") this.expectUntil = Date.now() + 30_000;
       const yes = await this.approve(`${a.head} — ${subtitle(a.who, 60)}`, `WhatsApp: "${subtitle(a.text, 420)}"`);
       const res = await this.api("/api/ops/answer", { id: a.id, action: yes ? "send" : "skip" });
       await this.say(yes ? res.note : "Okay, skipped.");
@@ -362,6 +383,7 @@ export class CornerOrb {
 
   async say(text, steps = [], popup = null, greetingOnly = false) {
     this.cancelVoice();
+    this.lastSpoken = { text: String(text || ""), at: Date.now() };
     const turn = this.voiceTurn;
     const current = () => this.voiceTurn === turn;
     const card = popupCard(popup, text);
@@ -521,6 +543,9 @@ export class CornerOrb {
       const said = r?.text;
       if (!said) return;
       const wake = wakeText(said);
+      // its own voice coming back through the mic (what it said in the last 30 s) is never you
+      const mine = this.lastSpoken && Date.now() - this.lastSpoken.at < 30_000 + this.lastSpoken.text.length * 80;
+      if (mine && echoOf(said, this.lastSpoken.text) && !(wake && !echoOf(wake, this.lastSpoken.text))) { log.info(`[orb] heard my own voice, ignored: "${subtitle(said, 80)}"`); return; }
       // once it knows your voice, only you can give it commands (the TV / people around you can't)
       // a near miss on your voiceprint still counts when you clearly said "Jarvis" (colds, mics, distance)
       if ((wake || this.expectUntil > Date.now()) && r.me === false && !(wake && r.near)) {
@@ -540,7 +565,12 @@ export class CornerOrb {
         return;
       }
       // right after "Jarvis" (or "Shall I shut down?") the next sentence is the command, no "Jarvis" needed
-      if (!wake && this.expectUntil > Date.now() && !this.asleep) { if (isSmallTalk(said) && !(this.confirmOff > Date.now()) && !this.pending) return; this.expectUntil = 0; return this.heard(said, ""); }
+      if (!wake && this.expectUntil > Date.now() && !this.asleep) {
+        // waiting for a yes/no: only a yes or a no answers it (music / a video / the TV can't)
+        if (this.pending || this.confirmOff > Date.now()) { if (yesNo(said) === null) { this.hear(said); return; } }
+        else if (isSmallTalk(said) || !likelyForMe(said)) { if (this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
+        this.expectUntil = 0; return this.heard(said, "");
+      }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
       const cmd = command(wake);
       if (this.asleep) {
