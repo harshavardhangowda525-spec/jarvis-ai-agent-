@@ -5,7 +5,7 @@ import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
 import { whatsappStatus, queueWhatsAppChat } from "@/lib/whatsapp/web";
 import { portalConfigured, portalInbox, portalReply } from "@/lib/portal/service";
-import { draftKey, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
+import { draftKey, realIncoming, FRESH_MS, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
 import { buildBrief } from "./company";
 import { portalPriceList } from "@/lib/portal/proposals";
 
@@ -78,7 +78,10 @@ async function refreshOnce(userId: string) {
     if (r.ok) x.confirmed = true; else { x.status = "failed"; x.error = r.error; }
     changed = true;
   }
+  const ours = d.drafts.filter((x) => x.kind === "whatsapp" && x.status === "sent").map((x) => ({ chat: x.target, text: x.reply }));
   for (const m of [...(wa?.inbox ?? [])].reverse()) {
+    // only messages that just arrived: anything older was already dealt with (or you answered it yourself)
+    if (!(Date.now() - Date.parse(m.at) < FRESH_MS) || !realIncoming(m, ours, d.busyText)) continue;
     // one key per message (its arrival time included): a repeated "hello" on another day is answered again
     const key = draftKey("whatsapp", m.chat, `${m.text}|${m.at.slice(0, 16)}`);
     if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text });
@@ -143,6 +146,15 @@ async function refreshOnce(userId: string) {
     autoSent: d.drafts.filter((x) => x.auto && !x.reported && x.status === "sent" && x.confirmed),
     failed: d.drafts.filter((x) => !x.reported && x.status === "failed"),
   };
+}
+
+/** You replied to these WhatsApp chats yourself: drop the replies JARVIS was waiting to ask you about. */
+export async function youReplied(userId: string, chats: string[]) {
+  const d = await load(userId);
+  let n = 0;
+  for (const x of d.drafts) if (x.kind === "whatsapp" && x.status === "pending" && chats.includes(x.target)) { x.status = "skipped"; n++; }
+  if (n) await save(userId, d);
+  return n;
 }
 
 /** You've seen the "while you were away" notice. */

@@ -55,3 +55,15 @@ describe("busy notes", () => {
     expect(isAlert("Client Man 56758", "I'd like a website")).toBe(false);
   });
 });
+
+import { realIncoming } from "@/lib/replies/rules";
+describe("never answers our own words or broken rows", () => {
+  it("drops echoes, busy notes, self chat, drafts and '1 unread message' rows", () => {
+    const ours = [{ chat: "Home Minister", text: "Hey! Tell me, what's up?" }];
+    expect(realIncoming({ chat: "Home Minister", text: "Hey! Tell me, what's up?" }, ours)).toBe(false);
+    expect(realIncoming({ chat: "Client Man", text: "Hi! Harshavardhan Gowda is a bit busy right now — he'll get back" }, [])).toBe(false);
+    expect(realIncoming({ chat: "+91 63604 71652", text: "(You) 11:42 am https://x" }, [])).toBe(false);
+    expect(realIncoming({ chat: "1 unread message", text: "Home Minister 10:28 pm Hey" }, [])).toBe(false);
+    expect(realIncoming({ chat: "Home Minister", text: "Hello" }, ours)).toBe(true);
+  });
+});

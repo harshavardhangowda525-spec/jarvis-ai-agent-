@@ -84,3 +84,17 @@ export function isAlert(chat: string, text: string): boolean {
   return /\b(otp|one.?time password|verification code|credited|debited|a\/c|acct|transaction|upi|wallet|cashback|offer|sale|discount code|order (is|has been)|out for delivery|delivered|track your|unsubscribe|do not reply|no.?reply)\b/.test(s)
     || /\b(bank|bigbasket|swiggy|zomato|domino|amazon|flipkart|paytm|phonepe|gpay|astrotalk|airtel|jio|vodafone|vi)\b/.test(chat.toLowerCase());
 }
+
+/** A WhatsApp message counts as new for 15 minutes; older ones were seen (or answered by you) already. */
+export const FRESH_MS = 15 * 60_000;
+const head = (t: string) => t.replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40);
+/**
+ * A real message from someone else, not: our own reply or busy note read back from the chat list, your own
+ * "message yourself" chat, a half-typed draft, or a broken row ("1 unread message" as the chat name). Pure (tested).
+ */
+export function realIncoming(m: { chat: string; text: string }, ours: { chat: string; text: string }[], busy?: string) {
+  const t = head(m.text);
+  if (!t || /^(\(you\)|draft:)/.test(t) || /^\d+ unread messages?$/i.test(m.chat.trim())) return false;
+  if (head(busyText(busy)) === t || /is a bit busy right now/.test(t)) return false;
+  return !ours.some((o) => o.chat === m.chat && head(o.text) === t);
+}

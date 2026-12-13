@@ -112,7 +112,16 @@ async function client(uid:string, domain:Domain) {
     if (json.success === false) throw new Error("Tool failed");
     return json;
   }
-  return {tools,call};
+  /** Like call, but a plain-text answer comes back as text instead of failing. */
+  async function raw(name:string,args:object):Promise<unknown> {
+    if (!(await tools).some(t=>t.name===name)) throw new Error("Tool unavailable");
+    const result = await rpc("tools/call",{name,arguments:args});
+    if (result.isError) throw new Error(String(result.content?.[0]?.text ?? "Tool failed").slice(0,120));
+    if (result.structuredContent && Object.keys(result.structuredContent).length) return result.structuredContent;
+    const text = (result.content ?? []).map((x:{text?:string})=>x.text ?? "").join("\n");
+    try { return JSON.parse(text); } catch { return text; }
+  }
+  return {tools,call,raw};
 }
 export async function runSwiggy(uid:string,domain:Domain,name?:string,args:Record<string,unknown>={}) {
   const c = await client(uid,domain);
@@ -130,29 +139,45 @@ export async function runSwiggy(uid:string,domain:Domain,name?:string,args:Recor
 /** Swiggy's address list adds a "__suffix" to ids the cart reports bare; compare the base. */
 export const sameAddress = (a:unknown,b:unknown) => typeof a==="string" && typeof b==="string" && a.split("__")[0]===b.split("__")[0];
 /** Every method name found in a payment list, whatever its shape (strings, or objects with a name/id/type). */
-export function methodNames(v:unknown, out:string[] = []):string[] {
-  if (typeof v==="string") out.push(v);
-  else if (Array.isArray(v)) v.forEach(x=>methodNames(x,out));
+const NAME_KEYS = ["paymentMethod","method","mode","code","type","value","id","name","displayName","label","title"];
+const OFF = (o:Record<string,unknown>) => o.enabled===false || o.isEnabled===false || o.available===false || o.isAvailable===false ||
+  o.disabled===true || o.isDisabled===true || o.active===false;
+/** Every payment method name in Swiggy's answer, whatever its shape; options marked unavailable are left out. */
+export function methodNames(v:unknown, out:string[] = [], depth = 0):string[] {
+  if (depth>6) return out;
+  if (typeof v==="string") { if (v.length<=60) out.push(v); }
+  else if (Array.isArray(v)) v.forEach(x=>methodNames(x,out,depth+1));
   else if (v && typeof v==="object") {
     const o = v as Record<string,unknown>;
-    for (const k of ["value","method","paymentMethod","id","code","type","name"]) if (typeof o[k]==="string") { out.push(o[k] as string); break; }
-    for (const k of ["availablePaymentMethods","paymentMethods","payment_methods","methods","options","data"]) if (o[k]) methodNames(o[k],out);
+    if (OFF(o)) return out;
+    for (const k of NAME_KEYS) if (typeof o[k]==="string" && (o[k] as string).length<=60) out.push(o[k] as string);
+    for (const [k,x] of Object.entries(o)) if (x && typeof x==="object" && !/image|icon|logo|offer|description/i.test(k)) methodNames(x,out,depth+1);
   }
   return out;
 }
 /** The cash-on-delivery choice only: exact "Cash"/"COD" first, then a name that clearly means cash. */
 export const pickCash = (names:string[]) =>
-  names.find(m=>/^(cash|cod)$/i.test(m)) ?? names.find(m=>/cash|\bcod\b|cash.?on.?delivery|pay.?on.?delivery/i.test(m));
-async function cashMethod(c:{call:(n:string,a:object)=>Promise<any>;tools:Promise<Tool[]>},domain:"food"|"im",outer:any,addressId:string) {
-  const listed = methodNames(outer?.availablePaymentMethods ?? []);
+  names.find(m=>/^(cash|cod)$/i.test(m)) ?? names.find(m=>/^(cash|cod|cash.?on.?delivery|pay.?on.?delivery)(\b|_)/i.test(m) && !/not|unavailable/i.test(m));
+type Caller = {call:(n:string,a:object)=>Promise<any>;raw:(n:string,a:object)=>Promise<unknown>;tools:Promise<Tool[]>};
+/** What Swiggy offered last time, kept for the error message so a refusal is never a guess. */
+let offered = "";
+export async function cashMethod(c:Caller,domain:"food"|"im",outer:any,addressId:string) {
   const schema = (await c.tools.catch(()=>[] as Tool[])).find(t=>t.name===(domain==="food"?"place_food_order":"checkout"))?.inputSchema as
-    {properties?:{paymentMethod?:{enum?:unknown[]}}} | undefined;
-  const allowedEnum = methodNames(schema?.properties?.paymentMethod?.enum ?? []);
-  let names = listed;
-  if (!names.length) names = methodNames(await c.call("get_payment_options",domain==="food"?{addressId}:{}).catch(()=>null));
-  const cash = pickCash(names) ?? pickCash(allowedEnum);
-  // Cash only: when the schema lists its choices, the pick must be one of them.
-  return cash && (!allowedEnum.length || allowedEnum.includes(cash)) ? cash : pickCash(allowedEnum);
+    {properties?:Record<string,{enum?:unknown[]}>} | undefined;
+  const allowedEnum = methodNames(schema?.properties?.paymentMethod?.enum ?? schema?.properties?.payment_method?.enum ?? []);
+  let names = methodNames(outer?.availablePaymentMethods ?? []);
+  let text = "";
+  if (!names.length) {
+    const got = await c.raw("get_payment_options",domain==="food"?{addressId}:{}).catch((e:Error)=>"(call failed: "+e.message+")");
+    if (typeof got==="string") text = got; else names = methodNames(got);
+  }
+  offered = [...new Set(names)].slice(0,8).join(", ") || text.replace(/\s+/g," ").slice(0,160) || "nothing";
+  // Cash only: when the order tool lists its choices, the pick must be one of them.
+  const cash = pickCash(names);
+  if (cash && (!allowedEnum.length || allowedEnum.includes(cash))) return cash;
+  const fromEnum = pickCash(allowedEnum);
+  // The enum alone isn't proof cash is on for this cart: it also has to appear in what Swiggy offered.
+  return fromEnum && (names.some(n=>/cash|cod/i.test(n)) || /cash|\bcod\b/i.test(text)) && !/cash[^.]{0,30}(not|unavailable)/i.test(text) ? fromEnum : undefined;
 }
 async function snapshot(uid:string,domain:Delivery["domain"],addressId:string) {
   const c = await client(uid,domain);
@@ -167,7 +192,7 @@ async function snapshot(uid:string,domain:Delivery["domain"],addressId:string) {
     [cart.selectedAddressDetails?.flatNo, cart.selectedAddressDetails?.address, cart.selectedAddressDetails?.area, cart.selectedAddressDetails?.city].filter(Boolean).join(", ");
   const total = food ? cart.pricing?.to_pay : cart.cartTotalAmount;
   const paymentMethod = await cashMethod(c,domain,outer,addressId);
-  if (!paymentMethod) throw new Error("No cash option");
+  if (!paymentMethod) throw new Error("No cash option. Swiggy offered: "+offered);
   if (!address || !addressId || !sameAddress(food ? outer.addressId : cart.selectedAddressDetails?.id,addressId) ||
       !Array.isArray(cart.items) || !cart.items.length || cart.addressWarning || cart.cartWarning || cart.unserviceableItems?.length ||
       !cart.items.every((item:{name?:string;itemName?:string;quantity:number;isInStockAndAvailable?:boolean}) =>

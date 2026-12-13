@@ -114,6 +114,9 @@ it("never picks a non-cash method",()=>{
   expect(sameAddress("a","b__x")).toBe(false);
   expect(pickCash(methodNames({data:{options:[{id:"UPI"},{id:"CARD"}]}}))).toBeUndefined();
   expect(pickCash(methodNames(["upi","Cash on Delivery"]))).toBe("Cash on Delivery");
+  expect(pickCash(methodNames({data:{paymentGroups:[{title:"Pay online",options:[{type:"UPI"}]},{options:[{paymentMethod:"COD",enabled:true}]}]}}))).toBe("COD");
+  expect(pickCash(methodNames({options:[{type:"UPI"},{type:"COD",isAvailable:false}]}))).toBeUndefined();
+  expect(pickCash(["Cash not available"])).toBeUndefined();
 });
 const device={name:"Home laptop",id:"D",type:"Computer",is_active:true,volume_percent:50};
 it.each(["pause","resume","skip","volume","track","playlist","transfer","current"])("checks Spotify state for %s",async action=>{

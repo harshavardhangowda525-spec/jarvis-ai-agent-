@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { waNumber, dailyCap, mergeInbox, readState, deviceOnline } from "@/lib/whatsapp/rules";
-import { parseRow, gapMs, WhatsAppWeb as WA } from "../operator/src/whatsapp/web.mjs";
+import { parseRow, gapMs, pickNew, yoursNow, sameStart, WhatsAppWeb as WA } from "../operator/src/whatsapp/web.mjs";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const WhatsAppWeb = WA as any;
 
@@ -94,5 +94,19 @@ describe("new messages even when already read", () => {
   it("our own messages and groups are ignored", () => {
     const last = new Map<string, string>([["Mom", "hello"], ["Family", "x"]]);
     expect(pickNew([row("Mom", "Hey! What's up?", { mine: true }), row("Family", "Dinner?", { group: true, unread: true })], last)).toEqual([]);
+  });
+});
+
+describe("only real incoming messages", () => {
+  it("skips your own chat, drafts, and spots a chat you answered yourself", () => {
+    expect(parseRow("+91 63604 71652\n(You)\n11:42 am\nhttps://instagram.com/p/x", "+91 63604 71652")).toBeNull();
+    expect(parseRow("Mom\n11:52 am\nDraft: Hi there", "Mom")).toBeNull();
+    const last = new Map<string, string>();
+    expect(yoursNow([{ raw: "Mom\n10:00\nok", title: "Mom", mine: true }], last)).toEqual([]);
+    expect(yoursNow([{ raw: "Mom\n10:05\ncoming home", title: "Mom", mine: true }], last)).toEqual([{ chat: "Mom", text: "coming home" }]);
+    expect(sameStart("Hi! Harshavardhan Gowda is a bit busy right now", "hi! harshavardhan gowda is a bit busy right now — he'll")).toBe(true);
+    const seen = new Map<string, string>();
+    pickNew([{ raw: "Mom\n10:00\nHello", title: "Mom" }], seen, true);
+    expect(pickNew([{ raw: "Mom\n10:01\nHello again", title: "Mom" }], seen)).toEqual([{ chat: "Mom", text: "Hello again" }]);
   });
 });

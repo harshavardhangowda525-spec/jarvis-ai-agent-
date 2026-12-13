@@ -35,7 +35,7 @@ export const swiggyOrderTool: ToolDefinition<z.infer<typeof schema>> = {
       } catch (e) {
         const m = (e as Error).message;
         throw new ToolError(/cash option/i.test(m)
-          ? "Swiggy isn't offering cash on delivery for this order, so I won't place it. Pay in the Swiggy app if you want it."
+          ? `Swiggy isn't offering cash on delivery for this order, so I won't place it (${m.split("offered: ")[1] ? "Swiggy offered: " + m.split("offered: ")[1] : "no payment options came back"}). Pay in the Swiggy app if you want it.`
           : /cash quote/i.test(m)
           ? "Swiggy didn't give a complete cash-on-delivery bill for this cart (cash may not be available here, an item is out of stock, or the address doesn't match). Check the cart, or pay in the Swiggy app."
           : /Busy/.test(m) ? "Another checkout is in progress — wait a moment." : "Swiggy isn't connected or didn't answer — connect it in Settings → Integrations (on the laptop) and try again.");

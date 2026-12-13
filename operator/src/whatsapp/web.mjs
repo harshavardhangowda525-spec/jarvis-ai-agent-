@@ -50,11 +50,15 @@ export function parseRow(raw, title) {
     chat = lines.shift() || "";
   }
   if (!chat || !lines.length) return null;
+  // your own "message yourself" chat shows "(You)" after the name: never an incoming message
+  if (/^\(you\)$/i.test(lines[0]) || /\(you\)$/i.test(chat)) return null;
   const rest = lines.filter((l) => !/^\d{1,4}$/.test(l)) // unread badge
     .filter((l, i) => !(i === 0 && TIME_RE.test(l)));
   const text = rest.join(" ").replace(/\s+/g, " ").trim();
   // "typing…" / "recording audio…" are states, not messages
   if (/^(typing|recording audio|recording video)(…|\.\.\.)?$/i.test(text)) return null;
+  // "Draft: …" is something you started typing yourself
+  if (/^draft:/i.test(text)) return null;
   return text ? { chat: chat.slice(0, 120), text: text.slice(0, 600) } : null;
 }
 
@@ -63,6 +67,26 @@ export function parseRow(raw, title) {
  * `last` remembers each chat's latest text between looks; on the first look only unread chats count
  * (so old conversations aren't answered when JARVIS starts). Pure (tested).
  */
+/** Two message texts are the same when their first 40 characters match (a chat preview cuts long ones). */
+export const sameStart = (a, b) => {
+  const n = (t) => String(t || "").replace(/\s+/g, " ").trim().toLowerCase().slice(0, 40);
+  return !!n(a) && n(a) === n(b);
+};
+
+/** Chats whose latest message just became yours (you replied). The first look only remembers. Pure (tested). */
+export function yoursNow(rows, last) {
+  const out = [];
+  for (const r of rows) {
+    if (r.group || !r.mine) continue;
+    const p = parseRow(r.raw, r.title);
+    if (!p) continue;
+    const before = last.get(p.chat);
+    last.set(p.chat, p.text);
+    if (before !== undefined && before !== p.text) out.push(p);
+  }
+  return out;
+}
+
 export function pickNew(rows, last, first = false) {
   const out = [];
   for (const r of rows) {
@@ -193,7 +217,12 @@ export class WhatsAppWeb {
     const at = new Date().toISOString();
     const picked = pickNew(rows, this.lastPreview ??= new Map(), !this.primed);
     this.primed = true;
-    for (const p of picked) this.inbox.push({ ...p, at });
+    // our own reply showing as the chat's latest message (tick icon not drawn yet) is never "new from them"
+    const echo = (p) => (this.recent ?? []).some((x) => x.chat === p.chat && sameStart(x.text, p.text));
+    for (const p of picked) if (!echo(p)) this.inbox.push({ ...p, at });
+    // you answered a chat yourself (on the phone or here): JARVIS drops whatever it was about to ask you for that chat
+    for (const p of yoursNow(rows, this.lastMine ??= new Map())) if (!echo(p)) (this.replied ??= []).push({ chat: p.chat, at });
+    this.replied = (this.replied ?? []).slice(-30);
     this.inbox = this.inbox.slice(-50);
   }
 
@@ -337,23 +366,26 @@ export class WhatsAppWeb {
     if (!link) return;
     await this.readState();
     await this.scanInbox();
-    const sent = this.sent.splice(0), inbox = this.inbox.splice(0);
+    const sent = this.sent.splice(0), inbox = this.inbox.splice(0), replied = (this.replied ?? []).splice(0);
     let r;
     try {
       const res = await this.fetch(`${link.url}/api/whatsapp/device`, {
         method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${link.token}` },
-        body: JSON.stringify({ loggedIn: this.loggedIn, needsQr: this.needsQr, sent, inbox }), signal: AbortSignal.timeout(15_000),
+        body: JSON.stringify({ loggedIn: this.loggedIn, needsQr: this.needsQr, sent, inbox, replied }), signal: AbortSignal.timeout(15_000),
       });
       if (!res.ok) throw new Error(`JARVIS said ${res.status}`);
       r = (await res.json()).data ?? {};
-    } catch (e) { this.sent.unshift(...sent); this.inbox.unshift(...inbox); throw e; }
+    } catch (e) { this.sent.unshift(...sent); this.inbox.unshift(...inbox); (this.replied ??= []).unshift(...replied); throw e; }
     if (r.open) await this.open(true);
     const jobs = Array.isArray(r.jobs) ? r.jobs : [];
     this.sending = jobs.length > 0;
     try {
       for (let i = 0; i < jobs.length; i++) {
         if (i) await sleep(gapMs());
-        this.sent.push(await this.sendOne(jobs[i]));
+        const r = await this.sendOne(jobs[i]);
+        this.sent.push(r);
+        if (r.ok && r.chat) (this.recent ??= []).push({ chat: r.chat, text: r.text, at: Date.now() });
+        this.recent = (this.recent ?? []).filter((x) => Date.now() - x.at < 6 * 3600_000).slice(-40);
       }
     } finally { this.sending = false; }
     if (jobs.length) setTimeout(() => void this.tick().catch(() => {}), 300).unref?.(); // report at once
