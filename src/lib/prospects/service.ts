@@ -368,7 +368,7 @@ export function searchSummary(d: { category: string; area: string; status: strin
     : d.status === "failed" ? `${head} It stopped early: ${d.error ?? "unknown error"}` : d.status === "stopped" ? `${head} You stopped it.` : head;
 }
 
-async function ingest(userId: string, s: { id: string; category: string; area: string; city: string }, l: Listing, now: Date, checkSite: (url: string) => Promise<{ status?: number; error?: string; html?: string }>) {
+export async function ingest(userId: string, s: { id: string; category: string; area: string; city: string }, l: Listing, now: Date, checkSite: (url: string) => Promise<{ status?: number; error?: string; html?: string }>) {
   const bump = (d: Prisma.MapsSearchUpdateInput) => db().mapsSearch.update({ where: { id: s.id }, data: { heartbeatAt: now, ...d } });
   const name = l.name?.trim();
   if (!name) { await bump({ visited: { increment: 1 } }); return { kept: false, added: false, reason: "no name" }; }
