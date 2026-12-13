@@ -19,10 +19,11 @@ describe("whatsapp rules", () => {
     expect(dailyCap({ WHATSAPP_DAILY_CAP: "9999" })).toBe(150);
     expect(dailyCap({ WHATSAPP_DAILY_CAP: "x" })).toBe(40);
   });
-  it("merges inbox without repeats", () => {
-    const a = mergeInbox([], [{ chat: "Ravi", text: "ok", at: "t" }, { chat: "Ravi", text: "ok", at: "t2" }, { chat: "", text: "x", at: "t" }]);
+  it("merges inbox: the same message twice is one, the same text later is a new message", () => {
+    const a = mergeInbox([], [{ chat: "Ravi", text: "ok", at: "2026-12-13T10:00:00Z" }, { chat: "Ravi", text: "ok", at: "2026-12-13T10:00:30Z" }, { chat: "", text: "x", at: "2026-12-13T10:00:00Z" }]);
     expect(a).toHaveLength(1);
-    expect(mergeInbox(a, [{ chat: "Ravi", text: "ok", at: "t3" }])).toHaveLength(1);
+    expect(mergeInbox(a, [{ chat: "Ravi", text: "ok", at: "2026-12-13T10:01:00Z" }])).toHaveLength(1);
+    expect(mergeInbox(a, [{ chat: "Ravi", text: "ok", at: "2026-12-14T09:00:00Z" }])).toHaveLength(2); // "ok" again next day
   });
   it("reads state and online", () => {
     const s = readState(null);

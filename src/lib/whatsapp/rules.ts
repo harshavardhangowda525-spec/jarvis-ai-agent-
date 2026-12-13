@@ -44,13 +44,15 @@ export function readState(m: unknown): WaState {
 
 /** New unread chats from the laptop, without repeats; newest kept (100). Pure. */
 export function mergeInbox(have: WaInbox[], add: WaInbox[]): WaInbox[] {
-  const seen = new Set(have.map((x) => `${x.chat}\n${x.text}`));
+  // the same text from the same chat is a duplicate only within 2 minutes (the same message reported twice) —
+  // "hello" again tomorrow is a new message and must get its own reply
   const out = [...have];
   for (const x of add) {
     const chat = String(x.chat || "").slice(0, 120).trim(), text = String(x.text || "").slice(0, 600).trim();
-    if (!chat || !text || seen.has(`${chat}\n${text}`)) continue;
-    seen.add(`${chat}\n${text}`);
-    out.push({ chat, text, at: x.at || new Date().toISOString() });
+    const at = x.at || new Date().toISOString();
+    if (!chat || !text) continue;
+    if (out.some((y) => y.chat === chat && y.text === text && Math.abs(Date.parse(y.at) - Date.parse(at)) < 120_000)) continue;
+    out.push({ chat, text, at });
   }
   return out.slice(-100);
 }

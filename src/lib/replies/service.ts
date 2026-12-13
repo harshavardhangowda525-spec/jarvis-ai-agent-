@@ -79,7 +79,8 @@ async function refreshOnce(userId: string) {
     changed = true;
   }
   for (const m of [...(wa?.inbox ?? [])].reverse()) {
-    const key = draftKey("whatsapp", m.chat, m.text);
+    // one key per message (its arrival time included): a repeated "hello" on another day is answered again
+    const key = draftKey("whatsapp", m.chat, `${m.text}|${m.at.slice(0, 16)}`);
     if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text });
   }
   // the portal is checked at most every 30 s (the orb now asks every few seconds)
