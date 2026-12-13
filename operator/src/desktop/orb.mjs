@@ -145,7 +145,7 @@ export class CornerOrb {
     try {
       if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
       if (autoSent.length) {
-        await this.say(summary, [], { kind: "replies", head: "REPLIED WHILE YOU WERE AWAY", accent: "#34d399", title: summary, items: autoSent.slice(0, 6).map((x) => `${subtitle(x.who, 40)}: "${subtitle(x.reply, 90)}"`) });
+        await this.say(summary, [], { kind: "replies", head: "REPLY DIDN'T GO THROUGH", accent: "#ff5a6e", title: summary, items: autoSent.slice(0, 6).map((x) => `${subtitle(x.who, 40)}: "${subtitle(x.reply, 90)}"`) });
         await this.api("/api/desktop/replies", { action: "seen", ids: autoSent.map((x) => x.id) }).catch(() => {});
       }
       const next = pending[0];

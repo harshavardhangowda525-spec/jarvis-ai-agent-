@@ -23,7 +23,7 @@ async function load(userId: string): Promise<Desk> {
 }
 async function save(userId: string, d: Desk) {
   const busyNoted = Object.fromEntries(Object.entries(d.busyNoted ?? {}).filter(([, t]) => Date.now() - t < 6 * 3600_000));
-  const metadata = JSON.parse(JSON.stringify({ ...d, drafts: d.drafts.slice(-60), seen: d.seen.slice(-400), busyNoted })) as never;
+  const metadata = JSON.parse(JSON.stringify({ ...d, drafts: d.drafts.slice(-300), seen: d.seen.slice(-400), busyNoted })) as never;
   await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
 }
 

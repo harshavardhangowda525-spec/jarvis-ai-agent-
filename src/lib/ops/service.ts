@@ -12,7 +12,7 @@ import { groqSttAvailable } from "@/lib/voice/groq-stt";
 import { localSttAvailable } from "@/lib/voice/local-stt";
 import { quotationPdf } from "@/lib/robin/pdf";
 import {
-  addDays, briefCard, checkinText, dueJobs, healthCard, indianMobile, ist, milestoneText, paymentReminderText, renewalText, reportCard, reviewText,
+  addDays, repliesCard, briefCard, checkinText, dueJobs, healthCard, indianMobile, ist, milestoneText, paymentReminderText, renewalText, reportCard, reviewText,
   type Ask, type Card, type Check, type OpsState,
 } from "./rules";
 
@@ -194,6 +194,13 @@ async function hourly(userId: string, st: Store) {
   return { sent, callThem };
 }
 
+/** The day's replies (21:00): counted from the reply desk, in India time. */
+export async function dayReplies(userId: string, date: string): Promise<Card> {
+  const desk = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: "reply_desk" } }, select: { metadata: true } });
+  const today = ((desk?.metadata as { drafts?: { auto?: boolean; at: string; who: string; status: string }[] } | null)?.drafts ?? []).filter((d) => d.auto && ist(new Date(d.at)).date === date);
+  return repliesCard({ replied: today.filter((d) => d.status === "sent"), failed: today.filter((d) => d.status === "failed") });
+}
+
 /** The laptop's regular check: run what's due, return cards to show and questions waiting for your yes. */
 export async function opsTick(userId: string, now = new Date()) {
   const st = await load(userId);
@@ -209,7 +216,8 @@ export async function opsTick(userId: string, now = new Date()) {
       say: `${r.sent.length ? `I sent ${r.sent.length} update${r.sent.length === 1 ? "" : "s"} and check-ins.` : ""}${r.callThem.length ? ` ${r.callThem.slice(0, 3).join(", ")} ${r.callThem.length === 1 ? "has" : "have"} no WhatsApp — want me to call?` : ""}`.trim(),
       items: [...r.sent.slice(0, 6), ...r.callThem.slice(0, 3).map((c) => `Call: ${c} (no WhatsApp)`)] });
   }
-  if (due.health || due.brief || due.report || due.hourly) await save(userId, st);
+  if (due.evening) { st.state.evening = n.date; st.cards.push(await dayReplies(userId, n.date)); }
+  if (due.health || due.brief || due.report || due.hourly || due.evening) await save(userId, st);
   return { cards: st.cards, asks: st.asks.filter((a) => a.status === "pending") };
 }
 

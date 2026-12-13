@@ -10,12 +10,12 @@ export const addDays = (date: string, n: number) => new Date(Date.parse(`${date}
 export const weekKey = (date: string) => { const d = new Date(`${date}T00:00:00Z`); const back = (d.getUTCDay() + 6) % 7; return addDays(date, -back); };
 
 export type OpsState = {
-  brief?: string; report?: string; health?: string; hourly?: number;
+  brief?: string; report?: string; health?: string; hourly?: number; evening?: string;
   done: string[]; // keys of things already sent / asked (never twice)
   milestonesSince?: string;
 };
 
-/** Which scheduled jobs are due now (each once a day / week; the "hourly" ones 10:00–19:00 at most every 50 min). */
+/** Which scheduled jobs are due now (each once a day / week; the "hourly" ones 10:00–19:00 at most every 50 min; the day's replies at 21:00). */
 export function dueJobs(s: OpsState, now = new Date()) {
   const n = ist(now);
   return {
@@ -23,6 +23,7 @@ export function dueJobs(s: OpsState, now = new Date()) {
     brief: n.hm >= 900 && n.hm < 1300 && s.brief !== n.date,
     report: n.dow === 1 && n.hm >= 930 && s.report !== weekKey(n.date),
     hourly: n.hm >= 1000 && n.hm < 1900 && (!s.hourly || now.getTime() - s.hourly >= 50 * 60_000),
+    evening: n.hm >= 2100 && s.evening !== n.date,
   };
 }
 
@@ -80,4 +81,16 @@ export function healthCard(checks: Check[]): Card {
   const say = bad.length ? `${checks.length - bad.length} of ${checks.length} are fine. ${bad.map((b) => `${b.name}: ${b.note}`).join(". ")}.` : `All ${checks.length} checks are fine${warn.length ? `, ${warn.length} to keep an eye on` : ""}.`;
   return { kind: "health", head: "HEALTH CHECK", accent: bad.length ? "#ff5a6e" : "#38e8ff", title: bad.length ? `${bad.length} need${bad.length === 1 ? "s" : ""} fixing` : "All good", say,
     rows: checks.map((c) => ({ k: `${c.ok === true ? "🟢" : c.ok === false ? "🔴" : "🟡"} ${c.name}`, v: c.note })) };
+}
+
+/** End of the day: how many messages JARVIS answered on its own (instead of telling you after each one). */
+export function repliesCard(o: { replied: { who: string }[]; failed: { who: string }[] }): Card {
+  const people = [...new Set(o.replied.map((r) => r.who))];
+  const n = o.replied.length;
+  const say = n
+    ? `Today I replied to ${n} message${n === 1 ? "" : "s"} from ${people.length} ${people.length === 1 ? "person" : "people"}${people.length <= 4 ? ` — ${people.join(", ")}` : ""}.${o.failed.length ? ` ${o.failed.length} didn't go through.` : ""}`
+    : `No messages needed a reply from me today.${o.failed.length ? ` ${o.failed.length} didn't go through.` : ""}`;
+  return { kind: "replies", head: "TODAY'S REPLIES", accent: "#34d399", title: `${n} repl${n === 1 ? "y" : "ies"} today`, say,
+    rows: [{ k: "Messages replied", v: String(n) }, { k: "People", v: String(people.length) }, ...(o.failed.length ? [{ k: "Didn't go through", v: String(o.failed.length) }] : [])],
+    items: people.slice(0, 8) };
 }

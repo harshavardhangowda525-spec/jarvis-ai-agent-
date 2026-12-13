@@ -16,8 +16,10 @@ export async function GET(req: Request) {
     const idle = Number(new URL(req.url).searchParams.get("idle"));
     if (Number.isFinite(idle) && idle >= 0) await setPresence(user.id, idle).catch(() => {});
     const { pending, autoSent, failed } = await refreshDesk(user.id);
-    const both = [...autoSent, ...failed];
-    return ok({ pending: pending.slice(0, 5), autoSent: both.map((x) => ({ id: x.id, who: x.who, where: x.where, incoming: x.incoming, reply: x.status === "failed" ? `NOT SENT (${x.error ?? "failed"}): ${x.reply}` : x.reply })), summary: awaySummary(autoSent, failed) });
+    // replies that went out are no longer announced one by one (the 21:00 card counts them); failures still are
+    if (autoSent.length) await markReported(user.id, autoSent.map((x) => x.id));
+    const both = [...failed];
+    return ok({ pending: pending.slice(0, 5), autoSent: both.map((x) => ({ id: x.id, who: x.who, where: x.where, incoming: x.incoming, reply: x.status === "failed" ? `NOT SENT (${x.error ?? "failed"}): ${x.reply}` : x.reply })), summary: awaySummary([], failed) });
   } catch (err) { return handleError(err); }
 }
 
