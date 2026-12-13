@@ -1,7 +1,7 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
 import { getDb } from "@/lib/db";
-import { createFundAccount, createPayout, RazorpayError } from "./client";
+import { createFundAccount, createPayout, RazorpayError, razorpayxPayees, upiName } from "./client";
 
 /**
  * JARVIS pays people itself — from your RazorpayX business account, never your personal bank.
@@ -54,6 +54,8 @@ export async function listPayees(userId: string) { return (await load(userId)).p
 export async function addPayee(userId: string, i: { name: string; upi?: string; account?: string; ifsc?: string }) {
   const b = await load(userId);
   if (findPayee(b.payees, i.name) && norm(findPayee(b.payees, i.name)!.name) === norm(i.name)) throw new RazorpayError(`${i.name} is already a payee.`);
+  // a UPI id is checked first: it must exist (and you were told whose it is before saying yes)
+  if (i.upi && !(await upiName(i.upi))) throw new RazorpayError(`${i.upi} isn't a working UPI id — check it and try again.`);
   const fa = await createFundAccount(i);
   const to = i.upi ? i.upi : `bank ****${(i.account ?? "").slice(-4)}`;
   b.payees.push({ name: i.name.trim(), fa: fa.id, to, at: new Date().toISOString() });
@@ -64,8 +66,13 @@ export async function addPayee(userId: string, i: { name: string; upi?: string; 
 /** Step 1: read it back. */
 export async function preparePayment(userId: string, i: { payee: string; amount: number; reason: string }) {
   const b = await load(userId);
-  const p = findPayee(b.payees, i.payee);
-  if (!p) throw new RazorpayError(`${i.payee} isn't on your payee list${b.payees.length ? ` (you have: ${b.payees.map((x) => x.name).join(", ")})` : ""}. Add them first: "add ${i.payee} as a payee, UPI …".`);
+  let p = findPayee(b.payees, i.payee);
+  // not added through JARVIS → someone already saved in your RazorpayX Contacts (same unique-name rule)
+  if (!p) {
+    const x = findPayee((await razorpayxPayees().catch(() => [])).map((y) => ({ ...y, at: "" })), i.payee);
+    if (x) { p = { ...x, at: new Date().toISOString() }; b.payees.push(p); await save(userId, b); }
+  }
+  if (!p) throw new RazorpayError(`${i.payee} isn't on your payee list or in your RazorpayX contacts${b.payees.length ? ` (you have: ${b.payees.map((x) => x.name).join(", ")})` : ""}. Add them first: "add ${i.payee} as a payee, UPI …".`);
   const why = withinLimits(i.amount, sentOn(b, today()));
   if (why) throw new RazorpayError(why);
   const nonce = randomBytes(16).toString("hex");

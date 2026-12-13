@@ -21,3 +21,11 @@ describe("JARVIS pays only people you added, within your limits", () => {
     expect(limits({ PAYOUT_MAX_EACH: "20000", PAYOUT_MAX_DAY: "50000" } as never)).toEqual({ each: 20000, day: 50000 });
   });
 });
+
+describe("people already in RazorpayX contacts", () => {
+  it("a unique name match is enough; two matches never pay", () => {
+    const rx = [{ name: "Anil Printers", fa: "fa_9", to: "anil@ybl", at: "" }, { name: "Anil Kumar", fa: "fa_8", to: "bank ****9911", at: "" }];
+    expect(findPayee(rx, "Anil Printers")?.fa).toBe("fa_9");
+    expect(findPayee(rx, "anil")).toBeNull();
+  });
+});

@@ -1,4 +1,5 @@
 import "server-only";
+import { loadWindowsUserEnv } from "@/lib/win-user-env";
 import { paise, rupees, summarize, type PaymentLite, type PaymentSummary } from "./math";
 
 /**
@@ -11,7 +12,8 @@ import { paise, rupees, summarize, type PaymentLite, type PaymentSummary } from 
 const API = "https://api.razorpay.com/v1";
 const read = (n: string) => { const v = (process.env[n] ?? "").trim(); return /^\[sensitive\]$/i.test(v) ? "" : v; };
 
-export const razorpayConfig = () => ({
+// keys saved with setx on the laptop work too, whichever window started JARVIS
+export const razorpayConfig = () => (loadWindowsUserEnv(["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAYX_ACCOUNT_NUMBER"]), {
   keyId: read("RAZORPAY_KEY_ID"),
   keySecret: read("RAZORPAY_KEY_SECRET"),
   webhookSecret: read("RAZORPAY_WEBHOOK_SECRET"),
@@ -77,6 +79,29 @@ export async function createPaymentLink(i: { amount: number; description: string
 export async function listSettlements(count = 10) {
   const j = await rz<{ items: { id: string; amount: number; status: string; created_at: number; utr?: string }[] }>("/settlements", { query: { count } });
   return j.items.map((s) => ({ id: s.id, amount: rupees(s.amount), status: s.status, at: s.created_at * 1000, utr: s.utr ?? null }));
+}
+
+/** Whose UPI id is this? The name registered with the bank (null when the id doesn't exist). */
+export async function upiName(vpa: string): Promise<string | null> {
+  const r = await rz<{ success?: boolean; customer_name?: string }>("/payments/validate/vpa", { method: "POST", body: { vpa: vpa.trim() } }).catch((e) => {
+    if (e instanceof RazorpayError && e.status >= 400 && e.status < 500 && e.status !== 401) return { success: false, customer_name: undefined };
+    throw e;
+  });
+  return r.success ? (r.customer_name?.trim() || "(name not shared)") : null;
+}
+
+/** People already saved in your RazorpayX Contacts with their (active) UPI id / bank account. */
+export async function razorpayxPayees(): Promise<{ name: string; fa: string; to: string }[]> {
+  const contacts = await rz<{ items: { id: string; name: string; active?: boolean }[] }>("/contacts", { query: { count: 100 } });
+  const fas = await rz<{ items: { id: string; contact_id: string; active?: boolean; account_type: string; vpa?: { address: string }; bank_account?: { account_number: string } }[] }>("/fund_accounts", { query: { count: 100 } });
+  const out: { name: string; fa: string; to: string }[] = [];
+  for (const c of contacts.items ?? []) {
+    if (c.active === false) continue;
+    const mine = (fas.items ?? []).filter((f) => f.contact_id === c.id && f.active !== false);
+    const f = mine.find((x) => x.account_type === "vpa") ?? mine.find((x) => x.account_type === "bank_account");
+    if (f) out.push({ name: c.name, fa: f.id, to: f.vpa?.address ?? `bank ****${(f.bank_account?.account_number ?? "").slice(-4)}` });
+  }
+  return out;
 }
 
 /** A RazorpayX payee: a contact + its fund account (UPI id, or bank account + IFSC). */
