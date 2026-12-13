@@ -115,11 +115,13 @@ export async function razorpayxPayees(): Promise<{ name: string; fa: string; to:
 /** A RazorpayX payee: a contact + its fund account (UPI id, or bank account + IFSC). */
 export async function createFundAccount(i: { name: string; upi?: string; account?: string; ifsc?: string }) {
   if (!i.upi && !(i.account && i.ifsc)) throw new RazorpayError("Give their UPI id, or bank account number + IFSC.");
-  const contact = await rz<{ id: string }>("/contacts", { method: "POST", body: { name: i.name.slice(0, 50), type: "vendor", reference_id: `jv_${Date.now()}` } });
+  // each step says where it stopped (RazorpayX's own words), so "prohibited" points at the right fix
+  const step = <T,>(what: string, p: Promise<T>) => p.catch((e: Error) => { throw new RazorpayError(`RazorpayX refused ${what}: ${e.message}${/prohibited|not (enabled|activated|allowed)|access/i.test(e.message) ? " — usually RazorpayX payouts aren't activated for these live keys yet (RazorpayX dashboard → activation / Live mode), or an IP whitelist is on (Settings → Developer Controls)." : ""}`, (e as RazorpayError).status ?? 400); });
+  const contact = await step("saving the contact", rz<{ id: string }>("/contacts", { method: "POST", body: { name: i.name.slice(0, 50), type: "vendor", reference_id: `jv_${Date.now()}` } }));
   const body = i.upi
     ? { contact_id: contact.id, account_type: "vpa", vpa: { address: i.upi.trim() } }
     : { contact_id: contact.id, account_type: "bank_account", bank_account: { name: i.name.slice(0, 50), ifsc: i.ifsc!.trim().toUpperCase(), account_number: i.account!.replace(/\s+/g, "") } };
-  return rz<{ id: string }>("/fund_accounts", { method: "POST", body });
+  return step("adding their UPI id / bank account", rz<{ id: string }>("/fund_accounts", { method: "POST", body }));
 }
 
 /** RazorpayX payout to an existing fund account. Call ONLY after the user approved it. */
