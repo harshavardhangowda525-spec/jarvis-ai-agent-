@@ -3,6 +3,7 @@
  * The agent loop reads this list, hands the model each tool's JSON schema, and
  * lets the model decide what to call. No command matching lives in the agent.
  */
+import { loadWindowsUserEnv, COMPASS_KEYS } from "@/lib/win-user-env";
 import { delegateTaskTool, taskControlTool, taskStatusTool } from "./jobs";
 import { astonBuildTool, astonDemosTool, astonPlanTool, astonProjectTool, jarvisAstonDemoTool, jarvisPlanTool, jarvisProjectTool } from "./aston";
 import { fridayAgentTool, jarvisFridayTool } from "./friday";
@@ -202,6 +203,9 @@ const ALL_TOOLS: ToolDefinition[] = [
 /** Infinity Compass is the CRM now: JARVIS's own old lead lists aren't offered to the brain (finding leads still is — they go to Compass). */
 const REPLACED_BY_COMPASS = new Set(["crm_leads", "crm_update", "crm_add", "crm_plan_calls"]);
 const ROBIN_BASICS = new Set(["calculator", "get_time", "memory", "tasks", "notes", "web_search"]);
+
+// keys saved with setx on the laptop (Compass) are read from Windows directly, whichever window started JARVIS
+loadWindowsUserEnv(COMPASS_KEYS);
 
 export function availableTools(agent?: "ev" | "darwin" | "mike" | "robin" | "aston" | "friday"): ToolDefinition[] {
   const googleReady = isProviderConfigured("google");

@@ -1,3 +1,5 @@
+import { loadWindowsUserEnv, COMPASS_KEYS } from "@/lib/win-user-env";
+import { spawn } from "node:child_process";
 import "server-only";
 import { z } from "zod";
 import type { ToolDefinition } from "./types";
@@ -12,6 +14,7 @@ import { ToolError } from "./types";
 export const STAGES = ["New Lead", "Contact Attempted", "Not Reachable", "Follow-up Required", "Interested", "Highly Interested", "Meeting Scheduled", "Demo Completed", "Quotation Sent", "Negotiation", "Converted", "Not Interested", "Lost"];
 
 export function compassApi(env: Record<string, string | undefined> = process.env) {
+  if (env === process.env) loadWindowsUserEnv(COMPASS_KEYS);
   const token = env.INFINITY_CRM_TOKEN?.trim(), service = env.INFINITY_CRM_SERVICE_ID?.trim();
   const url = (env.INFINITY_CRM_URL?.trim() || "https://infinity-crm-seven.vercel.app").replace(/\/+$/, "");
   return token && service ? { url, token, service } : null;
@@ -35,7 +38,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(
 
 export async function compassCall<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
   const c = compassApi();
-  if (!c) throw new ToolError("Infinity Compass isn't connected — add INFINITY_CRM_TOKEN and INFINITY_CRM_SERVICE_ID to .env.local and restart JARVIS.");
+  if (!c) throw new ToolError("Infinity Compass isn't connected — save INFINITY_CRM_URL, INFINITY_CRM_TOKEN and INFINITY_CRM_SERVICE_ID (setx or .env.local) and restart JARVIS.");
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -196,11 +199,19 @@ export const compassOpenTool: ToolDefinition<Record<string, never>> = {
   name: "compass_open",
   agentScope: "jarvis",
   activityLabel: "Opening Infinity Compass",
-  description: "Open Infinity Compass (the CRM) for the user: 'open Compass', 'open my CRM'.",
+  description: "Open Infinity Compass (the CRM) for the user in their own browser (a new window, never inside JARVIS): 'open Compass', 'open my CRM', 'let's start today's business work'.",
   schema: z.object({}),
   inputSchema: { type: "object", properties: {} },
   async execute() {
+    loadWindowsUserEnv(COMPASS_KEYS);
     const url = (process.env.INFINITY_CRM_URL?.trim() || "https://infinity-crm-seven.vercel.app").replace(/\/+$/, "");
+    // on the laptop: straight into your normal browser, in a new window — not inside the JARVIS screen
+    if (process.platform === "win32") {
+      try {
+        spawn("cmd", ["/c", "start", "", url], { detached: true, stdio: "ignore", windowsHide: true }).unref();
+        return { data: { opened: true, url, label: "Infinity Compass" }, summary: "Opened Infinity Compass in your browser." };
+      } catch { /* fall through to the screen opening it */ }
+    }
     return { data: { openUrl: url, label: "Infinity Compass" }, summary: "Opening Infinity Compass." };
   },
 };
