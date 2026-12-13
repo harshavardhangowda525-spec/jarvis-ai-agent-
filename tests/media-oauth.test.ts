@@ -3,7 +3,7 @@ import {createHash,randomUUID} from "node:crypto";
 import {access,saveGrant} from "@/lib/integrations/grants";
 import {beginSpotify,relaySpotify,finishSpotify,stateCookie} from "@/lib/integrations/spotify-auth";
 import {connect,runSwiggy,review,confirm,sameAddress,methodNames,pickCash} from "@/lib/swiggy";
-import {spotifyTool} from "@/lib/tools/spotify";
+import {spotifyTool,wakeLaptopSpotify} from "@/lib/tools/spotify";
 import {pickTools} from "@/lib/ai/tool-pick";
 const db=vi.hoisted(()=>({findUnique:vi.fn(),upsert:vi.fn(),updateMany:vi.fn()}));
 vi.mock("@/lib/db",()=>({getDb:()=>({integration:db})}));
@@ -147,6 +147,21 @@ it("honours rate limits, missing devices and Premium restrictions",async()=>{
   await expect(execute({action:"resume"})).rejects.toThrow(/Premium/);
   http.mockResolvedValueOnce(new Response(null,{status:429,headers:{"Retry-After":"21"}}));
   await expect(execute({action:"current"})).rejects.toThrow(/21 seconds/);
+});
+it("no player: opens the Spotify app on the laptop and waits for it; an empty 200 reply is success",async()=>{
+  let n=0;
+  const list=async()=>(++n<3?[]:[{...device,id:"D2"}]) as never;
+  expect((await wakeLaptopSpotify(list,()=>true,2000,5)).map(d=>d.id)).toEqual(["D2"]);
+  expect(await wakeLaptopSpotify(list,()=>false,2000,5)).toEqual([]);
+  await saveGrant(uid,"spotify",grant,"client");
+  let skipped=false;
+  http.mockImplementation(async(url:string,init:RequestInit={})=>{
+    if (url.endsWith("/devices")) return Response.json({devices:[device]});
+    if (url.endsWith("/me")) return Response.json({product:"premium"});
+    if (url.includes("/next")) { skipped=true; return new Response("",{status:200}); }
+    return Response.json({device,is_playing:true,item:{uri:skipped?"spotify:track:b":"spotify:track:a",name:"S"}});
+  });
+  expect((await execute({action:"skip"})).data).toMatchObject({verified:true});
 });
 it("Spotify 503 from a sleeping device: wakes it, retries, and plays",async()=>{
   await saveGrant(uid,"spotify",grant,"client");

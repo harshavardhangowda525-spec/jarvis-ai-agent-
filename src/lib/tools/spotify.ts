@@ -1,5 +1,6 @@
 import "server-only";
 import { z } from "zod";
+import { spawn } from "node:child_process";
 import { access } from "@/lib/integrations/grants";
 import { getDb } from "@/lib/db";
 import { ToolError, type ToolDefinition } from "./types";
@@ -44,8 +45,32 @@ function api(uid:string) {
     if (r.status===404) throw new ToolError("Open Spotify on the target device and start a track there first.");
     if (r.status>=500) throw new ToolError("Spotify's servers didn't answer ("+r.status+") — usually the player is asleep. Keep the JARVIS dashboard open with the voice on, then ask again.");
     if (!r.ok) throw new ToolError("Spotify request failed ("+r.status+"). Playback is unconfirmed.");
-    return r.status===204 ? null : r.json();
+    // Spotify's player now answers some commands with 200 and an empty body: that's success, not a crash
+    const text=r.status===204 ? "" : await r.text();
+    if (!text.trim()) return null;
+    try { return JSON.parse(text); } catch { return null; }
   };
+}
+/**
+ * No Spotify player anywhere: open the Spotify app on the laptop by itself (no screen control) and wait for it to
+ * come online — about 5–10 s. Works when JARVIS runs on the Windows laptop; elsewhere there is nothing to open.
+ */
+export async function wakeLaptopSpotify(list:()=>Promise<Device[]>, launch:()=>boolean = launchSpotifyApp, waitMs=15000, stepMs=1000):Promise<Device[]> {
+  if (!launch()) return [];
+  const end=Date.now()+waitMs;
+  while (Date.now()<end) {
+    await new Promise(resolve=>setTimeout(resolve,stepMs));
+    const found=(await list().catch(()=>[] as Device[])).filter(d=>d.id && !d.is_restricted);
+    if (found.length) return found;
+  }
+  return [];
+}
+function launchSpotifyApp():boolean {
+  if (process.platform!=="win32") return false;
+  try {
+    spawn("cmd",["/c","start","","spotify:"],{detached:true,stdio:"ignore",windowsHide:true}).unref();
+    return true;
+  } catch { return false; }
 }
 function choose(devices:Device[],requested?:string) {
   const usable=devices.filter(d=>d.id && !d.is_restricted);
@@ -97,7 +122,15 @@ async function control(uid:string,i:Input) {
   const [profile,available,before]=await Promise.all([call("me"),devices(),act==="skip"?read():null]);
   // Newer development apps omit product. The playback endpoint then enforces eligibility.
   if (profile.product && profile.product!=="premium") throw new ToolError("Spotify Premium is required for playback.");
-  const d=choose(available,i.device);
+  let found=available;
+  // nothing to play on → open the Spotify app on the laptop and wait for it (instead of failing, or the screen being taken over)
+  if (!found.some(d=>d.id && !d.is_restricted) && act!=="pause" && act!=="skip" && act!=="volume") {
+    found=await wakeLaptopSpotify(devices);
+    if (!found.length) throw new ToolError(process.platform==="win32"
+      ? "I opened the Spotify app but it didn't come online in 15 seconds — is it signed in? Then ask again."
+      : "No Spotify player is on. Open Spotify on your laptop or phone (or the JARVIS dashboard with the voice on), then ask again. Don't try screen control for music.");
+  }
+  const d=choose(found,i.device);
   if (act==="volume" && d.supports_volume===false) throw new ToolError("This device does not support volume control.");
   if (!d.is_active && (act==="pause" || act==="skip" || act==="volume")) throw new ToolError("Start playback on "+d.name+" first.");
   const device="device_id="+encodeURIComponent(d.id!);
@@ -141,7 +174,7 @@ async function control(uid:string,i:Input) {
 }
 export const spotifyTool:ToolDefinition<Input>={
   name:"spotify",agentScope:"jarvis",activityLabel:"Checking Spotify",schema,
-  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order. save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command.",
+  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order. save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command. If no player is on, this tool opens the Spotify app on the laptop by itself — NEVER use computer_task, open_app or open_link for music.",
   inputSchema:{type:"object",properties:{action:{type:"string",enum:[...actions]},query:{type:"string"},songs:{type:"array",items:{type:"string"}},device:{type:"string"},volume:{type:"integer",minimum:0,maximum:100}},required:["action"]},
   async execute(input,ctx) {
     const write=!["current","devices"].includes(input.action);

@@ -198,6 +198,9 @@ export const computerTaskTool: ToolDefinition<z.infer<typeof computerSchema>> = 
   agentScope: "jarvis",
   activityLabel: "Working on your laptop",
   async execute(i, ctx) {
+    // music always goes through the spotify tool (it opens the app itself); screen control for it was taking over the laptop
+    if (/\bspotify\b|\b(play|skip|pause)\b.{0,40}\b(song|music|track|playlist)\b/i.test(i.goal))
+      throw new ToolError("Music goes through the spotify tool — it opens the Spotify app by itself. Use spotify, not screen control.");
     const { queueTask, laptopOnline, DesktopError } = await import("@/lib/desktop/service");
     if (!(await laptopOnline(ctx.userId))) {
       // laptop off → JARVIS's own cloud PC takes over (a browser in the cloud, 24/7), so the work still gets done

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import { waNumber, dailyCap, mergeInbox, readState, deviceOnline } from "@/lib/whatsapp/rules";
-import { parseRow, gapMs, pickNew, yoursNow, sameStart, WhatsAppWeb as WA } from "../operator/src/whatsapp/web.mjs";
+import { parseRow, gapMs, yoursNow, sameStart, WhatsAppWeb as WA } from "../operator/src/whatsapp/web.mjs";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const WhatsAppWeb = WA as any;
 
