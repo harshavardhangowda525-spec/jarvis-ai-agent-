@@ -7,6 +7,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(spotify|music|song|tracks?|playlists?|play|playing|pause|resume|skip|playback|volume)\b/i, ["spotify"]],
   [/\bzepto\b/i, ["zepto", "zepto_order"]],
   [/\b(pay|payee|send money|transfer|payout)\b/i, ["pay", "payee_add"]],
+  [/\b(leads? now|find (me )?(some )?leads|places key|get (me )?(some )?leads|test the (places|maps) key)\b/i, ["leads_now"]],
   [/\b(infinity|iwa|our (company|services?|prices?|pricing|packages?|policy|policies)|company|orbit|packages?|pricing|price list|rate card|how much (do|does|is|for)|charge for|mission|vision|founder|maintenance plan|payment terms|revisions?)\b/i, ["company_info"]],
   [/\b(swiggy|instamart|dineout|scenes|food|groceries|grocery|order|cart|delivery|book a table|restaurants?|menu|coffee|tea|biryani|pizza|burger|dosa|milk|place (it|the order)|yes,? place)\b/i, ["swiggy", "swiggy_order"]],
   [/\b(leads?|crm|prospects?|google maps|gyms?|salons?|caf[eé]s?|clinics?|restaurants?|call (my |the |today'?s )?(leads|clients|list)|calling hours|follow.?ups?|overnight|every night|nightly)\b/i, ["compass", "crm_find_leads", "crm_nightly_leads", "crm_leads", "crm_update", "crm_add", "crm_plan_calls"]],

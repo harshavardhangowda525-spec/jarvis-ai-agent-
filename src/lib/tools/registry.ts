@@ -61,6 +61,7 @@ import { swiggyOrderTool } from "./swiggy-order";
 import { zeptoTool, zeptoOrderTool } from "./zepto";
 import { companyInfoTool } from "./company-info";
 import { payeeAddTool, payTool } from "./payments";
+import { leadsNowTool } from "./leads-now";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
 import { outreachDraftTool, outreachSendTool, outreachStatusTool, instagramConnectTool } from "./outreach";
@@ -148,6 +149,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   companyInfoTool as ToolDefinition,
   payeeAddTool as ToolDefinition,
   payTool as ToolDefinition,
+  leadsNowTool as ToolDefinition,
   callResultsTool as ToolDefinition,
   whatsappSendTool as ToolDefinition,
   whatsappInboxTool as ToolDefinition,

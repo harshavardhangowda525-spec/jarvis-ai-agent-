@@ -51,20 +51,20 @@ async function search(key: string, text: string, pageToken?: string) {
 }
 
 /** One step of tonight's run (called every few minutes by the laptop's autopilot). Does up to 4 searches per call. */
-export async function placesTick(userId: string, now = new Date()) {
+export async function placesTick(userId: string, now = new Date(), o: { force?: boolean; searches?: number } = {}) {
   const key = placesKey();
   if (!key) return { skipped: "no GOOGLE_PLACES_API_KEY" };
   const { date, h } = ist(now);
-  if (h < 1 || h >= 9) return { skipped: "outside 01:00–09:00" };
+  if (!o.force && (h < 1 || h >= 9)) return { skipped: "outside 01:00–09:00" };
   const db = getDb();
   const row = await db.integration.findUnique({ where: { userId_provider: { userId, provider: "places_finder" } }, select: { metadata: true } });
   const prev = (row?.metadata ?? {}) as Partial<Night>;
   const n: Night = prev.date === date ? (prev as Night) : { date, requests: 0, added: 0, idx: Number(prev.idx) || 0 };
-  if (n.done) return { done: true, added: n.added };
+  if (n.done && !o.force) return { done: true, added: n.added };
   const f = await db.mapsFinder.findUnique({ where: { userId }, select: { categories: true, areas: true, city: true } });
   const { ingest } = await import("./service");
   let error: string | null = null;
-  for (let k = 0; k < 4 && n.added < perNight() && n.requests < budget(); k++) {
+  for (let k = 0; k < (o.searches ?? 4) && (o.force || (n.added < perNight() && n.requests < budget())); k++) {
     const q = gridQuery(f?.categories ?? [], f?.areas ?? [], n.idx, f?.city || "Bengaluru");
     let res: Awaited<ReturnType<typeof search>>;
     try { res = await search(key, q.text, n.page); } catch (e) { error = (e as Error).message; break; }
@@ -95,4 +95,10 @@ export async function placesTick(userId: string, now = new Date()) {
   const metadata = n as never;
   await db.integration.upsert({ where: { userId_provider: { userId, provider: "places_finder" } }, create: { userId, provider: "places_finder", status: "connected", metadata }, update: { metadata } });
   return { added: n.added, requests: n.requests, ...(error ? { error } : {}) };
+}
+
+/** "Jarvis, find leads now": one search right away (a test, or a top-up during the day). */
+export async function leadsNow(userId: string) {
+  if (!placesKey()) return { error: "GOOGLE_PLACES_API_KEY isn't set on this PC." };
+  return placesTick(userId, new Date(), { force: true, searches: 1 });
 }
