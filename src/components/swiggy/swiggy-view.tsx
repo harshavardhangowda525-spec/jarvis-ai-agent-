@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useState } from "react";
+
 
 /**
  * The Swiggy order screen (approved design): steps on the left, a floating dish, the live bill on the
@@ -42,6 +44,14 @@ function lines(b: unknown): [string, string][] {
 }
 
 export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSay: (t: string) => void; onClose: () => void }) {
+  // no bill 40 s after the last step → say so (with Retry), never a silent endless spinner
+  const [stuck, setStuck] = useState(false);
+  useEffect(() => {
+    setStuck(false);
+    if (state.bill || state.placed) return;
+    const t = setTimeout(() => setStuck(true), 40_000);
+    return () => clearTimeout(t);
+  }, [state.steps.length, state.bill, state.placed]);
   const b = (state.bill && typeof state.bill === "object" ? state.bill : {}) as Bill;
   const rest = typeof b.restaurant === "string" ? b.restaurant : (b.restaurant as { name?: string } | undefined)?.name ?? (b.domain === "im" ? "Instamart" : "");
   const items = Array.isArray(b.items) ? b.items.slice(0, 12) : [];
@@ -61,6 +71,8 @@ export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSa
       <button className="x" onClick={onClose} aria-label="Close">✕</button>
       <div className="flow glass edge">
         {flow.map((f, i) => <div key={f.t + i} className={`stp ${f.s}`} style={{ animationDelay: `${i * .15}s` }}><i>{f.s === "ok" ? "✓" : ""}</i>{f.t}</div>)}
+        {stuck && <div className="stuck">The bill didn&apos;t come through — JARVIS may have lost the thread.
+          <div><button onClick={() => { setStuck(false); onSay("Check out my Swiggy cart and show me the bill (cash on delivery)."); }}>RETRY</button><button onClick={onClose}>CLOSE</button></div></div>}
       </div>
       <div className="dish"><div className="orbit"><b /></div><div className="plate" /><div className="steam" /><div className="steam" /><div className="steam" /></div>
       {hasBill && (
@@ -95,6 +107,7 @@ const CSS = `
 .sw .hud{position:fixed;top:22px;left:32px;font-family:Orbitron,ui-monospace,monospace;letter-spacing:.28em;font-size:11px;color:var(--o2);text-shadow:0 0 14px var(--o)}.sw .hud b{display:block;font-size:26px;letter-spacing:.08em;color:#fff;margin-top:4px}
 .sw .x{position:fixed;top:20px;right:24px;z-index:2;width:36px;height:36px;border-radius:50%;border:1px solid #ffffff33;background:#0006;color:#fff}
 .sw .flow{left:32px;top:110px;width:330px;padding:18px}
+.sw .stuck{margin-top:10px;padding:12px;border-radius:14px;border:1px solid #ff5a6e66;background:#ff5a6e14;color:#ffd0d6;font-size:15px}.sw .stuck div{display:flex;gap:8px;margin-top:10px}.sw .stuck button{flex:1;padding:8px;border-radius:10px;border:1px solid #ffffff40;background:transparent;color:#fff;font-family:Orbitron,monospace;letter-spacing:.15em;font-size:11px}.sw .stuck button:first-child{background:linear-gradient(135deg,var(--o),#ff3d6e);border:0}
 .sw .stp{display:flex;gap:12px;align-items:center;padding:10px 4px;font-size:16px;opacity:0;animation:swin .6s forwards}
 .sw .stp i{width:22px;height:22px;flex:none;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;border:2px solid #ffffff33}
 .sw .stp.ok i{background:var(--g);border-color:var(--g);color:#032;box-shadow:0 0 14px var(--g)}

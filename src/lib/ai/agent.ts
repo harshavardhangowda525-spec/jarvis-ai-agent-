@@ -606,6 +606,9 @@ async function* runOneTool(
     } else if (tool.name === "swiggy") {
       const ri = rawInput as { domain?: unknown; name?: unknown } | null;
       if ((ri?.domain === "food" || ri?.domain === "im") && typeof ri.name === "string") yield { type: "swiggy", phase: "step", step: ri.name.slice(0, 60) };
+      // the cart came with Swiggy's bill already: show it now, whatever the brain does next
+      const co = (data as { checkout?: { bill?: unknown } } | null)?.checkout;
+      if (co?.bill) yield { type: "swiggy", phase: "checkout", bill: co.bill };
     }
     if (data && typeof data.cloudTaskId === "string") {
       yield { type: "cloud_task", id: data.cloudTaskId, liveUrl: typeof data.liveUrl === "string" && data.liveUrl.startsWith("https://") ? data.liveUrl : null };
