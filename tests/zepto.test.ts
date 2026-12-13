@@ -1,25 +1,26 @@
 import { describe, it, expect, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/integrations/grants", () => ({ access: vi.fn(), exchange: vi.fn(), saveGrant: vi.fn() }));
-import { spendsMoney, cashOnly, readRpc, prepareZeptoOrder, placeZepto } from "@/lib/zepto";
+import { spendsMoney, isPreview, codArgs, readRpc, prepareZeptoOrder, placeZepto } from "@/lib/zepto";
 
 describe("Zepto: money only moves after your yes, cash on delivery only", () => {
-  it("knows which tools spend money", () => {
-    for (const n of ["place_order", "confirm_order", "checkout", "create_order", "pay_for_order", "submit_order"]) expect(spendsMoney(n)).toBe(true);
-    for (const n of ["search_products", "get_cart", "update_cart", "add_to_cart", "get_orders", "get_payment_methods", "order_preview", "list_addresses"]) expect(spendsMoney(n)).toBe(false);
+  it("knows Zepto's real tools that spend money", () => {
+    for (const n of ["create_order", "create_wallet_order", "create_online_payment_order", "create_upi_reserve_pay_order", "check_payment_status"]) expect(spendsMoney(n)).toBe(true);
+    for (const n of ["search_products", "search_multiple_products", "view_cart", "update_cart", "list_order_history", "get_order_detail", "get_payment_methods", "list_saved_addresses", "select_saved_address", "get_past_order_items", "zepto_shop", "update_drop_zone"]) expect(spendsMoney(n)).toBe(false);
   });
-  it("cash on delivery only", () => {
-    expect(cashOnly({ paymentMethod: "COD" })).toBe(true);
-    expect(cashOnly({ payment: { mode: "CASH_ON_DELIVERY" } })).toBe(true);
-    expect(cashOnly({ paymentMethod: "UPI" })).toBe(false);
-    expect(cashOnly({ paymentMethod: "ZEPTO_CASH" })).toBe(false);
-    expect(cashOnly({ paymentMethod: "wallet" })).toBe(false);
-    expect(cashOnly({ addressId: "x" })).toBe(false); // no payment chosen = not placed
+  it("the bill preview is allowed while browsing; placing is not", () => {
+    expect(isPreview("create_order", { confirmOrder: false, userAddressId: "a" })).toBe(true);
+    expect(isPreview("create_order", { confirmOrder: true })).toBe(false);
+    expect(isPreview("create_order", { useZeptoCash: true })).toBe(false);
+    expect(isPreview("create_wallet_order", {})).toBe(false);
   });
-  it("refuses a non-cash review, and a token works once", async () => {
-    expect(() => prepareZeptoOrder("u", "place_order", { paymentMethod: "CARD" }, null)).toThrow("CASH_ONLY");
-    expect(() => prepareZeptoOrder("u", "get_cart", { paymentMethod: "COD" }, null)).toThrow();
-    prepareZeptoOrder("u", "place_order", { paymentMethod: "COD" }, { total: 120 });
+  it("places only create_order, confirmOrder on, Zepto Cash off; tokens work once", async () => {
+    expect(codArgs({ userAddressId: "a", useZeptoCash: true, riderTip: 20 })).toEqual({ confirmOrder: true, useZeptoCash: false, userAddressId: "a", riderTip: 20 });
+    expect(() => prepareZeptoOrder("u", "create_wallet_order", {}, null)).toThrow("CASH_ONLY");
+    expect(() => prepareZeptoOrder("u", "create_online_payment_order", {}, null)).toThrow("CASH_ONLY");
+    expect(() => prepareZeptoOrder("u", "create_order", { useZeptoCash: true }, null)).toThrow("CASH_ONLY");
+    const r = prepareZeptoOrder("u", "create_order", { userAddressId: "a" }, { total: 120 });
+    expect(JSON.parse(r.summary).args).toEqual({ confirmOrder: true, useZeptoCash: false, userAddressId: "a" });
     await expect(placeZepto("u", "wrong")).rejects.toThrow(/expired/);
   });
   it("reads JSON and event-stream replies", () => {

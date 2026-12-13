@@ -302,6 +302,7 @@ export async function* runAgent(
       // …and the PC bridges (Claude / Google / Codex): if the bridge is stuck or out of usage, Groq answers
       // after this instead of the dashboard sitting on "processing" for minutes (CLAUDE_FIRST_WORD_MS)
       firstTokenMs: local ? cfg.timeoutMs : BRIDGES.has(cfg.provider) ? bridgeFirstWordMs() : undefined,
+      laterTokenMs: BRIDGES.has(cfg.provider) ? Math.max(bridgeFirstWordMs(), 120_000) : undefined,
       leanTools: local || tight,
       // gpt-oss "thinks" before answering; a low effort keeps the first word quick.
       reasoningEffort: /gpt-oss/i.test(cfg.model) && ["groq", "cerebras"].includes(cfg.provider) && !["none", "off", "default"].includes(env.reasoningEffort)
@@ -492,13 +493,14 @@ const BRIDGES = new Set(["claude", "claude2", "antigravity", "codex"]);
 /** How long to wait for a PC bridge's first word before the next brain answers. Pure (tested). */
 export function bridgeFirstWordMs(e: NodeJS.ProcessEnv = process.env): number {
   const n = Number((e.CLAUDE_FIRST_WORD_MS ?? "").trim());
-  return Number.isFinite(n) && n >= 5_000 ? Math.min(n, 300_000) : 15_000;
+  return Number.isFinite(n) && n >= 5_000 ? Math.min(n, 300_000) : 40_000;
 }
 
 export function parkFor(err: unknown, provider = ""): number {
   const e = err as { status?: number; headers?: Record<string, string> | Headers };
   // a PC bridge that didn't answer in time: skip it for 5 minutes so the next replies are instant
-  if (BRIDGES.has(provider) && (err as Error)?.name === "FirstTokenTimeout") return 5 * 60_000;
+  // (one slow answer used to lock it out for 5 minutes → "no AI could answer" for everything after; now 1 minute)
+  if (BRIDGES.has(provider) && (err as Error)?.name === "FirstTokenTimeout") return 60_000;
   // Claude's plan limit lasts hours/days: check again every 10 minutes (Google answers meanwhile), not every reply
   if ((provider === "claude" || provider === "claude2" || provider === "antigravity" || provider === "codex") && e?.status === 429) return 10 * 60_000;
   const h = e?.headers as any;
@@ -525,6 +527,8 @@ interface SharedCtx {
   maxTokens?: number;
   /** Give up (and fall back) if no text/tool call arrives within this time. */
   firstTokenMs?: number;
+  /** after a tool has run there is no other brain to hand over to: wait this long instead (PC bridges: 2 min) */
+  laterTokenMs?: number;
   /** Shorter tool descriptions — less for a local model to read each turn. */
   leanTools?: boolean;
   /** a small per-minute allowance (Groq free): parameter descriptions are left out too */
@@ -756,8 +760,10 @@ async function* openaiLoop(
 
     const ac = new AbortController();
     let timedOut = false;
-    let waiting = s.firstTokenMs
-      ? setTimeout(() => { timedOut = true; ac.abort(); }, s.firstTokenMs)
+    // first step: a quick first word (or the next brain answers); after tools ran, reading their results takes longer
+    const limit = step === 0 ? s.firstTokenMs : (s.laterTokenMs ?? s.firstTokenMs);
+    let waiting = limit
+      ? setTimeout(() => { timedOut = true; ac.abort(); }, limit)
       : null;
     const gotFirstToken = () => { if (waiting) { clearTimeout(waiting); waiting = null; } };
     try {
@@ -793,7 +799,7 @@ async function* openaiLoop(
       }
       // An aborted SDK stream just ends quietly — make the timeout an error so
       // runAgent falls back to the next provider.
-      if (timedOut) throw new FirstTokenTimeout(s.firstTokenMs!);
+      if (timedOut) throw new FirstTokenTimeout(limit!);
     } catch (err) {
       // The provider refused the model's tool call (e.g. a wrong argument type).
       // Nothing was shown yet, so ask once more with a reminder instead of failing.
@@ -805,7 +811,7 @@ async function* openaiLoop(
         continue;
       }
       // Propagate to runAgent so it can fall back to the next provider.
-      throw timedOut ? new FirstTokenTimeout(s.firstTokenMs!) : err;
+      throw timedOut ? new FirstTokenTimeout(limit!) : err;
     } finally {
       gotFirstToken();
     }

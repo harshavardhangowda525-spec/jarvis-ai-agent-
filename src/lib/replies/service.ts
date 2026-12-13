@@ -48,6 +48,8 @@ async function rules(userId: string): Promise<string[]> {
 async function plan(userId: string, brief: string, who: string, where: string, text: string, portal: boolean): Promise<Plan> {
   const pick = agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null));
   if (!pick.configs.length) return { kind: "skip", ack: null, reply: null };
+  // background work: on the PC bridges it takes the "build" lane, so your own chat with JARVIS always has a free slot
+  pick.configs = pick.configs.map((c) => ({ ...c, headers: { ...(c.headers ?? {}), "x-jarvis-lane": "build" } }));
   const out = await completeWithFallback(pick.configs, SYSTEM(brief), `From: ${who} (${where})${portal ? " — a client in our Client Portal" : ""}\nMessage:\n${text.slice(0, 2000)}`, { maxTokens: 500, timeoutMs: 25_000 }).catch(() => null);
   const p = parsePlan(out);
   return portal && p.kind !== "business" ? { ...p, kind: "business" } : p;

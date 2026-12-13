@@ -23,29 +23,31 @@ const g = globalThis as typeof globalThis & { jarvisZepto?: { states: Map<string
 const store = (g.jarvisZepto ??= { states: new Map(), tools: new Map(), reviews: new Map() });
 const random = () => randomBytes(32).toString("base64url");
 
+/** Zepto's only order tool JARVIS may use: cash on delivery (create_order). Wallet / UPI / online-payment ones never. */
+export const COD_TOOL = "create_order";
 /** Tools that spend money: never called from browsing, only via placeZepto after a yes. Pure (tested). */
 export function spendsMoney(name: string): boolean {
   const n = name.toLowerCase();
-  if (/^(get|list|search|view|show|lookup|fetch|track|find)_/.test(n) || /(payment_?(methods|options)|preview|summary|estimate|quote)/.test(n)) return false;
-  return /(place|confirm|submit|complete|pay|purchase|buy|create_?order|checkout)/.test(n);
+  if (/^(get|list|search|view|show|lookup|fetch|track|find)_/.test(n) || /payment_?(methods|options)/.test(n)) return false;
+  return /(order|place|confirm|submit|complete|pay|purchase|buy|checkout|wallet|reserve)/.test(n) && !/^(update_drop_zone|select_|add_saved|update_cart|update_user)/.test(n);
 }
-
-/**
- * The arguments must pick cash on delivery and nothing else (no UPI, card, wallet, Zepto Cash, reserve pay).
- * Pure (tested).
- */
+/** Browsing may ask Zepto for the cash-on-delivery PREVIEW (the bill): create_order with confirmOrder off, no Zepto Cash. Pure (tested). */
+export function isPreview(name: string, args: Record<string, unknown>): boolean {
+  return name === COD_TOOL && args.confirmOrder !== true && args.useZeptoCash !== true;
+}
+/** The arguments placed for real: cash on delivery, confirmOrder on, Zepto Cash off. Pure (tested). */
+export function codArgs(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { confirmOrder: true, useZeptoCash: false };
+  if (typeof args.userAddressId === "string") out.userAddressId = args.userAddressId;
+  if (typeof args.riderTip === "number" && args.riderTip >= 0 && args.riderTip <= 100) out.riderTip = args.riderTip;
+  return out;
+}
+/** Kept for the older (name + args) checks: cash on delivery only. Pure (tested). */
 export function cashOnly(args: Record<string, unknown>): boolean {
-  const words: string[] = [];
-  const walk = (v: unknown, k = "") => {
-    if (typeof v === "string") words.push(`${k}=${v}`.toLowerCase());
-    else if (Array.isArray(v)) v.forEach((x) => walk(x, k));
-    else if (v && typeof v === "object") for (const [kk, x] of Object.entries(v)) walk(x, kk);
-  };
-  walk(args);
-  const pay = words.filter((w) => /pay|method|mode|tender|instrument/.test(w.split("=")[0]));
-  if (!pay.length) return false;
-  if (pay.some((w) => /upi|card|wallet|zepto.?cash|reserve|online|net.?bank|razorpay|credit|debit/.test(w.split("=")[1]))) return false;
-  return pay.some((w) => /\b(cod|cash|cash.?on.?delivery|pay.?on.?delivery)\b/.test(w.split("=")[1]));
+  if (args.useZeptoCash === true) return false;
+  const pay = Object.entries(args).filter(([k]) => /pay|method|mode|tender|instrument/i.test(k)).map(([, v]) => String(v).toLowerCase());
+  if (pay.some((v) => /upi|card|wallet|zepto.?cash|reserve|online|net.?bank|razorpay|credit|debit/.test(v))) return false;
+  return pay.some((v) => /\b(cod|cash|cash.?on.?delivery|pay.?on.?delivery)\b/.test(v));
 }
 
 export async function connectZepto(uid: string, code: string | null, state: string | null): Promise<string | null> {
@@ -132,14 +134,16 @@ async function client(uid: string) {
 export async function runZepto(uid: string, name?: string, args: Record<string, unknown> = {}) {
   const c = await client(uid);
   if (!name) return (await c.tools).map((t: Tool) => ({ name: t.name, description: (t.description ?? "").slice(0, 300), inputSchema: t.inputSchema, spendsMoney: spendsMoney(t.name) }));
-  if (spendsMoney(name)) throw new Error("ORDER_STEP");
+  // the cash-on-delivery preview (the bill, nothing placed) is fine; anything that places or pays is not
+  if (spendsMoney(name) && !isPreview(name, args)) throw new Error("ORDER_STEP");
   return c.call(name, args);
 }
 
 /** Step 1 of an order: remember exactly what would be placed (cash on delivery), for your yes. */
 export function prepareZeptoOrder(uid: string, name: string, args: Record<string, unknown>, bill: unknown) {
-  if (!spendsMoney(name)) throw new Error("Not an order tool");
-  if (!cashOnly(args)) throw new Error("CASH_ONLY");
+  if (name !== COD_TOOL) throw new Error(spendsMoney(name) ? "CASH_ONLY" : "Not an order tool");
+  if (args.useZeptoCash === true) throw new Error("CASH_ONLY");
+  args = codArgs(args);
   const nonce = random();
   const summary = JSON.stringify({ tool: name, args, bill }, null, 2);
   store.reviews.set(uid, { name, args, summary, nonce, expires: Date.now() + 300_000 });
@@ -151,6 +155,6 @@ export async function placeZepto(uid: string, nonce: string) {
   const r = store.reviews.get(uid);
   if (!r || r.nonce !== nonce || r.expires < Date.now()) throw new Error("Review expired");
   store.reviews.delete(uid);
-  if (!cashOnly(r.args)) throw new Error("CASH_ONLY");
+  if (r.name !== COD_TOOL || r.args.useZeptoCash !== false || r.args.confirmOrder !== true) throw new Error("CASH_ONLY");
   return (await client(uid)).call(r.name, r.args);
 }
