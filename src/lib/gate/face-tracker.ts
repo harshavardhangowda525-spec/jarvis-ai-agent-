@@ -40,9 +40,11 @@ export class FaceTracker {
     } catch {
       fileset = await vision.FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm");
     }
+    const t0 = performance.now();
     for (const delegate of ["GPU", "CPU"] as const) {
       try {
-        const fl = await vision.FaceLandmarker.createFromOptions(fileset, {
+        // the GPU path can hang for a long time on some laptops: give it 5 s, then use the CPU (fast enough for one face)
+        const make = vision.FaceLandmarker.createFromOptions(fileset, {
           baseOptions: { modelAssetPath: "/models/face_landmarker.task", delegate },
           runningMode: "VIDEO",
           numFaces: 1,
@@ -51,6 +53,10 @@ export class FaceTracker {
           minTrackingConfidence: 0.5,
           outputFaceBlendshapes: true,
         });
+        const fl = delegate === "GPU"
+          ? await Promise.race([make, new Promise<never>((_, rej) => setTimeout(() => rej(new Error("gpu-slow")), 5000))])
+          : await make;
+        console.info(`[faceid] face tracking ready (${delegate}) in ${Math.round(performance.now() - t0)} ms`);
         return new FaceTracker(fl, vision.FaceLandmarker.FACE_LANDMARKS_CONTOURS);
       } catch (e) {
         if (delegate === "CPU") throw e;

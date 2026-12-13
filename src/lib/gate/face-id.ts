@@ -15,6 +15,7 @@ let loading: Promise<FaceApi> | null = null;
 
 export function loadFaceId(): Promise<FaceApi> {
   loading ??= (async () => {
+    const t0 = performance.now();
     const faceapi = await import("@vladmandic/face-api/dist/face-api.esm.js");
     // the typings only cover part of the bundled TensorFlow.js
     const tf = faceapi.tf as unknown as { setBackend: (b: string) => Promise<boolean>; ready: () => Promise<void> };
@@ -25,6 +26,7 @@ export function loadFaceId(): Promise<FaceApi> {
       faceapi.nets.faceLandmark68Net.loadFromUri("/models/face-api"),
       faceapi.nets.faceRecognitionNet.loadFromUri("/models/face-api"),
     ]);
+    console.info(`[faceid] face models loaded (${(faceapi.tf as unknown as { getBackend: () => string }).getBackend()}) in ${Math.round(performance.now() - t0)} ms`);
     return faceapi;
   })().catch((e) => { loading = null; throw e; });
   return loading;
@@ -71,7 +73,14 @@ const HINT: Record<Exclude<Described, { descriptor: number[] }>["problem"], stri
 
 /** Run the networks once in the background so the first real capture is quick (shaders compile on first use). */
 export async function warmUpFaceId(video: HTMLVideoElement): Promise<void> {
-  try { await describeFace(video); } catch { /* best effort */ }
+  // NOT counted as "busy": the face tracker keeps following your face while this compiles (it used to pause,
+  // so the scanner looked like it couldn't focus until the warm-up finished)
+  try {
+    const t0 = performance.now();
+    const faceapi = await loadFaceId();
+    await describeWith(faceapi, video);
+    console.info(`[faceid] warmed up in ${Math.round(performance.now() - t0)} ms`);
+  } catch { /* best effort */ }
 }
 
 export interface ScanCallbacks {
