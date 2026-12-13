@@ -61,8 +61,11 @@ export const memoryTool: ToolDefinition<z.infer<typeof schema>> = {
         };
       }
       case "search": {
-        const q = (input.content || "").trim();
-        if (!q) throw new ToolError("No search query provided.");
+        const q = (input.content || (input as { key?: string }).key || "").trim();
+        if (!q) {
+          const recent = await db.memory.findMany({ where: { userId: ctx.userId }, orderBy: { updatedAt: "desc" }, take: 20 });
+          return { data: { memories: recent.map((m) => ({ id: m.id, key: m.key, content: m.content })) }, summary: `${recent.length} recent memories.` };
+        }
         const mems = await db.memory.findMany({
           where: {
             userId: ctx.userId,

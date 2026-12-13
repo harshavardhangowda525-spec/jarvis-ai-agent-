@@ -21,7 +21,7 @@ const schema = z.object({
   description: z.string().max(4000).optional().describe("Notes for the event (for 'create')."),
   attendees: z.array(z.string().email()).max(20).optional().describe("Guests' email addresses (for 'create'); Google emails them the invite."),
   meet: z.boolean().optional().describe("Add a Google Meet link (for 'create'). Default true."),
-  maxResults: z.number().int().min(1).max(20).optional(),
+  maxResults: z.coerce.number().int().transform((n) => Math.min(20, Math.max(1, n))).optional(),
 });
 
 export const calendarTool: ToolDefinition<z.infer<typeof schema>> = {

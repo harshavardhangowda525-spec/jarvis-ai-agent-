@@ -12,7 +12,7 @@ const schema = z.object({
   to: z.string().max(320).optional().describe("Recipient email (for 'send')."),
   subject: z.string().max(300).optional(),
   body: z.string().max(10000).optional(),
-  maxResults: z.number().int().min(1).max(10).optional(),
+  maxResults: z.coerce.number().int().transform((n) => Math.min(10, Math.max(1, n))).optional(),
 });
 
 function header(headers: any[], name: string): string {

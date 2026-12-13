@@ -399,6 +399,13 @@ export function brainOrder(e: NodeJS.ProcessEnv = process.env): string[] | null 
   return list.length ? [...new Set(list)] : ["claude", "claude2", "codex"];
 }
 
+/** Backup brains used only when none of BRAIN_ORDER's PC brains is reachable (CLOUD_BRAIN_FALLBACK; default none). Pure (tested). */
+export function cloudFallback(e: NodeJS.ProcessEnv = process.env): string[] {
+  const raw = (e.CLOUD_BRAIN_FALLBACK ?? "").trim().toLowerCase();
+  if (!raw || /^(off|0|false|no)$/.test(raw)) return [];
+  return [...new Set(raw.split(/[\s,>]+/).filter((p) => ["groq", "gemini", "ollama"].includes(p)))];
+}
+
 export function withClaude(own: string[], o: { all: boolean; fallback: boolean }): string[] {
   if (own.includes("claude") || own.includes("auto")) return own;
   if (o.all) return ["claude", ...own];
@@ -441,6 +448,13 @@ export function agentConfigs(
   const configs: AiConfig[] = [];
   for (const p of picks) {
     // no provider configured at all → the plain "add a key" message below, not a crash
+    let all: AiConfig[] = [];
+    try { all = getAiConfigs(p, brain); } catch (e) { if (!(e instanceof AiNotConfiguredError)) throw e; }
+    const c = all.find((x) => x.provider === p);
+    if (c && !configs.some((x) => x.provider === c.provider)) configs.push(c);
+  }
+  // no PC brain reachable (e.g. the phone app on Vercel): CLOUD_BRAIN_FALLBACK=groq,gemini answers instead — off unless set
+  if (!configs.length) for (const p of cloudFallback()) {
     let all: AiConfig[] = [];
     try { all = getAiConfigs(p, brain); } catch (e) { if (!(e instanceof AiNotConfiguredError)) throw e; }
     const c = all.find((x) => x.provider === p);

@@ -99,3 +99,12 @@ describe("a website build never blocks your chat", () => {
     expect(laneCanRun(0, 1, true)).toBe(true);  // a one-slot bridge still works
   });
 });
+
+describe("cloud backup brain (phone app with the laptop away)", () => {
+  it("is off unless CLOUD_BRAIN_FALLBACK is set, and takes only cloud brains", async () => {
+    const { cloudFallback } = await import("@/lib/ai/agent");
+    expect(cloudFallback({} as never)).toEqual([]);
+    expect(cloudFallback({ CLOUD_BRAIN_FALLBACK: "off" } as never)).toEqual([]);
+    expect(cloudFallback({ CLOUD_BRAIN_FALLBACK: "Groq, gemini, claude" } as never)).toEqual(["groq", "gemini"]);
+  });
+});

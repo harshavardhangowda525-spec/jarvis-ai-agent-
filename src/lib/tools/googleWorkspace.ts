@@ -24,7 +24,7 @@ const schema = z.object({
   text: z.string().max(50_000).optional().describe("create_doc: the document's text."),
   rows: z.array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))).max(500).optional().describe("create_sheet / append_rows: rows of cells (the first row of a new sheet is its header)."),
   range: z.string().max(100).optional().describe("read_sheet / append_rows: A1 range or sheet tab name, e.g. 'Leads' or 'Sheet1!A1:F50'."),
-  maxResults: z.number().int().min(1).max(25).optional(),
+  maxResults: z.coerce.number().int().transform((n) => Math.min(25, Math.max(1, n))).optional(),
 });
 type Input = z.infer<typeof schema>;
 

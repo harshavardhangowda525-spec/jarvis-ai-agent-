@@ -2,11 +2,12 @@ import "server-only";
 import { z } from "zod";
 import type { ToolDefinition } from "./types";
 import { ToolError } from "./types";
-import { askToOpen, queueWhatsApp, WaError, whatsappStatus } from "@/lib/whatsapp/web";
+import { askToOpen, queueWhatsApp, queueWhatsAppChat, WaError, whatsappStatus } from "@/lib/whatsapp/web";
+import { waNumber } from "@/lib/whatsapp/rules";
 
 /** WhatsApp from the user's own number, through WhatsApp Web kept open on their laptop (no API keys). */
 const sendSchema = z.object({
-  to: z.string().min(6).max(30).describe("Their phone number with country code, e.g. +91 98xxxxxxxx (a 10-digit Indian number is fine)."),
+  to: z.string().trim().min(2).max(120).describe("Their phone number with country code (+91 98xxxxxxxx), or the exact WhatsApp chat/contact name (e.g. \"Home Minister\")."),
   text: z.string().min(1).max(4000).describe("The exact message, written as the user (first person), short and natural."),
   name: z.string().max(120).optional().describe("Who it is, e.g. 'Ravi (client)'."),
   confirmed: z.boolean().describe("true only once the user has seen THIS recipient and THIS text and said yes."),
@@ -24,11 +25,12 @@ export const whatsappSendTool: ToolDefinition<z.infer<typeof sendSchema>> = {
   async execute(i, ctx) {
     if (!i.confirmed) throw new ToolError("Show the user who it goes to and the exact text, and send only after they confirm.");
     try {
-      const r = await queueWhatsApp(ctx.userId, i);
+      // a saved contact name ("Home Minister") goes out by chat name; a number goes out by number
+      const r = waNumber(i.to) ? await queueWhatsApp(ctx.userId, i) : await queueWhatsAppChat(ctx.userId, { chat: i.to, text: i.text });
       const note = !r.online ? "Your laptop isn't running JARVIS right now — it goes out as soon as it is."
         : !r.loggedIn ? "WhatsApp Web isn't linked yet — scan the QR in the window on your laptop and it goes out right after."
         : "Going out from your WhatsApp in a few seconds.";
-      return { data: { to: r.job.to, queued: true, note }, summary: note };
+      return { data: { to: ("to" in r.job && r.job.to) || i.to, queued: true, note }, summary: note };
     } catch (e) { if (e instanceof WaError) throw new ToolError(e.message); throw e; }
   },
 };
