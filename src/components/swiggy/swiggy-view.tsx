@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useRef } from "react";
 
 /**
  * The Swiggy order screen (approved design): steps on the left, a floating dish, the live bill on the
@@ -43,22 +42,6 @@ function lines(b: unknown): [string, string][] {
 }
 
 export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSay: (t: string) => void; onClose: () => void }) {
-  const cv = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = cv.current; if (!c) return; const x = c.getContext("2d"); if (!x) return;
-    let W = 0, H = 0, raf = 0;
-    const R = () => { W = c.width = innerWidth; H = c.height = innerHeight; }; R(); addEventListener("resize", R);
-    const P = Array.from({ length: 110 }, () => ({ x: Math.random() * W, y: Math.random() * H, r: Math.random() * 2 + .4, v: Math.random() * .4 + .1, h: Math.random() < .7 ? 28 : 190 }));
-    const f = () => {
-      x.fillStyle = "rgba(7,4,10,.35)"; x.fillRect(0, 0, W, H);
-      const g = x.createRadialGradient(W * .42, H * .5, 0, W * .42, H * .5, W * .5); g.addColorStop(0, "rgba(255,122,26,.10)"); g.addColorStop(1, "transparent"); x.fillStyle = g; x.fillRect(0, 0, W, H);
-      for (const p of P) { p.y -= p.v; if (p.y < -5) { p.y = H + 5; p.x = Math.random() * W; } x.beginPath(); x.arc(p.x, p.y, p.r, 0, 7); x.fillStyle = `hsla(${p.h},100%,65%,.7)`; x.fill(); }
-      raf = requestAnimationFrame(f);
-    };
-    f();
-    return () => { cancelAnimationFrame(raf); removeEventListener("resize", R); };
-  }, []);
-
   const b = (state.bill && typeof state.bill === "object" ? state.bill : {}) as Bill;
   const rest = typeof b.restaurant === "string" ? b.restaurant : (b.restaurant as { name?: string } | undefined)?.name ?? (b.domain === "im" ? "Instamart" : "");
   const items = Array.isArray(b.items) ? b.items.slice(0, 12) : [];
@@ -74,7 +57,6 @@ export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSa
   return (
     <div className="sw fixed inset-0 z-[70]">
       <style>{CSS}</style>
-      <canvas ref={cv} className="fixed inset-0" /><div className="noise" />
       <div className="hud">JARVIS // SWIGGY<b>{state.placed ? "ORDER PLACED" : hasBill ? "CONFIRM ORDER" : "ORDERING"}</b></div>
       <button className="x" onClick={onClose} aria-label="Close">✕</button>
       <div className="flow glass edge">
@@ -107,11 +89,9 @@ export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSa
 }
 
 const CSS = `
-.sw{--o:#ff7a1a;--o2:#ffb547;--g:#4dffa6;--m:#c9b8a8;background:#07040a;color:#fff3e6;font-family:Rajdhani,ui-sans-serif,sans-serif;overflow:hidden}
-.sw .noise{position:fixed;inset:0;opacity:.08;mix-blend-mode:overlay;pointer-events:none;background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence baseFrequency='.9' numOctaves='3'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>")}
-.sw .glass{background:linear-gradient(135deg,rgba(255,255,255,.10),rgba(255,255,255,.02));backdrop-filter:blur(22px) saturate(170%);border:1px solid rgba(255,190,120,.28);border-radius:24px;box-shadow:0 30px 80px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.18)}
-.sw .edge{position:fixed}.sw .edge::before{content:"";position:absolute;inset:0;border-radius:24px;padding:1.5px;background:conic-gradient(from var(--swa,0deg),transparent 0 65%,var(--o) 78%,var(--o2) 84%,transparent 92%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:swsp 4s linear infinite;pointer-events:none}
-@property --swa{syntax:"<angle>";inherits:false;initial-value:0deg}@keyframes swsp{to{--swa:360deg}}
+.sw{--o:#ff7a1a;--o2:#ffb547;--g:#4dffa6;--m:#c9b8a8;background:radial-gradient(60% 70% at 42% 50%,#2a1206 0%,#07040a 70%);color:#fff3e6;font-family:Rajdhani,ui-sans-serif,sans-serif;overflow:hidden}
+.sw .glass{background:rgba(28,16,10,.92);border:1px solid rgba(255,190,120,.28);border-radius:24px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
+.sw .edge{position:fixed}
 .sw .hud{position:fixed;top:22px;left:32px;font-family:Orbitron,ui-monospace,monospace;letter-spacing:.28em;font-size:11px;color:var(--o2);text-shadow:0 0 14px var(--o)}.sw .hud b{display:block;font-size:26px;letter-spacing:.08em;color:#fff;margin-top:4px}
 .sw .x{position:fixed;top:20px;right:24px;z-index:2;width:36px;height:36px;border-radius:50%;border:1px solid #ffffff33;background:#0006;color:#fff}
 .sw .flow{left:32px;top:110px;width:330px;padding:18px}
@@ -119,10 +99,10 @@ const CSS = `
 .sw .stp i{width:22px;height:22px;flex:none;border-radius:50%;display:grid;place-items:center;font-style:normal;font-size:12px;border:2px solid #ffffff33}
 .sw .stp.ok i{background:var(--g);border-color:var(--g);color:#032;box-shadow:0 0 14px var(--g)}
 .sw .stp.now i{border-color:var(--o);border-top-color:transparent;animation:swrot .8s linear infinite}
-.sw .stp.now{color:#fff;text-shadow:0 0 12px var(--o)}@keyframes swrot{to{transform:rotate(360deg)}}@keyframes swin{from{opacity:0;transform:translateX(-16px)}to{opacity:1}}
+.sw .stp.now{color:#fff;}@keyframes swrot{to{transform:rotate(360deg)}}@keyframes swin{from{opacity:0;transform:translateX(-16px)}to{opacity:1}}
 .sw .dish{position:fixed;left:50%;top:50%;transform:translate(-58%,-50%);width:300px;height:300px;pointer-events:none}
-.sw .plate{position:absolute;inset:40px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff7ee,#ffd9b0 35%,#ff9a4a 62%,#7a2e08 80%);box-shadow:0 0 80px #ff7a1a88,inset 0 -18px 40px #0006;animation:swfl 3s ease-in-out infinite}
-.sw .steam{position:absolute;left:50%;top:-10px;width:12px;height:80px;border-radius:12px;background:linear-gradient(transparent,#ffffff55,transparent);filter:blur(4px);animation:swst 2.4s ease-in infinite}
+.sw .plate{position:absolute;inset:40px;border-radius:50%;background:radial-gradient(circle at 40% 35%,#fff7ee,#ffd9b0 35%,#ff9a4a 62%,#7a2e08 80%);box-shadow:0 0 40px #ff7a1a55;animation:swfl 3s ease-in-out infinite}
+.sw .steam{position:absolute;left:50%;top:-10px;width:12px;height:80px;border-radius:12px;background:linear-gradient(transparent,#ffffff55,transparent);animation:swst 2.4s ease-in infinite}
 .sw .steam:nth-of-type(2){margin-left:-40px;animation-delay:.6s}.sw .steam:nth-of-type(3){margin-left:30px;animation-delay:1.2s}
 @keyframes swst{from{transform:translateY(40px) scaleX(.6);opacity:0}50%{opacity:1}to{transform:translateY(-40px) scaleX(1.4);opacity:0}}@keyframes swfl{50%{transform:translateY(-10px) rotate(4deg)}}
 .sw .orbit{position:absolute;inset:0;border-radius:50%;border:1px dashed #ffb54766;animation:swrot 14s linear infinite}
@@ -138,7 +118,6 @@ const CSS = `
 .sw .cod{display:inline-flex;gap:8px;align-items:center;margin-top:8px;padding:5px 10px;border-radius:999px;background:#4dffa61a;border:1px solid #4dffa655;color:var(--g);font-size:13px}
 .sw .addr{margin-top:8px;color:var(--m);font-size:13.5px}
 .sw .ask{display:flex;gap:10px;margin-top:14px}.sw .ask button{flex:1;padding:12px;border-radius:14px;font-family:Orbitron,monospace;font-size:11px;letter-spacing:.16em;color:#fff}
-.sw .ask .y{background:linear-gradient(135deg,var(--o),#ff3d6e);box-shadow:0 0 24px #ff7a1a88;animation:swpl 1.6s ease-in-out infinite}.sw .ask .n{border:1px solid #ffffff40;background:transparent;color:#ddd}
-@keyframes swpl{50%{box-shadow:0 0 40px #ff7a1acc;transform:translateY(-1px)}}
+.sw .ask .y{background:linear-gradient(135deg,var(--o),#ff3d6e);box-shadow:0 0 24px #ff7a1a88;}.sw .ask .n{border:1px solid #ffffff40;background:transparent;color:#ddd}
 @media (max-width:900px){.sw .dish{display:none}.sw .flow{top:90px;left:16px;right:16px;width:auto;padding:12px}.sw .bill{left:16px;right:16px;width:auto;top:auto;bottom:16px;max-height:62vh}}
 `;
