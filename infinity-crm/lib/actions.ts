@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, randomUUID, createHash } from "node:crypto";
 import {
   schema,
   phone,
@@ -437,29 +437,69 @@ export async function action(
   }
   if (path === "import") {
     check(typeof b.file === "string" || b.file === undefined);
-
-    const mode = z.enum(["skip", "merge", "update"]).parse(b.mode),
-      list = await rows("leads"),
-      before: any = {},
-      after: any = {},
-      related: any = {},
+    const mode = z.enum(["skip", "merge", "update"]).parse(b.mode);
+    const input = z.array(z.any()).max(2000).parse(b.rows);
+    // The organization lock and transaction above cover planning and all bulk writes.
+    const list = await rows("leads");
+    const paid = new Map(
+      (await rows("payments", "lead,sum(amount) as n", "group by lead")).map(
+        (p) => [p.lead, Number(p.n)],
+      ),
+    );
+    const pending = new Map<string, Set<number>>();
+    function remember(id: string, due: any) {
+      if (!pending.has(id)) pending.set(id, new Set());
+      pending.get(id)!.add(+new Date(due));
+    }
+    for (const f of await rows(
+      "followups",
+      "lead,due",
+      "and completed is null",
+    ))
+      remember(f.lead, f.due);
+    const before: Record<string, any> = {},
+      after: Record<string, any> = {},
+      related: Record<string, string[]> = {};
+    const changes = new Map<string, any>(),
       errors: any[] = [];
-    let skipped = 0,
-      created = 0,
-      updated = 0;
-    for (const [i, item] of z
-      .array(z.any())
-      .max(2000)
-      .parse(b.rows)
-      .entries()) {
-      const parse = schema.safeParse(item);
-      if (!parse.success || item.error) {
-        errors.push({ row: i + 2, error: item.error || parse.error?.message });
+    const tables = [
+      "clients",
+      "projects",
+      "activities",
+      "followups",
+      "lead_status_history",
+      "webhook_events",
+    ] as const;
+    const batch: Record<string, any[]> = Object.fromEntries(
+      tables.map((t) => [t, []]),
+    );
+    function enqueue(
+      t: (typeof tables)[number],
+      lead: string,
+      info: any,
+      due?: string,
+    ) {
+      const r = { id: randomUUID(), lead, info, due };
+      batch[t].push(r);
+      return r;
+    }
+    function event(type: string, lead: string, data: any) {
+      if (env.WEBHOOK_URL) enqueue("webhook_events", lead, { type, data });
+    }
+    let created = 0,
+      updated = 0,
+      skipped = 0;
+    for (const [i, raw] of input.entries()) {
+      const fail = (error: string) => errors.push({ row: i + 2, error });
+      const parse = schema.safeParse(raw);
+      if (!parse.success || raw.error) {
+        fail(String(raw?.error || parse.error?.message));
         continue;
       }
+      const item = { ...raw, info: { ...raw.info } };
       const matches = list.filter((l) => identity(l, parse.data));
       if (matches.length > 1) {
-        errors.push({ row: i + 2, error: "Ambiguous identity" });
+        fail("Ambiguous identity");
         continue;
       }
       const old = matches[0];
@@ -468,10 +508,8 @@ export async function action(
         continue;
       }
       if (old && mode === "merge") {
-        if (old.info.custom && item.info.custom) {
+        if (old.info.custom && item.info.custom)
           item.info.custom = { ...item.info.custom, ...old.info.custom };
-        }
-
         for (const k of Object.keys(item.info))
           if (k !== "custom" && old.info[k] !== undefined && old.info[k] !== "")
             delete item.info[k];
@@ -479,69 +517,124 @@ export async function action(
         delete item.value;
         item.name = old.name;
       }
-      if (old && old.stage === 10) item.stage = 10;
-      if (old && mode === "update" && item.due) {
-        const existing = await q(
-          "select due from followups where org=$1 and lead=$2 and completed is null",
-          [org, old.id],
-        );
-        if (
-          existing.length &&
-          !existing.some((e) => +new Date(e.due) === +new Date(item.due))
-        ) {
-          errors.push({
-            row: i + 2,
-            error:
-              "Existing follow-up differs. Reschedule it first or use merge.",
-          });
+      if (old?.stage === 10) item.stage = 10;
+      const merged = schema.safeParse({
+        ...old,
+        ...item,
+        info: { ...old?.info, ...item.info },
+      });
+      if (!merged.success) {
+        fail(merged.error.message);
+        continue;
+      }
+      const v = merged.data,
+        id = old?.id || randomUUID();
+      if (old?.info.custom && item.info.custom)
+        v.info.custom = { ...old.info.custom, ...item.info.custom };
+      v.info.normalized = phone(v.info.phone);
+      if (
+        old?.stage === 10 &&
+        Number(v.info.agreed ?? v.value) < (paid.get(id) || 0)
+      ) {
+        fail("Agreed value cannot be lower than collected payments");
+        continue;
+      }
+      if (item.due) {
+        if (!z.iso.datetime({ offset: true }).safeParse(item.due).success) {
+          fail("Invalid follow-up date");
+          continue;
+        }
+        if (pending.get(id)?.has(+new Date(item.due))) delete item.due;
+        else if (mode === "update" && pending.has(id)) {
+          fail("Existing follow-up differs. Reschedule it first or use merge.");
           continue;
         }
       }
-      if (
-        old &&
-        item.due &&
-        (
-          await q(
-            "select 1 from followups where org=$1 and lead=$2 and due=$3 and completed is null",
-            [org, old.id, item.due],
-          )
-        ).length
-      )
-        delete item.due;
-      await q("savepoint import_row");
-      try {
-        const r = await save(item, old);
-        await q("release savepoint import_row");
-        if (!(r.id in before)) before[r.id] = old || null;
-        after[r.id] = r.updated_at;
-        if (old) {
-          updated++;
-          list[list.indexOf(old)] = r;
-        } else {
-          created++;
-          list.push(r);
-        }
-      } catch (e: any) {
-        await q("rollback to savepoint import_row");
-        errors.push({
-          row: i + 2,
-          error: e instanceof Fault ? e.message : "Invalid or duplicate row",
+      if (!(id in before)) before[id] = old || null;
+      const r = { ...v, id };
+      changes.set(id, r);
+      if (old) {
+        updated++;
+        list[list.indexOf(old)] = r;
+      } else {
+        created++;
+        list.push(r);
+      }
+      if (old?.stage !== v.stage) {
+        enqueue("lead_status_history", id, {
+          from: old?.stage,
+          to: v.stage,
+          actor,
         });
+        enqueue("activities", id, {
+          type: old ? "Stage changed" : "Lead created",
+          note: stages[v.stage],
+          actor,
+          bot,
+        });
+        if (v.stage === 10) {
+          enqueue("clients", id, {});
+          enqueue("projects", id, {});
+          event("lead.converted", id, { id });
+          event("client.created", id, { id });
+        }
+      }
+      if (Number(v.info.progress) === 100 && Number(old?.info.progress) !== 100)
+        event("project.completed", id, { id });
+      event(old ? "lead.updated" : "lead.created", id, { id, stage: v.stage });
+      if (item.due) {
+        remember(id, item.due);
+        const f = enqueue("followups", id, { note: "Follow-up" }, item.due);
+        enqueue("activities", id, {
+          type: "Follow-up scheduled",
+          note: "Follow-up · " + item.due,
+          actor,
+          bot,
+        });
+        event("followup.scheduled", id, { ...f, org });
       }
     }
-    for (const t of [
-      "activities",
-      "followups",
-      "lead_status_history",
-      "clients",
-      "projects",
-      "webhook_events",
-    ])
-      related[t] = (
-        await q("select id from " + t + " where org=$1 and created_at=now()", [
-          org,
-        ])
-      ).map((r) => r.id);
+    const records = [...changes.values()];
+    const source =
+      "jsonb_to_recordset($2::jsonb) as x(id uuid,name text,stage int,value numeric,info jsonb)";
+    for (const update of [true, false]) {
+      const part = records.filter((r) => !!before[r.id] === update);
+      if (!part.length) continue;
+      const saved = await q(
+        update
+          ? "update leads l set name=x.name,stage=x.stage,value=x.value,info=x.info,updated_at=clock_timestamp() from " +
+              source +
+              " where l.org=$1 and l.id=x.id returning l.id,l.updated_at"
+          : "insert into leads(org,id,name,stage,value,info) select $1,id,name,stage,value,info from " +
+              source +
+              " returning id,updated_at",
+        [org, json(part)],
+      );
+      check(
+        saved.length === part.length,
+        "Import conflict. Refresh and retry.",
+        409,
+      );
+      for (const l of saved) after[l.id] = l.updated_at;
+    }
+    // Use only IDs actually assigned by this import. One batch audit avoids thousands of Realtime refreshes.
+    for (const t of tables) {
+      related[t] = batch[t].map((r) => r.id);
+      if (!batch[t].length) continue;
+      const extra =
+        t === "followups" ? ",due" : t === "webhook_events" ? ",dedup" : "";
+      const value = t === "webhook_events" ? ",id::text" : extra;
+      await q(
+        "insert into " +
+          t +
+          "(org,id,lead,info" +
+          extra +
+          ") select $1,id,lead,info" +
+          value +
+          " from jsonb_to_recordset($2::jsonb) as x(id uuid,lead uuid,info jsonb,due timestamptz)",
+        [org, json(batch[t])],
+      );
+    }
     const summary = { created, updated, skipped, errors, file: b.file };
     await add("csv_imports", null, { ...summary, before, after, related });
     return summary;
@@ -550,33 +643,37 @@ export async function action(
     const batch = await one("csv_imports", b.id),
       { before, after, related } = batch.info;
     check(!batch.info.reverted, "Already reverted");
-    for (const id in before) {
-      const l = await one("leads", id);
-      check(
-        +new Date(l.updated_at) === +new Date(after[id]),
-        "Later edits prevent rollback",
-        409,
+    const ids = Object.keys(before);
+    const idSet = "(select jsonb_array_elements_text($2::jsonb)::uuid)";
+    const current = await q(
+      "select id,updated_at from leads where org=$1 and id in " + idSet,
+      [org, json(ids)],
+    );
+    check(
+      current.length === ids.length &&
+        current.every(
+          (l) => +new Date(l.updated_at) === +new Date(after[l.id]),
+        ),
+      "Later edits prevent rollback",
+      409,
+    );
+    for (const t of [
+      "activities",
+      "followups",
+      "meetings",
+      "payments",
+      "documents",
+      "quotations",
+    ]) {
+      const newer = await q(
+        "select 1 from " +
+          t +
+          " where org=$1 and lead in " +
+          idSet +
+          " and greatest(created_at,updated_at)>(select created_at from csv_imports where org=$1 and id=$3) limit 1",
+        [org, json(ids), batch.id],
       );
-      for (const t of [
-        "activities",
-        "followups",
-        "meetings",
-        "payments",
-        "documents",
-        "quotations",
-      ])
-        check(
-          !(
-            await q(
-              "select 1 from " +
-                t +
-                " where org=$1 and lead=$2 and (created_at>$3 or updated_at>$3) limit 1",
-              [org, id, batch.created_at],
-            )
-          ).length,
-          "Later activity prevents rollback",
-          409,
-        );
+      check(!newer.length, "Later activity prevents rollback", 409);
     }
     for (const t of [
       "webhook_events",
@@ -586,17 +683,19 @@ export async function action(
       "projects",
       "clients",
     ])
-      for (const id of related[t])
-        await q("delete from " + t + " where org=$1 and id=$2", [org, id]);
-    for (const id in before) {
-      const r = before[id];
-      if (!r) await q("delete from leads where org=$1 and id=$2", [org, id]);
-      else
-        await q(
-          "update leads set name=$3,value=$4,stage=$5,info=$6,updated_at=$7 where org=$1 and id=$2",
-          [org, id, r.name, r.value, r.stage, json(r.info), r.updated_at],
-        );
-    }
+      if (related[t]?.length)
+        await q("delete from " + t + " where org=$1 and id in " + idSet, [
+          org,
+          json(related[t]),
+        ]);
+    await q("delete from leads where org=$1 and id in " + idSet, [
+      org,
+      json(ids.filter((k) => !before[k])),
+    ]);
+    await q(
+      "update leads l set name=x.name,value=x.value,stage=x.stage,info=x.info,updated_at=x.updated_at from jsonb_to_recordset($2::jsonb) as x(id uuid,name text,value numeric,stage int,info jsonb,updated_at timestamptz) where l.org=$1 and l.id=x.id",
+      [org, json(Object.values(before).filter(Boolean))],
+    );
     await q(
       `update csv_imports set info=info||'{"reverted":true}' where org=$1 and id=$2`,
       [org, b.id],
