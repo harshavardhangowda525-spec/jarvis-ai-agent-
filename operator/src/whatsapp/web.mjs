@@ -58,6 +58,25 @@ export function parseRow(raw, title) {
   return text ? { chat: chat.slice(0, 120), text: text.slice(0, 600) } : null;
 }
 
+/**
+ * Which chat rows are new incoming messages: unread, or a changed latest message that isn't ours (no ticks).
+ * `last` remembers each chat's latest text between looks; on the first look only unread chats count
+ * (so old conversations aren't answered when JARVIS starts). Pure (tested).
+ */
+export function pickNew(rows, last, first = false) {
+  const out = [];
+  for (const r of rows) {
+    if (r.group) continue;
+    const p = parseRow(r.raw, r.title);
+    if (!p) continue;
+    const before = last.get(p.chat);
+    last.set(p.chat, p.text);
+    if (r.mine) continue;
+    if (r.unread ? before !== p.text || first : !first && before !== undefined && before !== p.text) out.push(p);
+  }
+  return out;
+}
+
 /** Random gap between two sends — WhatsApp flags machine-gun sending. */
 export const gapMs = (rand = Math.random) => 3000 + Math.floor(rand() * 3000);
 
@@ -151,18 +170,30 @@ export class WhatsAppWeb {
   }
 
   /** Unread chats in the list, read without opening them (so they stay unread on your phone). */
+  /**
+   * New incoming messages. A chat counts when it has an unread badge OR its latest message changed since the last
+   * look and isn't yours (no tick marks) — so a message you already glanced at on your phone, or one that arrived
+   * in an open chat, is still caught. Group chats are left alone.
+   */
   async scanInbox() {
     if (!this.loggedIn || Date.now() - this.lastScan < 3_000) return; // every 3 s: a new message is seen at once
     this.lastScan = Date.now();
     if (!this.sending) await this.closeChat();
     const rows = await this.page.$$eval(`${CHAT_LIST} [role="listitem"], ${CHAT_LIST} [role="row"]`, (els) =>
-      els.filter((e) => e.querySelector('[aria-label*="unread" i]')).slice(0, 20).map((e) => {
+      els.slice(0, 25).map((e) => {
         // the chat's name is the first titled text in the row (the preview comes after it)
         const t = e.querySelector('span[dir="auto"][title]') || e.querySelector("span[title]");
-        return { raw: e.innerText, title: t ? t.getAttribute("title") : "" };
+        return {
+          raw: e.innerText, title: t ? t.getAttribute("title") : "",
+          unread: !!e.querySelector('[aria-label*="unread" i]'),
+          mine: !!e.querySelector('[data-icon*="check"], [data-icon*="msg-time"], [data-icon*="status-"]'),
+          group: !!e.querySelector('[data-icon*="group"]'),
+        };
       })).catch(() => []);
     const at = new Date().toISOString();
-    for (const r of rows) { const p = parseRow(r.raw, r.title); if (p) this.inbox.push({ ...p, at }); }
+    const picked = pickNew(rows, this.lastPreview ??= new Map(), !this.primed);
+    this.primed = true;
+    for (const p of picked) this.inbox.push({ ...p, at });
     this.inbox = this.inbox.slice(-50);
   }
 

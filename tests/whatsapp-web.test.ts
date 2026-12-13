@@ -78,3 +78,20 @@ describe("states aren't messages", () => {
     expect(parseRow("Home Minister\n10:29 pm\nrecording audio...\n1", "Home Minister")).toBeNull();
   });
 });
+
+import { pickNew } from "../operator/src/whatsapp/web.mjs";
+describe("new messages even when already read", () => {
+  const row = (title: string, msg: string, o: { unread?: boolean; mine?: boolean; group?: boolean } = {}) => ({ raw: `${title}\n10:30 am\n${msg}`, title, unread: !!o.unread, mine: !!o.mine, group: !!o.group });
+  it("first look: only unread chats; later: any changed incoming message", () => {
+    const last = new Map<string, string>();
+    expect(pickNew([row("Mom", "old msg"), row("Ravi", "hi", { unread: true })], last, true).map((p: any) => p.chat)).toEqual(["Ravi"]);
+    // mom says hello, already read on the phone (no badge) → still caught
+    expect(pickNew([row("Mom", "hello"), row("Ravi", "hi", { unread: true })], last).map((p: any) => p.text)).toEqual(["hello"]);
+    // nothing changed → nothing new
+    expect(pickNew([row("Mom", "hello"), row("Ravi", "hi", { unread: true })], last)).toEqual([]);
+  });
+  it("our own messages and groups are ignored", () => {
+    const last = new Map<string, string>([["Mom", "hello"], ["Family", "x"]]);
+    expect(pickNew([row("Mom", "Hey! What's up?", { mine: true }), row("Family", "Dinner?", { group: true, unread: true })], last)).toEqual([]);
+  });
+});
