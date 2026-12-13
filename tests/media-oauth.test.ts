@@ -163,6 +163,21 @@ it("no player: opens the Spotify app on the laptop and waits for it; an empty 20
   });
   expect((await execute({action:"skip"})).data).toMatchObject({verified:true});
 });
+it("with the dashboard closed, plays on the orb's own speaker (JARVIS Orb)",async()=>{
+  await saveGrant(uid,"spotify",grant,"client");
+  const orb={...device,id:"ORB",name:"JARVIS Orb",is_active:false};
+  let played="";
+  http.mockImplementation(async(url:string,init:RequestInit={})=>{
+    if (url.endsWith("/devices")) return Response.json({devices:[orb,{...device,id:"PHONE",name:"Phone",type:"Smartphone",is_active:false}]});
+    if (url.endsWith("/me")) return Response.json({product:"premium"});
+    if (url.includes("search?")) return Response.json({tracks:{items:[{uri:"spotify:track:x"}]}});
+    if (init.method==="PUT" && url.includes("/play")) { played=url; return new Response(null,{status:204}); }
+    if (init.method==="PUT") return new Response(null,{status:204});
+    return Response.json({device:{...orb,is_active:true},is_playing:true,item:{uri:"spotify:track:x",name:"Example"}});
+  });
+  expect((await execute({action:"track",query:"Example"})).data).toMatchObject({verified:true});
+  expect(played).toContain("device_id=ORB");
+});
 it("Spotify 503 from a sleeping device: wakes it, retries, and plays",async()=>{
   await saveGrant(uid,"spotify",grant,"client");
   const calls:string[]=[];let failedOnce=false;let active=false;

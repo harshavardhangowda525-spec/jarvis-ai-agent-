@@ -24,6 +24,7 @@ import { DesktopWorker } from "./src/desktop/worker.mjs";
 import { CornerOrb } from "./src/desktop/orb.mjs";
 import { RemoteTicks } from "./src/ticks.mjs";
 import { WhatsAppWeb } from "./src/whatsapp/web.mjs";
+import { OrbSpeaker } from "./src/spotify/speaker.mjs";
 import { TvBridge } from "./src/tv/tv.mjs";
 import { InstagramDM } from "./src/outreach/instagram.mjs";
 import { CompassOpener } from "./src/crm/compass.mjs";
@@ -82,6 +83,10 @@ new RemoteTicks().start();
 const whatsapp = new WhatsAppWeb();
 whatsapp.start();
 // the TV (OnePlus / Android TV on the same Wi-Fi) over adb (OPERATOR_TV=off turns it off)
+// the orb plays music: a hidden Spotify speaker ("JARVIS") that runs with the orb, no dashboard needed
+const speaker = new OrbSpeaker();
+if (process.env.OPERATOR_DESKTOP !== "off") speaker.start();
+
 const tv = new TvBridge();
 tv.start();
 // Instagram DMs from your own account: Instagram in JARVIS's browser (OPERATOR_INSTAGRAM=off turns it off)
@@ -97,6 +102,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
     desktop.stopLoop();
     await calls.close();
     await whatsapp.stop();
+    await speaker.stop();
     await mgr.close();
     process.exit(0);
   });

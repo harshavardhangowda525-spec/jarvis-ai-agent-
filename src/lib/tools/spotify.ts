@@ -79,8 +79,12 @@ function choose(devices:Device[],requested?:string) {
   if (!matches.length && /^(my )?(laptop|pc|computer|desktop)$/.test(key)) matches=usable.filter(d=>norm(d.type)==="computer");
   if (!key && !matches.length && usable.length===1) matches=usable;
   // nothing playing anywhere: the dashboard's own player ("JARVIS") — no Spotify app needed
-  if (!key && !matches.length) matches=usable.filter(d=>norm(d.name)==="jarvis");
-  if (/^(jarvis|dashboard|here|this)$/.test(key) && !matches.length) matches=usable.filter(d=>norm(d.name)==="jarvis");
+  // …the dashboard first if it's open, else the orb's own speaker ("JARVIS Orb", always on with the orb)
+  const ours=()=>{ const dash=usable.filter(d=>norm(d.name)==="jarvis"); return dash.length?dash.slice(0,1):usable.filter(d=>norm(d.name)==="jarvis orb").slice(0,1); };
+  if (!key && !matches.length) matches=ours();
+  // "on my laptop" with several laptop players (Spotify app + JARVIS's own): the Spotify app if it's there, else ours
+  if (matches.length>1 && /^(my )?(laptop|pc|computer|desktop)$/.test(key)) { const app=matches.filter(d=>!/^jarvis( orb)?$/.test(norm(d.name))); matches=app.length===1?app:ours(); }
+  if (/^(jarvis|dashboard|here|this|orb|the orb|laptop orb)$/.test(key) && !matches.length) matches=ours();
   if (matches.length!==1) throw new ToolError(usable.length?"Choose a Spotify device by name: "+usable.map(d=>d.name).join(", "):"No Spotify player is on. Open the JARVIS dashboard and start the voice (it's a Spotify speaker called JARVIS), or open Spotify on a device.");
   return matches[0];
 }
