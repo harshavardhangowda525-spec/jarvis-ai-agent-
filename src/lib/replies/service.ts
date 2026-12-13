@@ -5,6 +5,7 @@ import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
 import { whatsappStatus, queueWhatsAppChat } from "@/lib/whatsapp/web";
 import { portalConfigured, portalInbox, portalReply } from "@/lib/portal/service";
+import { CLIENT_PRICES } from "@/lib/company/knowledge";
 import { autoOk, draftKey, realIncoming, FRESH_MS, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
 import { buildBrief } from "./company";
 import { portalPriceList } from "@/lib/portal/proposals";
@@ -131,7 +132,8 @@ async function refreshOnce(userId: string) {
   let made = 0;
   if (fresh.length) {
     const [extra, prices] = await Promise.all([rules(userId), portalConfigured() ? portalPriceList().catch(() => []) : Promise.resolve([])]);
-    const known = prices.flatMap((p) => [p.min_price, p.max_price]).filter((n) => n != null).map(Number);
+    // amounts a reply may name without your yes: your portal price list + the handbook's established prices
+    const known = [...prices.flatMap((p) => [p.min_price, p.max_price]).filter((n) => n != null).map(Number), ...CLIENT_PRICES.map((p) => p.amount)];
     const brief = buildBrief(extra, prices.map((p) => ({ category: p.category, name: p.name, min: p.min_price == null ? null : Number(p.min_price), max: p.max_price == null ? null : Number(p.max_price) })));
     for (const f of fresh) {
       if (made >= 5) break;

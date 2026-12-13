@@ -1,3 +1,4 @@
+import { clientKnowledge } from "@/lib/company/knowledge";
 /**
  * What JARVIS knows about Infinity Web & Apps when it replies to clients and leads (WhatsApp + Client Portal).
  * Built from what the owner told JARVIS; the live price list comes from the portal, and anything the owner adds
@@ -10,7 +11,7 @@ export const COMPANY_BRIEF = `ABOUT THE COMPANY
   Android & iOS apps, billing / POS software, and AI automations (website chatbots, WhatsApp AI assistants, lead capture, appointment automation,
   AI voice call assistants, social media and follow-up automation).
 
-PACKAGES & PRICES (only these — never quote anything else)
+PACKAGES & PRICES (only these and the "PRICES YOU MAY QUOTE" list below — never quote anything else)
 - Starter website: ₹4,999 — 1–3 mobile-friendly pages, contact form, WhatsApp and call buttons, Google Maps, basic SEO.
   Includes 6 months of free maintenance, then ₹300 per month.
 - Everything else is quoted per project from our price list ("starting from" ranges); the exact amount comes in a quotation.
@@ -38,5 +39,5 @@ export function buildBrief(extraRules: string[], priceList: { category: string; 
   const prices = priceList.length
     ? `\n\nPRICE LIST (portal, "starting from" ranges — use only in replies that wait for the owner's yes)\n${priceList.slice(0, 60).map((p) => `- ${p.name} (${p.category})${p.min != null ? `: ₹${p.min}${p.max != null ? `–₹${p.max}` : "+"}` : ""}`).join("\n")}`
     : "";
-  return COMPANY_BRIEF + rules + prices;
+  return COMPANY_BRIEF + "\n\n" + clientKnowledge() + rules + prices;
 }
