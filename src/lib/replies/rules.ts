@@ -5,11 +5,14 @@ export type Draft = {
   jobId?: string; confirmed?: boolean; error?: string;
   /** drafted while you were busy: not asked about until busy mode is off */
   held?: boolean;
+  personal?: boolean;
 };
 export type Desk = {
   drafts: Draft[]; seen: string[]; portalSince: string;
   /** "I'm busy" said by you (until you say you're back), or away from the laptop (reported by the orb) */
   busyManual?: boolean; awaySince?: string | null; presenceAt?: string; busyText?: string;
+  /** replies go out without asking (default on); false = ask first, like before */
+  autoSend?: boolean;
   /** last busy note per chat (one per chat every 2 hours, never a stream of them) */
   busyNoted?: Record<string, number>;
 };
@@ -99,4 +102,20 @@ export function realIncoming(m: { chat: string; text: string }, ours: { chat: st
   if (!t || /^\s*(\(you\)|draft:)/i.test(m.text) || /^\d+ unread messages?$/i.test(m.chat.trim())) return false;
   if (head(busyText(busy)) === t || /is a bit busy right now/.test(t)) return false;
   return !ours.some((o) => o.chat === m.chat && head(o.text) === t);
+}
+
+/**
+ * A full reply that may go out with nobody checking it: anything for family/friends; for clients, no amount that isn't
+ * on your own price list, and no discount, deadline, date or promise (those wait for your yes — never invented). Pure (tested).
+ */
+export function autoOk(t: string | null, personal: boolean, knownAmounts: number[] = []): boolean {
+  if (!t || t.length > 700) return false;
+  const s = t.toLowerCase();
+  const amounts = [...s.matchAll(/(?:₹|rs\.?|inr)\s*([\d,]+(?:\.\d+)?)|([\d,]{3,})\s*(?:rs|rupees|\/-)/g)].map((m) => Number((m[1] ?? m[2]).replace(/,/g, "")));
+  if (amounts.some((a) => !knownAmounts.includes(a))) return false;
+  if (personal) return true;
+  if (/\b(discount|% off|\d+\s*%|refund|free of cost|for free|guarantee|promise|deadline|by (the )?(end|eod)|within \d+|live by|deliver(ed)? (by|on|in)|ready (by|on|in))\b/.test(s)) return false;
+  if (/\b(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december)\b/.test(s)) return false;
+  if (/\b\d+\s*(days?|weeks?|hours?|months?)\b/.test(s)) return false;
+  return true;
 }

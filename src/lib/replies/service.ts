@@ -5,7 +5,7 @@ import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
 import { whatsappStatus, queueWhatsAppChat } from "@/lib/whatsapp/web";
 import { portalConfigured, portalInbox, portalReply } from "@/lib/portal/service";
-import { draftKey, realIncoming, FRESH_MS, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
+import { autoOk, draftKey, realIncoming, FRESH_MS, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
 import { buildBrief } from "./company";
 import { portalPriceList } from "@/lib/portal/proposals";
 
@@ -104,6 +104,15 @@ async function refreshOnce(userId: string) {
   // busy / away: everyone (clients AND family) gets the busy note at once — fixed text, no drafting, so it's seconds
   const noted = new Set<string>();
   const busy = busyNow(d);
+  // back from busy: what was drafted meanwhile goes out now if it's recent and safe; older ones are just dropped
+  if (!busy && d.autoSend !== false) for (const x of d.drafts) {
+    if (x.status !== "pending" || !x.held) continue;
+    x.held = false; changed = true;
+    if (Date.now() - Date.parse(x.at) > 30 * 60_000) { x.status = "skipped"; continue; }
+    if (!autoOk(x.reply, !!x.personal)) continue; // a price/date reply still waits for your yes
+    try { x.jobId = await deliver(userId, x.kind, x.target, x.reply); x.status = "sent"; x.auto = true; x.reported = false; x.confirmed = !x.jobId; }
+    catch (e) { console.warn(`[replies] couldn't send the held reply to ${x.who}:`, (e as Error).message); }
+  }
   if (fresh.length && busy) {
     d.busyNoted ??= {};
     for (const f of fresh) {
@@ -122,6 +131,7 @@ async function refreshOnce(userId: string) {
   let made = 0;
   if (fresh.length) {
     const [extra, prices] = await Promise.all([rules(userId), portalConfigured() ? portalPriceList().catch(() => []) : Promise.resolve([])]);
+    const known = prices.flatMap((p) => [p.min_price, p.max_price]).filter((n) => n != null).map(Number);
     const brief = buildBrief(extra, prices.map((p) => ({ category: p.category, name: p.name, min: p.min_price == null ? null : Number(p.min_price), max: p.max_price == null ? null : Number(p.max_price) })));
     for (const f of fresh) {
       if (made >= 5) break;
@@ -132,16 +142,26 @@ async function refreshOnce(userId: string) {
       const at = new Date().toISOString();
       // business: a safe acknowledgement goes out instantly; the full answer (if any) waits for your yes
       let acked = false;
-      if (p.kind === "business" && safeAck(p.ack) && !noted.has(f.key) && !busy) {
+      if (p.kind === "business" && safeAck(p.ack) && !noted.has(f.key) && !busy && !(d.autoSend !== false && autoOk(p.reply || p.ack, false, known))) {
         try {
           const jobId = await deliver(userId, f.kind, f.target, p.ack!);
           d.drafts.push({ id: `${f.key}:ack`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: p.ack!, at, status: "sent", auto: true, reported: false, jobId, confirmed: !jobId });
           acked = true;
         } catch (e) { console.warn(`[replies] couldn't send the instant reply to ${f.who}:`, (e as Error).message); }
       }
+      // auto-send (default): the full reply goes out now with no approval — family and clients alike —
+      // unless it names a price that isn't on your list, a discount, a date or a deadline (then it waits for your yes)
+      const reply = p.reply || p.ack;
+      if (!busy && d.autoSend !== false && reply && autoOk(reply, p.kind === "personal", known)) {
+        try {
+          const jobId = await deliver(userId, f.kind, f.target, reply);
+          d.drafts.push({ id: `${f.key}:auto`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply, at, status: "sent", auto: true, reported: false, jobId, confirmed: !jobId });
+          continue;
+        } catch (e) { console.warn(`[replies] couldn't auto-send to ${f.who}:`, (e as Error).message); }
+      }
       const full = p.reply && p.reply !== p.ack ? p.reply : acked || noted.has(f.key) ? null : p.ack;
       // busy: nothing asks you for permission — the draft waits and is asked once you're back
-      if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending", ...(busy ? { held: true } : {}) });
+      if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending", personal: p.kind === "personal", ...(busy ? { held: true } : {}) });
     }
   }
   if (fresh.length || changed) await save(userId, d);
@@ -198,11 +218,12 @@ export async function setPresence(userId: string, idleSec: number) {
 }
 
 /** "Jarvis, I'm busy" / "I'm back" / "set my busy message to …". */
-export async function setBusy(userId: string, o: { on?: boolean; text?: string | null }) {
+export async function setBusy(userId: string, o: { on?: boolean; text?: string | null; auto?: boolean }) {
   const d = await load(userId);
   if (o.on !== undefined) d.busyManual = o.on;
   if (o.text !== undefined) d.busyText = o.text?.trim() || undefined;
   if (o.on === false) d.busyNoted = {};
+  if (o.auto !== undefined) d.autoSend = o.auto;
   await save(userId, d);
-  return { busy: busyNow(d), manual: !!d.busyManual, text: busyText(d.busyText) };
+  return { busy: busyNow(d), manual: !!d.busyManual, text: busyText(d.busyText), autoSend: d.autoSend !== false };
 }

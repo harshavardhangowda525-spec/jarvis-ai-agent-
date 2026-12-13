@@ -73,3 +73,16 @@ describe("emoji-less echo of our own reply", () => {
     expect(realIncoming({ chat: "Home Minister", text: "Hi Bolo, kya hua?" }, [{ chat: "Home Minister", text: "Hi 😊 Bolo, kya hua?" }])).toBe(false);
   });
 });
+
+import { autoOk } from "@/lib/replies/rules";
+describe("auto-send without approval", () => {
+  it("sends normal replies to family and clients; holds invented prices, discounts and dates", () => {
+    expect(autoOk("Hey! Tell me, what's up?", true)).toBe(true);
+    expect(autoOk("Thanks for reaching out! What kind of business is it, and do you need a website or an app?", false)).toBe(true);
+    expect(autoOk("Our Starter website starts at ₹4,999.", false, [4999])).toBe(true);
+    expect(autoOk("We can do it for ₹3,500.", false, [4999])).toBe(false);
+    expect(autoOk("I'll give you 10% discount", false)).toBe(false);
+    expect(autoOk("It'll be live by Friday", false)).toBe(false);
+    expect(autoOk("Ready in 5 days", false)).toBe(false);
+  });
+});
