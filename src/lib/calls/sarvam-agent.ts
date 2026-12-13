@@ -1,4 +1,3 @@
-import { loadWindowsUserEnv, CALL_ME_KEYS } from "@/lib/win-user-env";
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { getDb } from "@/lib/db";
@@ -114,11 +113,12 @@ export function unknownVariables(details: string | null | undefined): string[] {
  */
 export function agentApp(kind: "me" | "alert" | "business", e: NodeJS.ProcessEnv = process.env): { app_id: string; app_version: number } {
   const g = (k: string) => (e[k] ?? "").trim();
-  const mine = kind !== "business" && g("SARVAM_ME_APP_ID");
-  return mine
-    ? { app_id: g("SARVAM_ME_APP_ID"), app_version: Number(g("SARVAM_ME_APP_VERSION")) || 1 }
-    : { app_id: g("SARVAM_APP_ID"), app_version: Number(g("SARVAM_APP_VERSION")) || 1 };
+  // every call to YOU (alerts, Zepto arrival, renewal approvals, "call me") → always your "JARVIS calls me" agent
+  if (kind !== "business") return CALL_ME_AGENT;
+  return { app_id: g("SARVAM_APP_ID"), app_version: Number(g("SARVAM_APP_VERSION")) || 1 };
 }
+/** Your "JARVIS calls me" agent (says {{task}} and waits for your answer) — fixed, so a stale setting can't swap it. */
+export const CALL_ME_AGENT = { app_id: "Conversatio-6c64dd55-51e6", app_version: 3 };
 
 /** Your Sarvam ordering agent — used for every order call (and restaurant table calls). */
 export const ORDER_AGENT = { app_id: "Conversatio-a91caafa-adee", app_version: 4 };
@@ -137,7 +137,6 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
   // placing an order (or a restaurant table call) → ONLY the ordering agent
   // every call to a business (orders, tables, enquiries) → ONLY your ordering agent, never Sarvam's default
   const ordering = i.kind === "business";
-  loadWindowsUserEnv(CALL_ME_KEYS);
   const app = ordering ? orderApp() : agentApp(i.kind);
   console.info(`[calls] Sarvam agent ${app.app_id} version ${app.app_version} (${i.kind})`);
   const cfg = callsConfigured(ordering);
@@ -171,7 +170,8 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
         caller_for: i.ownerName, call_kind: order ? "order" : i.kind, business_name: i.toName ?? "",
         ...(order ? { order_item: what(order), pay_to_whatsapp: ownerPhone() ?? "" } : {}),
       },
-      app_overrides: { initial_bot_message: order ? orderOpener({ ownerName: i.ownerName, toName: i.toName, order }) : opener(i.kind, i), ...(i.language ? { initial_language_name: i.language } : {}) },
+      // calls to you always start in English
+      app_overrides: { initial_bot_message: order ? orderOpener({ ownerName: i.ownerName, toName: i.toName, order }) : opener(i.kind, i), ...(i.kind !== "business" ? { initial_language_name: "English" } : i.language ? { initial_language_name: i.language } : {}) },
     },
     user_config: { user_phone_number: to },
     ...(base ? { webhook_config: { url: `${base}/api/webhooks/sarvam-call?c=${call.id}&t=${token}`, metadata: { call_id: call.id } } } : {}),
