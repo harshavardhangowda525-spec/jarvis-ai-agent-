@@ -89,7 +89,7 @@ export function SwiggyView({ state, onSay, onClose }: { state: SwiggyState; onSa
 }
 
 const CSS = `
-.sw{--o:#ff7a1a;--o2:#ffb547;--g:#4dffa6;--m:#c9b8a8;background:radial-gradient(60% 70% at 42% 50%,#2a1206 0%,#07040a 70%);color:#fff3e6;font-family:Rajdhani,ui-sans-serif,sans-serif;overflow:hidden}
+.sw{position:fixed;inset:0;z-index:70;--o:#ff7a1a;--o2:#ffb547;--g:#4dffa6;--m:#c9b8a8;background:radial-gradient(60% 70% at 42% 50%,#2a1206 0%,#07040a 70%);color:#fff3e6;font-family:Rajdhani,ui-sans-serif,sans-serif;overflow:hidden}
 .sw .glass{background:rgba(28,16,10,.92);border:1px solid rgba(255,190,120,.28);border-radius:24px;box-shadow:0 20px 50px rgba(0,0,0,.5)}
 .sw .edge{position:fixed}
 .sw .hud{position:fixed;top:22px;left:32px;font-family:Orbitron,ui-monospace,monospace;letter-spacing:.28em;font-size:11px;color:var(--o2);text-shadow:0 0 14px var(--o)}.sw .hud b{display:block;font-size:26px;letter-spacing:.08em;color:#fff;margin-top:4px}
