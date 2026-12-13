@@ -24,6 +24,7 @@ import { DesktopWorker } from "./src/desktop/worker.mjs";
 import { CornerOrb } from "./src/desktop/orb.mjs";
 import { RemoteTicks } from "./src/ticks.mjs";
 import { WhatsAppWeb } from "./src/whatsapp/web.mjs";
+import { TvBridge } from "./src/tv/tv.mjs";
 import { InstagramDM } from "./src/outreach/instagram.mjs";
 import { CompassOpener } from "./src/crm/compass.mjs";
 
@@ -80,6 +81,9 @@ new RemoteTicks().start();
 // WhatsApp from your own number: WhatsApp Web kept open in JARVIS's browser (OPERATOR_WHATSAPP=off turns it off)
 const whatsapp = new WhatsAppWeb();
 whatsapp.start();
+// the TV (OnePlus / Android TV on the same Wi-Fi) over adb (OPERATOR_TV=off turns it off)
+const tv = new TvBridge();
+tv.start();
 // Instagram DMs from your own account: Instagram in JARVIS's browser (OPERATOR_INSTAGRAM=off turns it off)
 const instagram = new InstagramDM();
 instagram.start();

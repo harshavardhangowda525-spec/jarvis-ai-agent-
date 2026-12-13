@@ -33,6 +33,7 @@ import { analyticsTool } from "./analytics";
 import { websiteDataTool } from "./websiteData";
 import { compassTool, compassSummaryTool, compassOpenTool } from "./infinity-compass";
 import { replyRulesTool } from "./reply-rules";
+import { tvTool } from "./tv";
 import { healthCheckTool, morningBriefTool, weeklyReportTool, clientConvertTool } from "./ops";
 import { pluslideTool } from "./pluslide";
 import { evContentTool } from "./ev/content";
@@ -159,6 +160,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   portalMilestonesTool as ToolDefinition,
   portalBillTool as ToolDefinition,
   replyRulesTool as ToolDefinition,
+  tvTool as ToolDefinition,
   healthCheckTool as ToolDefinition,
   morningBriefTool as ToolDefinition,
   weeklyReportTool as ToolDefinition,

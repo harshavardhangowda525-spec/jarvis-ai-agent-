@@ -67,3 +67,4 @@ desktop/*/node_modules
 .env.local.*
 .no-autostart
 voice-check.wav
+/tools/platform-tools/
