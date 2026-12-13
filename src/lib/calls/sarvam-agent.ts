@@ -226,6 +226,13 @@ export async function recordResult(callId: string, token: string, p: Payload) {
     },
   });
   if (!saved.count) return false;
+  // a call that asked you about maintenance renewals: your "yes" on the call sends them
+  if (status === "connected" && call.kind !== "business" && /renewal/i.test(call.purpose)) {
+    const yes = saidYes(p.interaction_transcript);
+    void import("@/lib/ops/service").then((m) => m.renewalsAnsweredOnCall(call.userId, call.purpose, yes))
+      .then((n) => { if (n) void recordActivity(call.userId, { category: "communication", agent: "JARVIS", source: "calls", action: `You said yes on the call — sent ${n} maintenance renewal${n === 1 ? "" : "s"}`, result: null, status: "success" }); })
+      .catch((e) => console.warn("[calls] renewal answer:", (e as Error).message));
+  }
   const who = call.kind !== "business" ? "you" : call.toName || call.toNumber;
   const report = status === "connected" ? await callReport(call.userId, call.purpose, p).catch(() => null) : null;
   if (report) await db().agentCall.update({ where: { id: call.id }, data: { variables: { ...((p.final_agent_variables as object) ?? {}), report } } }).catch(() => {});
@@ -236,6 +243,17 @@ export async function recordResult(callId: string, token: string, p: Payload) {
     status: status === "connected" ? "success" : "failed",
   });
   return true;
+}
+
+/**
+ * Did you say yes on the call? Only YOUR turns count; any "no / don't / wait / later / skip" wins over a yes,
+ * so nothing goes out on an unclear answer. Pure (tested).
+ */
+export function saidYes(t: { role: string; en_text: string }[] | null | undefined): boolean {
+  const mine = (t ?? []).filter((x) => /user|human|customer/i.test(String(x.role))).map((x) => String(x.en_text ?? "").toLowerCase());
+  if (!mine.length) return false;
+  if (mine.some((s) => /\b(no|nope|don'?t|do not|not now|wait|later|skip|cancel|stop|hold)\b/.test(s))) return false;
+  return mine.some((s) => /\b(yes|yeah|yep|haan|ha|ok(ay)?|sure|send( it)?|go ahead|approve[d]?|do it|please do)\b/.test(s));
 }
 
 /** A call still "ringing" this long after it was placed never got a result from Sarvam. */

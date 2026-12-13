@@ -42,7 +42,12 @@ export const zeptoOrderTool: ToolDefinition<z.infer<typeof orderSchema>> = {
       }
     }
     if (!i.confirmed || !i.confirm_token) throw new ToolError("Read the order to the user first and place it only after they say yes (with the confirm_token from review).");
-    try { return { data: { placed: true, zepto: await placeZepto(ctx.userId, i.confirm_token) }, summary: "Order placed on Zepto (cash on delivery)." }; }
+    try {
+      const placed = await placeZepto(ctx.userId, i.confirm_token);
+      // JARVIS watches it and phones you when it's about 2 minutes away
+      void import("@/lib/zepto").then((m) => m.watchZeptoOrder(ctx.userId, placed)).catch(() => {});
+      return { data: { placed: true, zepto: placed, note: "I'll call you when it's about 2 minutes away." }, summary: "Order placed on Zepto (cash on delivery)." };
+    }
     catch (e) {
       const m = (e as Error).message;
       throw new ToolError(/expired/i.test(m) ? "That order review expired (5 minutes) — review it again." : `Zepto didn't confirm the order (${m.slice(0, 150)}). Check your Zepto orders before trying again — I won't retry on my own.`);

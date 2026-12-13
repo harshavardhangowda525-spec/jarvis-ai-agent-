@@ -1,5 +1,6 @@
 import "server-only";
 import { getDb } from "@/lib/db";
+import { recordActivity } from "@/lib/activity/record";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
@@ -166,13 +167,29 @@ async function hourly(userId: string, st: Store) {
         where p.completed_at between now() - interval '10 days' and now() - interval '3 days' and not p.is_sample`).catch(() => []);
       for (const p of doneP) await auto(`rev:${p.id}`, p.client, indianMobile(p.phone), reviewText({ owner: p.owner, link }));
     }
-    // 4. free maintenance ending within 7 days → renewal message (has an amount) → SEND / SKIP
+    // 4a. the 6 free months run from COMPLETION (not from when the project was created) — dates you set by hand stay
+    await asAdmin((tx) => tx`
+      update projects set free_maintenance_start_date = completed_at::date,
+        free_maintenance_end_date = (completed_at::date + interval '6 months')::date
+      where status = 'completed' and completed_at is not null and not coalesce(maintenance_dates_overridden, false) and not is_sample
+        and (free_maintenance_start_date is distinct from completed_at::date or free_maintenance_end_date is distinct from (completed_at::date + interval '6 months')::date)`).catch((e) => console.warn("[ops] maintenance dates:", (e as Error).message));
+    // 4. free maintenance (of a COMPLETED project) ending within 7 days → renewal message (has an amount) → your yes
+    //    (SEND on the orb, or "yes" on the call JARVIS makes you about it)
     const ren = await asAdmin((tx) => tx<{ id: string; client: string; owner: string | null; phone: string | null; ends: string; fee: number | null }[]>`
       select p.id, cp.business_name client, cp.owner_name owner, cp.phone, p.free_maintenance_end_date::text ends, p.monthly_maintenance_fee::float8 fee
       from projects p join client_profiles cp on cp.id = p.client_id
-      where p.free_maintenance_end_date between current_date and current_date + 7 and coalesce(p.maintenance_status, '') <> 'active'
+      where p.status = 'completed' and p.free_maintenance_end_date between current_date and current_date + 7 and coalesce(p.maintenance_status, '') <> 'active'
         and not coalesce(p.maintenance_exempt, false) and not p.is_sample`).catch(() => []);
-    for (const p of ren) { const to = indianMobile(p.phone); if (to) ask(`ren:${p.id}:${p.ends}`, "MAINTENANCE RENEWAL", `Free maintenance ends ${p.ends} — ${p.client}`, p.client, to, renewalText({ owner: p.owner, ends: p.ends, fee: p.fee && p.fee > 0 ? p.fee : 300 })); }
+    for (const p of ren) {
+      const to = indianMobile(p.phone);
+      if (!to || done.has(`ren:${p.id}:${p.ends}`)) continue;
+      const fee = p.fee && p.fee > 0 ? p.fee : 300;
+      ask(`ren:${p.id}:${p.ends}`, "MAINTENANCE RENEWAL", `Free maintenance ends ${p.ends} — ${p.client}`, p.client, to, renewalText({ owner: p.owner, ends: p.ends, fee }));
+      // …and JARVIS phones you about it (the alert call); a "yes" on that call sends it
+      await recordActivity(userId, { category: "business", agent: "JARVIS", source: "autopilot", importance: 4, status: "info",
+        action: `${p.client}'s free maintenance ends on ${p.ends}. Shall I send them the renewal at ₹${fee} a month? Say yes to send it, or no`,
+        result: null }).catch(() => null);
+    }
   }
   // 5. follow-up autopilot: today's Compass follow-ups get a check-in (at most 10 a day); no WhatsApp → suggest a call
   const callThem: string[] = [];
@@ -242,3 +259,15 @@ export async function answerAsk(userId: string, id: string, action: "send" | "sk
 
 /** Portal overview, re-exported for tools (keeps this module the one place the autopilot reads from). */
 export { portalOverview };
+
+/** Your answer on a call about renewals: "yes" sends every renewal that call asked about; "no" (or unclear) sends nothing. */
+export async function renewalsAnsweredOnCall(userId: string, purpose: string, yes: boolean) {
+  if (!yes) return 0;
+  const st = await load(userId);
+  let n = 0;
+  for (const a of st.asks.filter((x) => x.status === "pending" && x.id.startsWith("ren:") && purpose.includes(x.who))) {
+    const r = await answerAsk(userId, a.id, "send").catch(() => null);
+    if (r?.ok) n++;
+  }
+  return n;
+}

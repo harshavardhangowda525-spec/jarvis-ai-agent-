@@ -158,3 +158,66 @@ export async function placeZepto(uid: string, nonce: string) {
   if (r.name !== COD_TOOL || r.args.useZeptoCash !== false || r.args.confirmOrder !== true) throw new Error("CASH_ONLY");
   return (await client(uid)).call(r.name, r.args);
 }
+
+/* ── "Your Zepto order is 2 minutes away" — JARVIS phones you ───────────────────────────────────────────── */
+
+type Watch = { id: string; at: string; called?: boolean; done?: boolean };
+/** Zepto's order id from its create_order answer, whatever the shape. Pure (tested). */
+export function orderIdOf(v: unknown): string | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  for (const k of ["orderId", "order_id", "orderCode", "id"]) if (typeof o[k] === "string" || typeof o[k] === "number") return String(o[k]);
+  for (const k of ["order", "data", "result"]) { const x = orderIdOf(o[k]); if (x) return x; }
+  return null;
+}
+/**
+ * How far the order is from Zepto's order details: "arriving" (≤ 2 minutes or the rider is at / near you),
+ * "over" (delivered / cancelled) or null (still on its way). Pure (tested).
+ */
+export function arrival(detail: unknown): "arriving" | "over" | null {
+  const text = JSON.stringify(detail ?? "").toLowerCase();
+  if (/"(status|orderstatus|state)"\s*:\s*"[^"]*(delivered|cancel|failed|refund)/.test(text)) return "over";
+  if (/arriv(ing|ed)|reached|nearby|at (your )?(door|location|gate)|almost there|2 min/.test(text)) return "arriving";
+  const mins = [...text.matchAll(/"(eta|etainmins|eta_minutes|etaminutes|minutesleft|minutes_left|timeleft|time_left|remainingtime|deliveryeta)[a-z_]*"\s*:\s*"?(\d+(?:\.\d+)?)/g)].map((m) => Number(m[2]));
+  return mins.some((m) => m <= 2) ? "arriving" : null;
+}
+
+async function watches(uid: string): Promise<Watch[]> {
+  const { getDb } = await import("@/lib/db");
+  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId: uid, provider: "zepto_watch" } }, select: { metadata: true } });
+  return ((row?.metadata as { orders?: Watch[] } | null)?.orders ?? []).filter((w) => Date.now() - Date.parse(w.at) < 3 * 3600_000);
+}
+async function saveWatches(uid: string, orders: Watch[]) {
+  const { getDb } = await import("@/lib/db");
+  const metadata = { orders: orders.slice(-10) } as never;
+  await getDb().integration.upsert({ where: { userId_provider: { userId: uid, provider: "zepto_watch" } }, create: { userId: uid, provider: "zepto_watch", status: "connected", metadata }, update: { metadata } });
+}
+/** After an order is placed: start watching it. */
+export async function watchZeptoOrder(uid: string, placed: unknown) {
+  const id = orderIdOf(placed);
+  if (!id) return;
+  await saveWatches(uid, [...(await watches(uid)).filter((w) => w.id !== id), { id, at: new Date().toISOString() }]);
+}
+/** Checked about once a minute while an order is on its way (the orb asks every few seconds; this throttles itself). */
+export async function zeptoArrivalTick(uid: string) {
+  const g = globalThis as unknown as { __zeptoTick?: number };
+  if (Date.now() - (g.__zeptoTick ?? 0) < 55_000) return;
+  g.__zeptoTick = Date.now();
+  const list = await watches(uid);
+  const live = list.filter((w) => !w.called && !w.done);
+  if (!live.length) return;
+  const c = await client(uid);
+  let changed = false;
+  for (const w of live) {
+    const d = await c.call("get_order_detail", { orderId: w.id }).catch(() => null);
+    const a = arrival(d);
+    if (a === "over") { w.done = true; changed = true; continue; }
+    if (a !== "arriving") continue;
+    w.called = true; changed = true;
+    const { placeCall, ownerPhone, ownerFirstName } = await import("@/lib/calls/sarvam-agent");
+    const to = ownerPhone();
+    if (to) await placeCall(uid, { kind: "alert", to, purpose: "your Zepto order is about 2 minutes away — please be ready to collect it and keep the cash ready (cash on delivery)", ownerName: await ownerFirstName(uid) })
+      .catch((e) => console.warn("[zepto] arrival call:", (e as Error).message));
+  }
+  if (changed) await saveWatches(uid, list);
+}

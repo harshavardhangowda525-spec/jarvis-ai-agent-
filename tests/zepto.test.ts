@@ -28,3 +28,15 @@ describe("Zepto: money only moves after your yes, cash on delivery only", () => 
     expect(readRpc('event: message\ndata: {"jsonrpc":"2.0","id":1,"result":{"tools":[]}}\n\n', "text/event-stream")?.result).toEqual({ tools: [] });
   });
 });
+
+import { arrival, orderIdOf } from "@/lib/zepto";
+describe("Zepto: call when it's ~2 minutes away", () => {
+  it("finds the order id and reads how close it is", () => {
+    expect(orderIdOf({ data: { orderId: "Z123" } })).toBe("Z123");
+    expect(arrival({ status: "OUT_FOR_DELIVERY", etaInMins: 2 })).toBe("arriving");
+    expect(arrival({ status: "OUT_FOR_DELIVERY", etaInMins: 9 })).toBe(null);
+    expect(arrival({ message: "Your rider is arriving" })).toBe("arriving");
+    expect(arrival({ status: "DELIVERED" })).toBe("over");
+    expect(arrival({ orderStatus: "CANCELLED" })).toBe("over");
+  });
+});

@@ -15,6 +15,8 @@ export async function GET(req: Request) {
     // the orb says how long since you last touched the laptop → "away" (busy notes go out by themselves)
     const idle = Number(new URL(req.url).searchParams.get("idle"));
     if (Number.isFinite(idle) && idle >= 0) await setPresence(user.id, idle).catch(() => {});
+    // a Zepto order on its way: checked about once a minute → JARVIS phones you ~2 minutes before it arrives
+    void import("@/lib/zepto").then((m) => m.zeptoArrivalTick(user.id)).catch(() => {});
     const { pending, autoSent, failed } = await refreshDesk(user.id);
     // replies that went out are no longer announced one by one (the 21:00 card counts them); failures still are
     if (autoSent.length) await markReported(user.id, autoSent.map((x) => x.id));
