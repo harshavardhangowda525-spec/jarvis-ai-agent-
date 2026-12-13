@@ -303,6 +303,9 @@ export class WhatsAppWeb {
       // ONE WhatsApp tab only: a second tab kicks the first one out ("open in another window") and replies get missed
       if (!this.page || this.page.isClosed()) this.page = this.ctx.pages()[0] ?? (await this.ctx.newPage());
       const p = this.page;
+      // the quotation PDF downloads WHILE the chat opens (it used to start only after the message went)
+      const doc = job.file ? this.download(job.file) : null;
+      doc?.catch(() => {});
       const link = `${URL_HOME}send?phone=${job.to}&text=${encodeURIComponent(job.text)}`;
       // fast path: WhatsApp is already loaded → open the chat inside it (no full reload, ~1 s)
       let quick = false;
@@ -318,8 +321,7 @@ export class WhatsAppWeb {
       if (hit !== "box") return { ...job, ok: false, error: hit === "invalid" ? "That number isn't on WhatsApp." : "WhatsApp didn't open the chat in time.", at };
       await p.waitForTimeout(150);
       await p.focus(BOX); await p.keyboard.press("Enter");
-      await p.waitForTimeout(500);
-      if (job.file) await this.attach(p, job.file);
+      if (doc) { await p.waitForTimeout(250); await this.attach(p, job.file, await doc); }
       log.info(`[whatsapp] sent to ${job.name || job.to}${job.file ? ` (with ${job.file.name})` : ""}`);
       await this.closeChat();
       return { id: job.id, to: job.to, name: job.name, text: job.text, ok: true, at, ...(job.file ? { file: job.file } : {}) };
@@ -328,8 +330,8 @@ export class WhatsAppWeb {
     }
   }
 
-  /** Download the document from JARVIS (with this laptop's key) → attach it in the open chat → send. */
-  async attach(p, file) {
+  /** Download the document from JARVIS (with this laptop's key) into a temp file → its path. */
+  async download(file) {
     const link = this.link();
     if (!link) throw new Error("not linked to JARVIS");
     const res = await this.fetch(`${link.url}/api/whatsapp/file?${file.kind}=${encodeURIComponent(file.id)}`, { headers: { Authorization: `Bearer ${link.token}` }, signal: AbortSignal.timeout(30_000) });
@@ -337,9 +339,16 @@ export class WhatsAppWeb {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jarvis-wa-"));
     const local = path.join(dir, docName(file.name));
     fs.writeFileSync(local, Buffer.from(await res.arrayBuffer()));
+    return local;
+  }
+
+  /** Attach the (already downloaded) document in the open chat → send. No fixed waits: each step goes when WhatsApp is ready. */
+  async attach(p, file, local) {
+    local ??= await this.download(file);
+    const dir = path.dirname(local);
     try {
       await p.click(ATTACH, { timeout: 15_000 });
-      await p.waitForTimeout(700);
+      await p.waitForSelector('input[type="file"]', { state: "attached", timeout: 3000 }).catch(() => {});
       // the "Document" item takes any file; fall back to the file chooser it opens
       const inputs = await p.$$('input[type="file"]');
       let input = null;
@@ -349,10 +358,11 @@ export class WhatsAppWeb {
         const [chooser] = await Promise.all([p.waitForEvent("filechooser", { timeout: 10_000 }), p.getByText(/^Document$/).first().click()]);
         await chooser.setFiles(local);
       }
-      await p.waitForSelector(SEND_DOC, { timeout: 30_000 });
-      await p.waitForTimeout(600);
+      await p.waitForSelector(SEND_DOC, { state: "visible", timeout: 30_000 });
       await p.click(SEND_DOC);
-      await p.waitForTimeout(2500); // let the upload start before the page moves on
+      // sent once the preview closes (usually under a second) — then the page can move on
+      await p.waitForSelector(SEND_DOC, { state: "detached", timeout: 8000 }).catch(() => {});
+      await p.waitForTimeout(400);
     } finally { fs.rm(dir, { recursive: true, force: true }, () => {}); }
   }
 
