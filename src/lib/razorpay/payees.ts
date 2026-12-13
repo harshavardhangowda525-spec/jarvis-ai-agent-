@@ -55,7 +55,7 @@ export async function addPayee(userId: string, i: { name: string; upi?: string; 
   const b = await load(userId);
   if (findPayee(b.payees, i.name) && norm(findPayee(b.payees, i.name)!.name) === norm(i.name)) throw new RazorpayError(`${i.name} is already a payee.`);
   // a UPI id is checked first: it must exist (and you were told whose it is before saying yes)
-  if (i.upi && !(await upiName(i.upi))) throw new RazorpayError(`${i.upi} isn't a working UPI id — check it and try again.`);
+  if (i.upi && (await upiName(i.upi)).invalid) throw new RazorpayError(`Razorpay says ${i.upi} isn't a valid UPI id — check it and try again.`);
   const fa = await createFundAccount(i);
   const to = i.upi ? i.upi : `bank ****${(i.account ?? "").slice(-4)}`;
   b.payees.push({ name: i.name.trim(), fa: fa.id, to, at: new Date().toISOString() });

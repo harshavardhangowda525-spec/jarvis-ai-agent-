@@ -81,13 +81,21 @@ export async function listSettlements(count = 10) {
   return j.items.map((s) => ({ id: s.id, amount: rupees(s.amount), status: s.status, at: s.created_at * 1000, utr: s.utr ?? null }));
 }
 
-/** Whose UPI id is this? The name registered with the bank (null when the id doesn't exist). */
-export async function upiName(vpa: string): Promise<string | null> {
-  const r = await rz<{ success?: boolean; customer_name?: string }>("/payments/validate/vpa", { method: "POST", body: { vpa: vpa.trim() } }).catch((e) => {
-    if (e instanceof RazorpayError && e.status >= 400 && e.status < 500 && e.status !== 401) return { success: false, customer_name: undefined };
-    throw e;
-  });
-  return r.success ? (r.customer_name?.trim() || "(name not shared)") : null;
+/**
+ * Whose UPI id is this? { name } when the bank says; { invalid: true } ONLY when Razorpay clearly says the id is wrong;
+ * { unknown } when the lookup itself isn't available (Razorpay switches "VPA validation" on per account) — then the
+ * payee can still be added, you're just told the name couldn't be checked.
+ */
+export async function upiName(vpa: string): Promise<{ name?: string; invalid?: boolean; unknown?: string }> {
+  try {
+    const r = await rz<{ success?: boolean; customer_name?: string }>("/payments/validate/vpa", { method: "POST", body: { vpa: vpa.trim() } });
+    if (r.success === false) return { invalid: true };
+    return { name: r.customer_name?.trim() || "(name not shared)" };
+  } catch (e) {
+    const msg = (e as Error).message || "";
+    if (/invalid\s*(vpa|upi)|(vpa|upi)\s*(id\s*)?(is\s*)?invalid|does not exist|not a valid/i.test(msg)) return { invalid: true };
+    return { unknown: msg.slice(0, 120) || "lookup unavailable" };
+  }
 }
 
 /** People already saved in your RazorpayX Contacts with their (active) UPI id / bank account. */

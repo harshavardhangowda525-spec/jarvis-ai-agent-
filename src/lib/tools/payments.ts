@@ -17,14 +17,15 @@ export const payeeAddTool: ToolDefinition<z.infer<typeof addSchema>> = {
     if (!i.upi && !(i.account && i.ifsc)) throw new ToolError("I need their UPI id, or bank account number and IFSC.");
     if (!i.confirmed) {
       // the name the bank has for that UPI id — told to the user BEFORE they say yes (a typo can't pay a stranger)
-      let registered: string | null | undefined;
+      let registered: string | undefined;
       if (i.upi) {
         const { upiName } = await import("@/lib/razorpay/client");
-        registered = await upiName(i.upi).catch(() => undefined);
-        if (registered === null) throw new ToolError(`${i.upi} isn't a working UPI id — check it with them.`);
+        const r = await upiName(i.upi).catch(() => ({ unknown: "lookup failed" } as { name?: string; invalid?: boolean; unknown?: string }));
+        if (r.invalid) throw new ToolError(`Razorpay says ${i.upi} isn't a valid UPI id — check it with them.`);
+        registered = r.name;
       }
       return { data: { check: { name: i.name, to: i.upi ?? `account ${i.account} · ${i.ifsc}`, ...(registered ? { registeredTo: registered } : {}) },
-        next: registered ? `Tell the user: "That UPI id belongs to ${registered}." If that isn't ${i.name}, don't add it. Add only after their yes (confirmed=true).` : "Read these back; add only after the user says yes (confirmed=true)." }, summary: registered ? `That UPI id belongs to ${registered}.` : "Payee details ready to confirm." };
+        next: registered ? `Tell the user: "That UPI id belongs to ${registered}." If that isn't ${i.name}, don't add it. Add only after their yes (confirmed=true).` : "Read these back (say the name couldn't be checked with the bank, so double-check the UPI id); add only after the user says yes (confirmed=true)." }, summary: registered ? `That UPI id belongs to ${registered}.` : "Payee details ready to confirm." };
     }
     const { addPayee } = await import("@/lib/razorpay/payees");
     try { const r = await addPayee(ctx.userId, i); return { data: r, summary: `${r.name} added as a payee (${r.to}).` }; }
