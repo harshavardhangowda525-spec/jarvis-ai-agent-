@@ -66,11 +66,24 @@ export const likelyForMe = (t) => {
 export const wakeText = (t) => {
   const s = String(t || "")
     // how speech-to-text tends to write "Jarvis" in an Indian accent / noisy room
-    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|jarbis|jarvies|jar\s?vis|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis");
+    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|jarbis|jarvies|jar\s?vis|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis")
+    // as the FIRST word only: what "Jarvis" gets misheard as in your logs ("Service, open up", "nervous open up")
+    .replace(/^\s*(service|nervous|charvis|garvis|harvis|jarbiz)\b/i, "Jarvis")
+    // "hey buddy / okay buddy …" at the start calls JARVIS too (how you usually start)
+    .replace(/^\s*((hey|hi|ok|okay|yo|oye)[\s,]+)?buddy\b/i, "Jarvis");
   const i = s.search(/\bJarvis\b/);
   // only when you call it: "Jarvis" near the start ("ok so Jarvis, …"), not mentioned mid-sentence
   if (i < 0 || s.slice(0, i).trim().split(/\s+/).filter(Boolean).length > 3) return null;
   return s.slice(i).trim();
+};
+/**
+ * Said WITHOUT "Jarvis" but clearly a command or question for it ("open Compass", "what's on my calendar",
+ * "I want to send…"). Only used when the voiceprint says it's YOU. Pure (tested).
+ */
+export const commandLike = (t) => {
+  const s = String(t || "").trim().toLowerCase().replace(/^(so|and|okay|ok|now|please|hey)[\s,]+/, "");
+  if (s.split(/\s+/).length < 2) return false;
+  return /^(open|close|play|pause|stop|skip|resume|send|call|message|reply|check|show|tell|read|find|search|get|give|add|set|remind|order|book|move|mark|create|make|prepare|draft|start|turn|switch|put|remove|delete|cancel|schedule|what|what's|whats|how|when|where|who|which|why|is there|are there|do i|did|can you|could you|will you|would you|i want|i wanted|i need|i'd like|let's|lets|go ahead)\b/.test(s);
 };
 /** "Thank you", "okay", "cool" — nothing to do, so JARVIS stays quiet. Pure (tested). */
 export const isSmallTalk = (t) => /^(thank(s| you)( (so|very) much| a lot)?|ok(ay)?|cool|great|nice|got it|alright|all right|fine|good|hmm+|uh+|um+|yeah|yes|no|bye|you)( (jarvis|boss|buddy))?[.!?, ]*$/i.test(String(t || "").trim());
@@ -569,6 +582,11 @@ export class CornerOrb {
         // waiting for a yes/no: only a yes or a no answers it (music / a video / the TV can't)
         if (this.pending || this.confirmOff > Date.now()) { if (yesNo(said) === null) { this.hear(said); return; } }
         else if (isSmallTalk(said) || !likelyForMe(said)) { if (this.env.ORB_AMBIENT !== "off") this.hear(said); return; }
+        this.expectUntil = 0; return this.heard(said, "");
+      }
+      // no "Jarvis" at all: still a command when the voiceprint says it's YOU and it sounds like one (ORB_NO_WAKE=off turns it off)
+      if (!wake && r.me === true && !this.asleep && this.env.ORB_NO_WAKE !== "off" && !this.pending && likelyForMe(said) && commandLike(said) && !isSmallTalk(said)) {
+        log.info(`[orb] heard you (no wake word needed — your voice): "${subtitle(said, 80)}"`);
         this.expectUntil = 0; return this.heard(said, "");
       }
       if (!wake) { if (!this.asleep && this.env.ORB_AMBIENT !== "off") this.hear(said); return; }

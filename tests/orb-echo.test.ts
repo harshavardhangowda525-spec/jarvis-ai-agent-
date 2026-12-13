@@ -13,3 +13,17 @@ describe("the orb ignores the laptop's own sound", () => {
     for (const t of ["just go ahead and send it", "play the next song", "turn the volume down", "what's on my calendar"]) expect(likelyForMe(t)).toBe(true);
   });
 });
+
+import { wakeText, commandLike } from "../operator/src/desktop/orb.mjs";
+describe("calling JARVIS", () => {
+  it("'buddy' and common mishearings of Jarvis wake it; 'buddy' mid-sentence doesn't", () => {
+    expect(wakeText("Hey buddy, open Compass")).toBe("Jarvis, open Compass");
+    expect(wakeText("Service, open up")).toBe("Jarvis, open up");
+    expect(wakeText("nervous open up")).toBe("Jarvis open up");
+    expect(wakeText("I was talking to my buddy yesterday")).toBeNull();
+  });
+  it("no wake word: only clear commands or questions (and only in your voice — checked in the orb)", () => {
+    for (const t of ["open Compass", "what is on my calendar today", "I want to send a message to mom", "play the next song"]) expect(commandLike(t)).toBe(true);
+    for (const t of ["para o mundo", "nice song", "yeah", "the weather was nice yesterday"]) expect(commandLike(t)).toBe(false);
+  });
+});

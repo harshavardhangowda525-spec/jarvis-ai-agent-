@@ -91,14 +91,17 @@ export function AppShell({
     };
     // only while the dashboard's OWN mic is on (JARVIS console, voice started, not muted). On the map, the calendar,
     // settings… or before you start the voice, nothing here listens — so the orb must keep listening.
-    const tick = () => send(document.visibilityState === "visible" && (window as unknown as { __jvMicOn?: boolean }).__jvMicOn === true ? "beat" : "away");
+    // …and only while you're actually IN the dashboard: another app in front → the orb takes over at once
+    const tick = () => send(document.visibilityState === "visible" && document.hasFocus() && (window as unknown as { __jvMicOn?: boolean }).__jvMicOn === true ? "beat" : "away");
     tick();
     const id = setInterval(tick, 5_000);
     const onVis = () => tick();
     const onHide = () => send("away");
+    window.addEventListener("blur", onVis);
+    window.addEventListener("focus", onVis);
     document.addEventListener("visibilitychange", onVis);
     window.addEventListener("pagehide", onHide);
-    return () => { clearInterval(id); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("pagehide", onHide); send("away"); };
+    return () => { clearInterval(id); window.removeEventListener("blur", onVis); window.removeEventListener("focus", onVis); document.removeEventListener("visibilitychange", onVis); window.removeEventListener("pagehide", onHide); send("away"); };
   }, []);
   useEffect(() => {
     const check = () => { void fetch("/api/robin/reminders", { method: "POST" }).catch(() => {}); };

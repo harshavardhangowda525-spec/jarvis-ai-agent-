@@ -258,6 +258,8 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
     // only what's said TO JARVIS: "Jarvis, …", or a follow-up right after it spoke / you tapped the mic —
     // never the room (people talking, a video, speech-to-text inventing "Gracias." from noise)
     onTranscript: (t) => {
+      // you're in another app → the orb is listening and answers; the dashboard stays quiet (no double replies)
+      if (!document.hasFocus() && !/^(0|off|false|no)$/i.test(process.env.NEXT_PUBLIC_ORB_TAKES_OVER ?? "")) { console.info(`[voice] the orb has it (dashboard not in focus): "${t.slice(0, 60)}"`); return; }
       const said = heardForJarvis(t, voiceActiveAtRef.current, Date.now(), { calledAt: voiceCalledAtRef.current, requireWake: /^(1|on|true|yes)$/i.test(process.env.NEXT_PUBLIC_JARVIS_WAKE_WORD ?? ""), musicPlaying: (window as unknown as { __jvMusic?: boolean }).__jvMusic === true });
       if (!said) {
         console.info(`[voice] ignored (not said to JARVIS): "${t.slice(0, 80)}"`);
