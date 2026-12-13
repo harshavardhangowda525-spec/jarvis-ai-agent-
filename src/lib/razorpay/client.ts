@@ -79,13 +79,23 @@ export async function listSettlements(count = 10) {
   return j.items.map((s) => ({ id: s.id, amount: rupees(s.amount), status: s.status, at: s.created_at * 1000, utr: s.utr ?? null }));
 }
 
+/** A RazorpayX payee: a contact + its fund account (UPI id, or bank account + IFSC). */
+export async function createFundAccount(i: { name: string; upi?: string; account?: string; ifsc?: string }) {
+  if (!i.upi && !(i.account && i.ifsc)) throw new RazorpayError("Give their UPI id, or bank account number + IFSC.");
+  const contact = await rz<{ id: string }>("/contacts", { method: "POST", body: { name: i.name.slice(0, 50), type: "vendor", reference_id: `jv_${Date.now()}` } });
+  const body = i.upi
+    ? { contact_id: contact.id, account_type: "vpa", vpa: { address: i.upi.trim() } }
+    : { contact_id: contact.id, account_type: "bank_account", bank_account: { name: i.name.slice(0, 50), ifsc: i.ifsc!.trim().toUpperCase(), account_number: i.account!.replace(/\s+/g, "") } };
+  return rz<{ id: string }>("/fund_accounts", { method: "POST", body });
+}
+
 /** RazorpayX payout to an existing fund account. Call ONLY after the user approved it. */
-export async function createPayout(i: { fundAccountId: string; amount: number; purpose?: string; narration?: string; reference: string }) {
+export async function createPayout(i: { fundAccountId: string; amount: number; purpose?: string; narration?: string; reference: string; mode?: "UPI" | "IMPS" }) {
   const c = razorpayConfig();
   if (!c.payoutAccount) throw new RazorpayError("Payouts need RazorpayX: add RAZORPAYX_ACCOUNT_NUMBER with npm run set-key, then approve again.", 503);
   const p = await rz<{ id: string; status: string; amount: number }>("/payouts", {
     method: "POST",
-    body: { account_number: c.payoutAccount, fund_account_id: i.fundAccountId, amount: paise(i.amount), currency: "INR", mode: "IMPS", purpose: i.purpose ?? "vendor bill", queue_if_low_balance: true, reference_id: i.reference.slice(0, 40), narration: (i.narration ?? "JARVIS payout").slice(0, 30) },
+    body: { account_number: c.payoutAccount, fund_account_id: i.fundAccountId, amount: paise(i.amount), currency: "INR", mode: i.mode ?? "IMPS", purpose: i.purpose ?? "vendor bill", queue_if_low_balance: true, reference_id: i.reference.slice(0, 40), narration: (i.narration ?? "JARVIS payout").slice(0, 30) },
   });
   return { id: p.id, status: p.status, amount: rupees(p.amount) };
 }
