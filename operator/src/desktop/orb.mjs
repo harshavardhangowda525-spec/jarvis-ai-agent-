@@ -130,7 +130,9 @@ export class CornerOrb {
   async replyTick() {
     const l = this.link();
     if (!l || this.inCall || this.replying) return;
-    const r = await this.go(l, "/api/desktop/replies", { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(110_000) });
+    // how long since you last touched the laptop → JARVIS knows you're away (busy notes to everyone after 5 minutes)
+    const idleNow = await (this.idleImpl ?? idleSeconds)().catch(() => 0);
+    const r = await this.go(l, `/api/desktop/replies?idle=${Math.round(idleNow)}`, { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(110_000) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j?.ok) return;
     const { pending = [], autoSent = [], summary = "" } = j.data ?? {};

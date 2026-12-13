@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { callerUser } from "@/lib/calls/device-auth";
 import { ok, handleError } from "@/lib/api";
-import { refreshDesk, answerDraft, markReported } from "@/lib/replies/service";
+import { refreshDesk, answerDraft, markReported, setPresence } from "@/lib/replies/service";
 import { awaySummary } from "@/lib/replies/rules";
 
 export const runtime = "nodejs";
@@ -12,6 +12,9 @@ export const maxDuration = 120;
 export async function GET(req: Request) {
   try {
     const user = await callerUser(req);
+    // the orb says how long since you last touched the laptop → "away" (busy notes go out by themselves)
+    const idle = Number(new URL(req.url).searchParams.get("idle"));
+    if (Number.isFinite(idle) && idle >= 0) await setPresence(user.id, idle).catch(() => {});
     const { pending, autoSent, failed } = await refreshDesk(user.id);
     const both = [...autoSent, ...failed];
     return ok({ pending: pending.slice(0, 5), autoSent: both.map((x) => ({ id: x.id, who: x.who, where: x.where, incoming: x.incoming, reply: x.status === "failed" ? `NOT SENT (${x.error ?? "failed"}): ${x.reply}` : x.reply })), summary: awaySummary(autoSent, failed) });

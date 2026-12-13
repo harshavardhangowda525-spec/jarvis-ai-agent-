@@ -33,3 +33,25 @@ describe("reply desk rules", () => {
     expect(b).toContain("Additional page (website): ₹500–₹1500");
   });
 });
+
+import { busyText, busyNow, isAlert } from "@/lib/replies/rules";
+describe("busy notes", () => {
+  it("default and custom text", () => {
+    expect(busyText()).toBe("Hi! Harshavardhan Gowda is a bit busy right now — he'll get back to you in about 10 minutes.");
+    expect(busyText("In a meeting, back soon")).toBe("In a meeting, back soon");
+  });
+  it("busy when you said so, or away 5+ minutes (fresh report)", () => {
+    const now = Date.parse("2026-12-13T10:00:00Z");
+    expect(busyNow({ busyManual: true }, now)).toBe(true);
+    expect(busyNow({ awaySince: "2026-12-13T09:54:00Z", presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(true);
+    expect(busyNow({ awaySince: "2026-12-13T09:58:00Z", presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(false);
+    expect(busyNow({ awaySince: "2026-12-13T09:00:00Z", presenceAt: "2026-12-13T09:30:00Z" }, now)).toBe(false); // laptop stopped reporting
+    expect(busyNow({ awaySince: null, presenceAt: "2026-12-13T09:59:30Z" }, now)).toBe(false);
+  });
+  it("never answers alerts", () => {
+    expect(isAlert("Bigbasket", "₹100 added")).toBe(true);
+    expect(isAlert("AD-HDFCBK", "Your OTP is 1234")).toBe(true);
+    expect(isAlert("Home Minister", "Hey, call me")).toBe(false);
+    expect(isAlert("Client Man 56758", "I'd like a website")).toBe(false);
+  });
+});

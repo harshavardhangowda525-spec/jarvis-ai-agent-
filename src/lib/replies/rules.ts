@@ -4,7 +4,13 @@ export type Draft = {
   status: "pending" | "sent" | "skipped" | "failed"; auto?: boolean; reported?: boolean;
   jobId?: string; confirmed?: boolean; error?: string;
 };
-export type Desk = { drafts: Draft[]; seen: string[]; portalSince: string };
+export type Desk = {
+  drafts: Draft[]; seen: string[]; portalSince: string;
+  /** "I'm busy" said by you (until you say you're back), or away from the laptop (reported by the orb) */
+  busyManual?: boolean; awaySince?: string | null; presenceAt?: string; busyText?: string;
+  /** last busy note per chat (one per chat every 2 hours, never a stream of them) */
+  busyNoted?: Record<string, number>;
+};
 
 /** One key per incoming message (the same unread message seen twice is handled once). */
 export function draftKey(kind: string, who: string, text: string): string {
@@ -58,4 +64,23 @@ export function awaySummary(sent: { who: string; reply: string }[], failed: { wh
   const names = [...new Set(sent.map((s) => s.who))];
   const list = names.length <= 3 ? names.join(", ").replace(/, ([^,]*)$/, " and $1") : `${names.slice(0, 3).join(", ")} and ${names.length - 3} more`;
   return `While you were away I replied to ${sent.length} message${sent.length === 1 ? "" : "s"} — ${list}.${fail}`;
+}
+
+/** The note that goes to everyone (clients and family) while you're busy — fixed text, so it goes in seconds. */
+export function busyText(custom?: string | null, minutes = 10): string {
+  return custom?.trim() || `Hi! Harshavardhan Gowda is a bit busy right now — he'll get back to you in about ${minutes} minutes.`;
+}
+
+/** Busy now? You said so, or the laptop has seen no keyboard/mouse for 5+ minutes (and reported it recently). */
+export function busyNow(d: Pick<Desk, "busyManual" | "awaySince" | "presenceAt">, now = Date.now()): boolean {
+  if (d.busyManual) return true;
+  const fresh = d.presenceAt && now - Date.parse(d.presenceAt) < 3 * 60_000;
+  return !!(fresh && d.awaySince && now - Date.parse(d.awaySince) >= 5 * 60_000);
+}
+
+/** Alerts, OTPs, banks, offers, delivery updates — never replied to, busy or not. */
+export function isAlert(chat: string, text: string): boolean {
+  const s = `${chat} ${text}`.toLowerCase();
+  return /\b(otp|one.?time password|verification code|credited|debited|a\/c|acct|transaction|upi|wallet|cashback|offer|sale|discount code|order (is|has been)|out for delivery|delivered|track your|unsubscribe|do not reply|no.?reply)\b/.test(s)
+    || /\b(bank|bigbasket|swiggy|zomato|domino|amazon|flipkart|paytm|phonepe|gpay|astrotalk|airtel|jio|vodafone|vi)\b/.test(chat.toLowerCase());
 }

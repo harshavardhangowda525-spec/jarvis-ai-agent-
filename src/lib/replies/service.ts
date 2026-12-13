@@ -5,7 +5,7 @@ import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
 import { whatsappStatus, queueWhatsAppChat } from "@/lib/whatsapp/web";
 import { portalConfigured, portalInbox, portalReply } from "@/lib/portal/service";
-import { draftKey, parsePlan, safeAck, type Draft, type Desk, type Plan } from "./rules";
+import { draftKey, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
 import { buildBrief } from "./company";
 import { portalPriceList } from "@/lib/portal/proposals";
 
@@ -19,10 +19,11 @@ const PROVIDER = "reply_desk";
 async function load(userId: string): Promise<Desk> {
   const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
   const m = (row?.metadata as Partial<Desk> | null) ?? {};
-  return { drafts: m.drafts ?? [], seen: m.seen ?? [], portalSince: m.portalSince ?? new Date(Date.now() - 30 * 60_000).toISOString() };
+  return { ...m, drafts: m.drafts ?? [], seen: m.seen ?? [], portalSince: m.portalSince ?? new Date(Date.now() - 30 * 60_000).toISOString() };
 }
 async function save(userId: string, d: Desk) {
-  const metadata = { drafts: d.drafts.slice(-60), seen: d.seen.slice(-400), portalSince: d.portalSince } as never;
+  const busyNoted = Object.fromEntries(Object.entries(d.busyNoted ?? {}).filter(([, t]) => Date.now() - t < 6 * 3600_000));
+  const metadata = JSON.parse(JSON.stringify({ ...d, drafts: d.drafts.slice(-60), seen: d.seen.slice(-400), busyNoted })) as never;
   await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
 }
 
@@ -94,6 +95,23 @@ async function refreshOnce(userId: string) {
     }
     d.portalSince = new Date().toISOString();
   }
+  // busy / away: everyone (clients AND family) gets the busy note at once — fixed text, no drafting, so it's seconds
+  const noted = new Set<string>();
+  if (fresh.length && busyNow(d)) {
+    d.busyNoted ??= {};
+    for (const f of fresh) {
+      if (isAlert(f.who, f.text)) continue;
+      const k = `${f.kind}:${f.target}`;
+      if (Date.now() - (d.busyNoted[k] ?? 0) < 2 * 3600_000) { noted.add(f.key); continue; }
+      const text = busyText(d.busyText);
+      try {
+        const jobId = await deliver(userId, f.kind, f.target, text);
+        d.busyNoted[k] = Date.now(); noted.add(f.key);
+        d.drafts.push({ id: `${f.key}:busy`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: text, at: new Date().toISOString(), status: "sent", auto: true, reported: false, jobId, confirmed: !jobId });
+      } catch (e) { console.warn(`[replies] couldn't send the busy note to ${f.who}:`, (e as Error).message); }
+    }
+    changed = true;
+  }
   let made = 0;
   if (fresh.length) {
     const [extra, prices] = await Promise.all([rules(userId), portalConfigured() ? portalPriceList().catch(() => []) : Promise.resolve([])]);
@@ -107,14 +125,14 @@ async function refreshOnce(userId: string) {
       const at = new Date().toISOString();
       // business: a safe acknowledgement goes out instantly; the full answer (if any) waits for your yes
       let acked = false;
-      if (p.kind === "business" && safeAck(p.ack)) {
+      if (p.kind === "business" && safeAck(p.ack) && !noted.has(f.key)) {
         try {
           const jobId = await deliver(userId, f.kind, f.target, p.ack!);
           d.drafts.push({ id: `${f.key}:ack`, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: p.ack!, at, status: "sent", auto: true, reported: false, jobId, confirmed: !jobId });
           acked = true;
         } catch (e) { console.warn(`[replies] couldn't send the instant reply to ${f.who}:`, (e as Error).message); }
       }
-      const full = p.reply && p.reply !== p.ack ? p.reply : acked ? null : p.ack;
+      const full = p.reply && p.reply !== p.ack ? p.reply : acked || noted.has(f.key) ? null : p.ack;
       if (full) d.drafts.push({ id: f.key, kind: f.kind, who: f.who, where: f.where, target: f.target, incoming: f.text.slice(0, 1000), reply: full, at, status: "pending" });
     }
   }
@@ -148,4 +166,25 @@ export async function answerDraft(userId: string, id: string, action: "send" | "
   const r = await portalReply(x.target, reply);
   x.status = "sent"; await save(userId, d);
   return { ok: true, note: `Replied to ${r.client} in the portal${r.notified ? " (they're notified)" : ""}.` };
+}
+
+/** The orb tells JARVIS whether you're at the laptop (written only when it changes, or every minute). */
+export async function setPresence(userId: string, idleSec: number) {
+  const d = await load(userId);
+  const away = idleSec >= 60;
+  const awaySince = away ? (d.awaySince ?? new Date(Date.now() - idleSec * 1000).toISOString()) : null;
+  const stale = !d.presenceAt || Date.now() - Date.parse(d.presenceAt) > 60_000;
+  if (awaySince === (d.awaySince ?? null) && !stale) return;
+  d.awaySince = awaySince; d.presenceAt = new Date().toISOString();
+  await save(userId, d);
+}
+
+/** "Jarvis, I'm busy" / "I'm back" / "set my busy message to …". */
+export async function setBusy(userId: string, o: { on?: boolean; text?: string | null }) {
+  const d = await load(userId);
+  if (o.on !== undefined) d.busyManual = o.on;
+  if (o.text !== undefined) d.busyText = o.text?.trim() || undefined;
+  if (o.on === false) d.busyNoted = {};
+  await save(userId, d);
+  return { busy: busyNow(d), manual: !!d.busyManual, text: busyText(d.busyText) };
 }
