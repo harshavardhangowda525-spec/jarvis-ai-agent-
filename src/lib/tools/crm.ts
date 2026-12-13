@@ -199,7 +199,15 @@ export const computerTaskTool: ToolDefinition<z.infer<typeof computerSchema>> = 
   activityLabel: "Working on your laptop",
   async execute(i, ctx) {
     const { queueTask, laptopOnline, DesktopError } = await import("@/lib/desktop/service");
-    if (!(await laptopOnline(ctx.userId))) throw new ToolError("JARVIS's helper on the laptop isn't online, so I can't work on the screen. Start JARVIS on the laptop (start-jarvis.cmd) and make sure it's connected (CRM → Google Maps finder → Connect this laptop).");
+    if (!(await laptopOnline(ctx.userId))) {
+      // laptop off → JARVIS's own cloud PC takes over (a browser in the cloud, 24/7), so the work still gets done
+      const { startCloudTask, cloudBrowserAvailable } = await import("@/lib/cloud/hyperbrowser");
+      if (cloudBrowserAvailable()) {
+        const t = await startCloudTask(`${i.goal}\n\nRules: never pay or buy, never enter passwords or one-time codes, never send messages or post anything; if a step needs that, stop and say so. Finish with a short plain-English summary of what you found or did.`).catch(() => null);
+        if (t) return { data: { cloudTaskId: t.id, liveUrl: t.liveUrl, status: t.status, note: "The laptop is off, so this runs on JARVIS's cloud PC (a browser in the cloud — web tasks only; desktop apps wait for the laptop). Tell the user it has started there; they can watch it live in the phone app (Computers → Cloud PC)." }, summary: "Laptop's off — working on the cloud PC instead." };
+      }
+      throw new ToolError("The laptop is off and JARVIS's cloud PC isn't set up (HYPERBROWSER_API_KEY), so I can't do screen work right now. Start JARVIS on the laptop, or add the cloud PC key.");
+    }
     try {
       const t = await queueTask(ctx.userId, i.goal);
       return { data: { taskId: t.id, note: "Started on your laptop — JARVIS picks it up within a few seconds and works on screen (Stop on the bar or Ctrl+Alt+Backspace stops it). If nothing happens, JARVIS isn't running on the laptop (start-jarvis.cmd) or the laptop isn't connected (CRM → Connect this laptop)." }, summary: "Working on your laptop." };
