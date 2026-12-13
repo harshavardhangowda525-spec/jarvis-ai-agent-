@@ -1,3 +1,4 @@
+import { loadWindowsUserEnv, CALL_ME_KEYS } from "@/lib/win-user-env";
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { getDb } from "@/lib/db";
@@ -136,6 +137,7 @@ export async function placeCall(userId: string, i: { kind: "me" | "alert" | "bus
   // placing an order (or a restaurant table call) → ONLY the ordering agent
   // every call to a business (orders, tables, enquiries) → ONLY your ordering agent, never Sarvam's default
   const ordering = i.kind === "business";
+  loadWindowsUserEnv(CALL_ME_KEYS);
   const app = ordering ? orderApp() : agentApp(i.kind);
   console.info(`[calls] Sarvam agent ${app.app_id} version ${app.app_version} (${i.kind})`);
   const cfg = callsConfigured(ordering);

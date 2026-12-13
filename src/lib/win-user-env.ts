@@ -19,3 +19,5 @@ export function loadWindowsUserEnv(names: string[], env: NodeJS.ProcessEnv = pro
   }
 }
 export const COMPASS_KEYS = ["INFINITY_CRM_URL", "INFINITY_CRM_TOKEN", "INFINITY_CRM_SERVICE_ID"];
+/** The Sarvam agent that calls YOU (alerts, Zepto arrival, renewals) — saved with setx works too. */
+export const CALL_ME_KEYS = ["SARVAM_ME_APP_ID", "SARVAM_ME_APP_VERSION"];
