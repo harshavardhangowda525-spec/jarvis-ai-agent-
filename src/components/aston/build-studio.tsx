@@ -110,7 +110,7 @@ function Project({ id }: { id: string }) {
   useEffect(() => {
     void load().then(() => jobsRef.current.refresh()); // a build that's waiting to start starts now
     const es = new EventSource(`/api/aston/projects/${id}/live`);
-    const reloadSoon = () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); reloadTimer.current = setTimeout(() => setPreviewKey((k) => k + 1), 700); };
+    const reloadSoon = () => { if (reloadTimer.current) clearTimeout(reloadTimer.current); reloadTimer.current = setTimeout(() => setPreviewKey((k) => k + 1), 4000); }; // one reload after a burst of files, not one per file (the animated preview is heavy)
     es.addEventListener("snapshot", (m) => {
       const s = JSON.parse((m as MessageEvent).data) as { state: { state: string; note?: string } | null; version: number; files: FileState[]; log: LogLine[] };
       if (s.files.length) { setFiles(new Map(s.files.map((f) => [f.path, f]))); setLiveVersion(s.version); }

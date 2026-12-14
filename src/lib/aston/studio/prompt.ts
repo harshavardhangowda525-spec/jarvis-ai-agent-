@@ -34,7 +34,7 @@ Reply with ONE JSON object only (no prose, no code fences):
   },
   "forms": [{ "id": "enquiry", "kind": "enquiry|contact|booking|newsletter|waitlist", "page": "contact.html", "fields": [{ "name": "full_name", "label": "Full name", "type": "text|email|tel|textarea|select|date|time|number|checkbox", "required": true, "options": ["only for select"] }], "success": "the message shown after a real successful submission" }],
   "features": ["each interactive feature that must work, e.g. 'Mobile menu opens and closes', 'Menu filter by category'"],
-  "assets": [{ "file": "assets/hero-portrait.svg", "description": "what ASTON will draw as SVG artwork" }],
+  "assets": [{ "file": "assets/hero.jpg", "description": "a detailed photo prompt: subject, setting, light, mood, colours that match the palette" }],
   "facts": { "phone": "", "email": "", "address": "", "hours": "", "instagram": "", "whatsapp": "" },
   "placeholders": ["content the client must still supply"],
   "assumptions": ["decisions you made that the brief didn't specify"],
@@ -47,7 +47,7 @@ Rules:
 - Choose the style that fits the brief. Never default to editorial luxury unless the brief asks for that kind of look or business.
 - Facts (phone, email, address, hours, prices, names, reviews, awards, numbers) come ONLY from the brief. Anything else goes in placeholders and is shown on the site as an obvious placeholder.
 - Forms only for what the brief needs (enquiry/booking/newsletter…); bookings have a date field (and a time field when times matter).
-- Assets: 2–6 SVG artworks ASTON will draw (no photos are available) — portraits as abstract/silhouette artwork, textures, patterns, illustrations. They are placeholders until the client supplies real images.
+- Assets: 3–5 PHOTOS (assets/<name>.jpg) — real-looking AI-generated photographs (the business's space, products, food, people at work, the city…). Each description is a detailed photo prompt (subject, setting, light, mood, palette). NEVER avatars, cartoon or 3D characters, silhouettes or drawn people. Decorative textures/patterns are CSS, not assets. Photos stand in until the client supplies real ones.
 - Payments, logins, maps, analytics need accounts/keys: describe them as integration boundaries in features/envVars, never as working.`;
 }
 
@@ -63,7 +63,7 @@ export function codeSystemPrompt(spec: ProjectSpec) {
 ${FILE_FORMAT}
 
 TECHNICAL RULES (the site is tested automatically in a real browser — follow them exactly):
-- Pages are flat files at the site root (index.html, story.html…). Shared CSS: css/styles.css. Shared JS: js/main.js. Artwork: assets/*.svg. Use RELATIVE links ("story.html", "css/styles.css") — never a leading "/".
+- Pages are flat files at the site root (index.html, story.html…). Shared CSS: css/styles.css. Shared JS: js/main.js. Images: the photos/artwork listed in the plan (assets/*.jpg photos, assets/*.svg abstract art) — use them as <img> with object-fit:cover, loading="lazy" below the fold, width/height set. Use RELATIVE links ("story.html", "css/styles.css") — never a leading "/".
 - No external JavaScript, frameworks or CDNs (they are blocked). Google Fonts via <link> to fonts.googleapis.com is allowed. Images: the assets you draw, or https image URLs the brief supplied.
 - Every page: <!doctype html>, <html lang="en">, <meta charset>, <meta name="viewport" content="width=device-width, initial-scale=1">, <title>, <meta name="description">, the Google Fonts link, <link rel="stylesheet" href="css/styles.css">, a skip link (<a class="skip-link" href="#main">Skip to content</a>), <header> with the site navigation, <main id="main">, <footer>, and <script src="js/main.js" defer></script> before </body>. Exactly one <h1> per page; headings in order.
 - Navigation: <nav id="site-nav" aria-label="Main"> with links to EVERY page (aria-current="page" on the current one). Mobile toggle: <button class="nav-toggle" type="button" data-nav-toggle aria-controls="site-nav" aria-expanded="false">Menu</button>. js/main.js opens/closes it (aria-expanded true/false + a class on <body> or the nav), closes it on Escape and when a link is clicked. Below 768px the nav is hidden until opened; above, it's always visible and the toggle is hidden.
@@ -85,7 +85,7 @@ ${JSON.stringify(spec)}`;
 /** Step 1a of the code: the artwork (SVG), written alongside the design system. */
 export function assetsTask(spec: ProjectSpec) {
   return `Write ONLY the artwork now: ${spec.assets.map((a) => a.file).join(", ")}.
-Each is a real, finished SVG composition in the design's palette (viewBox set, width/height attributes, a <title> saying it's placeholder artwork to replace with the client's image). Portrait artwork = abstract figure/silhouette compositions with tonal depth (gradients/grain via SVG filters), not clip-art. Keep each under ~6 KB.
+Each is a real, finished ABSTRACT SVG composition in the design's palette (viewBox set, width/height attributes, a <title> saying it's placeholder artwork to replace with a photo): gradients, shapes, textures, grain via SVG filters. NEVER people, faces, figures, silhouettes, avatars or characters.
 Artwork briefs: ${JSON.stringify(spec.assets)}`;
 }
 

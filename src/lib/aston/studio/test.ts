@@ -26,9 +26,9 @@ export interface TestReport {
 }
 export class BrowserMissing extends Error {}
 
+// desktop + phone (tablet sits between them and rarely breaks on its own — a third full pass cost ~⅓ of the test time)
 const VIEWPORTS = [
   { id: "desktop", width: 1440, height: 900 },
-  { id: "tablet", width: 834, height: 1112 },
   { id: "mobile", width: 390, height: 844 },
 ] as const;
 
@@ -77,7 +77,13 @@ export async function launchBrowser(): Promise<{ browser: Browser; name: string 
   ];
   const errors: string[] = [];
   for (const t of tries) {
-    try { return { browser: await chromium.launch({ headless: true, ...t.opts }), name: t.name }; }
+    try {
+      const browser = await chromium.launch({ headless: true, ...t.opts, args: [...(t.opts?.args ?? []), "--disable-gpu", "--renderer-process-limit=2", "--disable-extensions", "--mute-audio"] });
+      // the test browser runs "below normal" so the laptop stays responsive (its page processes inherit it)
+      const pid = (browser as unknown as { process?: () => { pid?: number } | null }).process?.()?.pid;
+      if (pid) { try { const os = await import("node:os"); os.setPriority(pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed — fine */ } }
+      return { browser, name: t.name };
+    }
     catch (e) { errors.push(`${t.name}: ${String((e as Error).message).split("\n")[0]}`); }
   }
   throw new BrowserMissing(`ASTON couldn't open a browser to test the site. Install Microsoft Edge or Google Chrome${os.platform() === "win32" ? " (Edge is normally already on Windows)" : ""}, or set ASTON_BROWSER to a Chromium-based browser's path. (${errors.slice(0, 3).join(" · ")})`);
@@ -129,7 +135,7 @@ export async function testSite(project: AstonProject, n: number, spec: ProjectSp
         await page.evaluate(() => document.fonts?.ready).catch(() => {});
         // scroll through like a visitor: scroll reveals and lazy images happen, then back to the top
         await scrollThrough(page);
-        if (vp.id !== "tablet") {
+        {
           const stuck = await page.evaluate(() => [...document.querySelectorAll("main [data-reveal], main h1, main h2, main p, main img")].filter((e) => {
             const s = getComputedStyle(e); return e.getBoundingClientRect().height > 0 && (Number(s.opacity) < 0.95 || s.visibility === "hidden");
           }).slice(0, 4).map((e) => (e.textContent ?? "").trim().slice(0, 40) || e.tagName.toLowerCase()));
@@ -175,7 +181,7 @@ export async function testSite(project: AstonProject, n: number, spec: ProjectSp
           return { by: document.documentElement.scrollWidth - w, wide };
         });
         add({ id: "overflow", ...where, status: overflow ? "fail" : "pass", detail: overflow ? `${file} at ${vp.width}px scrolls sideways by ${overflow.by}px (too wide: ${overflow.wide.join(", ") || "unknown"}).` : `${file} fits ${vp.width}px.` });
-        if (vp.id !== "tablet") {
+        {
           const shot = path.join(shots, `${file.replace(/\.html$/, "")}-${vp.id}.png`);
           await page.screenshot({ path: shot, fullPage: true, timeout: 30_000 }).then(() => screenshots.push({ page: file, viewport: vp.id, file: path.relative(versionDir(project, n), shot).split(path.sep).join("/") })).catch(() => {});
         }

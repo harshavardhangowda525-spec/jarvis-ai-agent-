@@ -19,6 +19,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
+import { lowPriority } from "./priority.mjs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -332,6 +333,7 @@ async function selfCheck() {
   if (!chk.ok) die(`${chk.text}\n  Open a terminal, run \`claude\`, sign in with your Claude account (/login), then try again.`);
   say(`  ✓ Claude answered: "${chk.text}"`);
 
+  lowPriority();
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(PORT, "127.0.0.1", resolve); })
     .catch((e) => die(e.code === "EADDRINUSE" ? `Port ${PORT} is busy — is another "npm run claude" already running?` : e.message));
 

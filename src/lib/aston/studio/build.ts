@@ -1,5 +1,5 @@
 import "server-only";
-import { promises as fs } from "node:fs";
+import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
 import type { AgentJob, AstonProject, Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db";
@@ -12,8 +12,9 @@ import { FileStreamParser, safeSitePath } from "./files";
 import { emit } from "./live";
 import { assetsTask, changeCodeTask, changePlanTask, codeSystemPrompt, fixTask, foundationTask, pageTask, planSystemPrompt } from "./prompt";
 import { plannedFiles, projectSpecSchema, type ProjectSpec, type StudioState } from "./spec";
-import { createProject, newVersion, previewPath, readSite, setState, setTasks, versionDir, writeMetadata, writeSiteFile, type Task } from "./store";
+import { createProject, newVersion, previewPath, readSite, setState, setTasks, siteDir, versionDir, writeMetadata, writeSiteFile, type Task } from "./store";
 import { BrowserMissing, failures, testSite, type TestReport } from "./test";
+import { isPhoto, makePhotos } from "./photos";
 import { suggestStyle } from "./styles";
 import { websiteBrief } from "../website-brief";
 
@@ -29,7 +30,7 @@ import { websiteBrief } from "../website-brief";
 export type StudioPayload = { mode: "studio"; action: "create" | "change" | "test" | "fix"; projectId?: string; change?: string; name?: string; client?: string };
 export type Stream = (system: string, user: string, onDelta: (t: string) => void, signal?: AbortSignal, onThinking?: () => void) => Promise<string>;
 
-const MAX_FIX_ROUNDS = 2;
+const MAX_FIX_ROUNDS = 1; // one fix round, then it's yours to review (each round = a full AI rewrite + a full browser test)
 
 /** A working name from the brief until the plan names it properly. */
 export const projectName = (brief: string) => brief.replace(/^(?:(?:hey |ok )?jarvis[,!.\s]+)?(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:i (?:want|need|would like)\s+)?(?:to\s+)?(?:build|create|make|design|develop)?\s*(?:me\s+)?(?:an?\s+|the\s+)?/i, "").replace(/\s+/g, " ").trim().slice(0, 60) || "New website";
@@ -104,7 +105,8 @@ async function limit<T>(n: number, items: T[], fn: (x: T) => Promise<void>) {
 /** Static checks before the browser: every planned file exists; every page is a whole document. */
 async function staticCheck(project: AstonProject, n: number, spec: ProjectSpec) {
   const site = await readSite(project, n);
-  const missing = plannedFiles(spec).filter((f) => !site.has(f));
+  // photos are binary (readSite holds text) — check those on disk
+  const missing = plannedFiles(spec).filter((f) => (isPhoto(f) ? !existsSync(path.join(siteDir(project, n), f)) : !site.has(f)));
   const broken = spec.pages.map((p) => p.file).filter((f) => site.has(f) && !/<\/html>\s*$/i.test(site.get(f)!.trim()));
   return { missing, broken, site };
 }
@@ -165,10 +167,18 @@ export async function runStudio(userId: string, payload: StudioPayload, o: { bri
     await state("designing", "Creating the design system and artwork");
     await task("design", "Design system (CSS), behaviour (JS) and artwork", "todo");
     // design system and artwork side by side (two shorter answers)
-    await Promise.all([
+    // real AI photos (Codex, on your plan) while the design system is written; photos that can't be made become abstract artwork
+    const [, withPhotos] = await Promise.all([
       streamFiles({ stream: o.stream, system, user: foundationTask(spec), project, version: n, signal: o.signal, log }),
-      spec.assets.length ? streamFiles({ stream: o.stream, system, user: assetsTask(spec), project, version: n, signal: o.signal, log }) : Promise.resolve([]),
+      makePhotos(siteDir(project, n), spec, { log }),
     ]);
+    if (withPhotos !== spec) {
+      spec = withPhotos;
+      project = await db().astonProject.update({ where: { id: project.id }, data: { spec: spec as unknown as Prisma.InputJsonValue } });
+      await fs.writeFile(path.join(versionDir(project, n), "plan.json"), JSON.stringify(spec, null, 1));
+    }
+    const art = spec.assets.filter((a) => !isPhoto(a.file));
+    if (art.length) await streamFiles({ stream: o.stream, system, user: assetsTask({ ...spec, assets: art }), project, version: n, signal: o.signal, log });
     await task("design", "Design system (CSS), behaviour (JS) and artwork", "done");
 
     // ── CODING (pages) ─────────────────────────────────────────────────────
@@ -227,7 +237,12 @@ export async function runStudio(userId: string, payload: StudioPayload, o: { bri
     const system = codeSystemPrompt(spec);
     const pages = redo.filter((f) => f.endsWith(".html"));
     const other = redo.filter((f) => !f.endsWith(".html"));
-    const art = other.filter((f) => f.startsWith("assets/"));
+    const art = other.filter((f) => f.startsWith("assets/") && !isPhoto(f));
+    const lostPhotos = other.filter(isPhoto);
+    if (lostPhotos.length) {
+      spec = await makePhotos(siteDir(project, n), { ...spec, assets: spec.assets.filter((a) => lostPhotos.includes(a.file)) }, { log }).then((p) => ({ ...spec, assets: spec.assets.map((a) => p.assets.find((x) => x.file.replace(/\.\w+$/, "") === a.file.replace(/\.\w+$/, "")) ?? a) }));
+      art.push(...spec.assets.filter((a) => lostPhotos.some((f) => f.replace(/\.\w+$/, "") === a.file.replace(/\.\w+$/, "")) && !isPhoto(a.file)).map((a) => a.file));
+    }
     const base = other.filter((f) => !f.startsWith("assets/"));
     if (base.length) await streamFiles({ stream: o.stream, system, user: `${foundationTask(spec)}\n\nOnly these files are missing — write just them: ${base.join(", ")}`, project, version: n, signal: o.signal, log });
     if (art.length) await streamFiles({ stream: o.stream, system, user: assetsTask({ ...spec, assets: spec.assets.filter((a) => art.includes(a.file)) }), project, version: n, signal: o.signal, log });

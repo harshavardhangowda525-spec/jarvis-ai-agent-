@@ -37,7 +37,7 @@ export function StudioMini({ projectId, wide }: { projectId: string; wide: boole
       else if (e.type === "state") { setState(e.note ? `${e.state} — ${e.note}` : e.state); if (["review", "failed", "deployed"].includes(e.state)) void load(); }
       else if (e.type === "version" || e.type === "tests") void load();
     });
-    const iv = setInterval(() => { if (buf.current) setFile({ ...buf.current }); }, 150);
+    const iv = setInterval(() => { if (buf.current && !document.hidden) setFile({ ...buf.current }); }, 600); // a few redraws a second is plenty
     return () => { stop = true; es.close(); clearInterval(iv); };
   }, [projectId]);
 

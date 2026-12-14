@@ -84,12 +84,66 @@ async function think(body, signal) {
   finally { release(); }
 }
 
+/**
+ * A real photo for ASTON's websites, made by Codex's own image generation on your ChatGPT plan:
+ * one `codex exec` in a fresh folder (it may write there), then the newest image it saved — in that
+ * folder or Codex's generated_images store. Null when this Codex can't make images.
+ */
+export const IMAGE_EXT = /\.(png|jpe?g|webp)$/i;
+export function imagePrompt(prompt, aspect = "landscape") {
+  const shape = aspect === "portrait" ? "portrait (3:4)" : aspect === "square" ? "square (1:1)" : "landscape (16:9)";
+  return `Generate ONE image with your built-in image generation tool, then save it in the current folder as image.png. Do nothing else.\n` +
+    `The image: a real-looking professional photograph, ${shape}, natural light, high detail. ${String(prompt).slice(0, 900)}\n` +
+    `Rules: photorealistic only — no illustration, no cartoon, no 3D render, no avatar, no text or logos in the image.\n` +
+    `If you have no image generation tool, reply exactly NO_IMAGE_TOOL.`;
+}
+export function newestImage(dirs, since, fsImpl = fs) {
+  let best = null;
+  const walk = (d, depth) => {
+    let es = []; try { es = fsImpl.readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const e of es) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) { if (depth < 3) walk(p, depth + 1); continue; }
+      if (!IMAGE_EXT.test(e.name)) continue;
+      let st; try { st = fsImpl.statSync(p); } catch { continue; }
+      if (st.mtimeMs >= since && st.size > 2000 && (!best || st.mtimeMs > best.t)) best = { p, t: st.mtimeMs };
+    }
+  };
+  for (const d of dirs) walk(d, 0);
+  return best?.p ?? null;
+}
+async function makeImage(body) {
+  const dir = path.join(WORKDIR, `img-${crypto.randomBytes(6).toString("hex")}`);
+  fs.mkdirSync(dir, { recursive: true });
+  const since = Date.now() - 1000;
+  await slot(true);
+  try {
+    await new Promise((resolve) => {
+      const args = ["exec", ...(/^[\w.-]{2,60}$/.test(MODEL) ? ["-m", MODEL] : []), "--skip-git-repo-check", "-s", "workspace-write", "--color", "never", "-"];
+      const child = spawn("codex", args, { cwd: dir, windowsHide: true, shell: process.platform === "win32", env: { ...process.env, NO_COLOR: "1" } });
+      const timer = setTimeout(() => child.kill(), Math.min(TIMEOUT_MS, 200_000));
+      child.stdout.on("data", () => {}); child.stderr.on("data", () => {});
+      child.on("error", () => { clearTimeout(timer); resolve(); });
+      child.on("close", () => { clearTimeout(timer); resolve(); });
+      child.stdin.end(imagePrompt(body?.prompt ?? "", body?.aspect));
+    });
+    const store = path.join(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"), "generated_images");
+    const file = newestImage([dir, store], since);
+    if (!file) return { ok: false, error: "This Codex didn't produce an image (no image tool on this plan/version)." };
+    const ext = path.extname(file).slice(1).toLowerCase().replace("jpg", "jpeg");
+    return { ok: true, mime: `image/${ext}`, base64: fs.readFileSync(file).toString("base64") };
+  } finally {
+    release();
+    fs.rm(dir, { recursive: true, force: true }, () => {});
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const KEY = read("CODEX_BRIDGE_KEY");
   if (!KEY) { console.error("✗ CODEX_BRIDGE_KEY missing (npm run local sets it)."); process.exit(1); }
   const ver = spawnSync("codex", ["--version"], { encoding: "utf8", windowsHide: true, shell: process.platform === "win32" });
   if (ver.status !== 0) { console.error("✗ Codex CLI isn't installed. Install it with:  npm install -g @openai/codex   then run  codex login  (sign in with ChatGPT)."); process.exit(1); }
   fs.mkdirSync(WORKDIR, { recursive: true });
-  serveBridge({ key: KEY, kind: "codex", label: "Codex", model: MODEL || "codex", think, busy: () => running })
+  serveBridge({ key: KEY, kind: "codex", label: "Codex", model: MODEL || "codex", think, busy: () => running, extra: (p, b) => (p === "/v1/images" ? makeImage(b) : null) })
     .listen(PORT, "127.0.0.1", () => console.log(`  Codex bridge ready at http://127.0.0.1:${PORT} (${ver.stdout.trim()}${MODEL ? `, model ${MODEL}` : ""})`));
 }

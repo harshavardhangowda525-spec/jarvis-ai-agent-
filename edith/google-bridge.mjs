@@ -12,6 +12,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
+import { lowPriority } from "./priority.mjs";
 import path from "node:path";
 import crypto from "node:crypto";
 import { spawn, spawnSync } from "node:child_process";
@@ -112,12 +113,19 @@ async function think(body, signal) {
 const readBody = (req) => new Promise((resolve, reject) => { const p = []; req.on("data", (c) => p.push(c)); req.on("end", () => resolve(Buffer.concat(p).toString("utf8"))); req.on("error", reject); });
 
 /** The local chat endpoint JARVIS talks to (same format as every brain). */
-export function serveBridge({ key: KEY, kind, label, model, think, busy }) {
+export function serveBridge({ key: KEY, kind, label, model, think, busy, extra = null }) {
+  lowPriority();
   const keyOk = (h) => { const a = Buffer.from(String(h || "").replace(/^Bearer\s+/i, "")), b = Buffer.from(KEY); return a.length === b.length && crypto.timingSafeEqual(a, b); };
   return http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://bridge");
     const json = (code, body) => { if (!res.headersSent) { res.writeHead(code, { "Content-Type": "application/json" }); res.end(JSON.stringify(body)); } else res.end(); };
     if (url.pathname === "/health") return json(200, { ok: true, kind, model: model || "default", busy: busy() });
+    // a bridge's own extra routes (Codex: /v1/images), behind the same key
+    if (extra && req.method === "POST" && url.pathname !== "/v1/chat/completions") {
+      if (!keyOk(req.headers.authorization)) return json(401, { error: { message: "Invalid bridge key" } });
+      let b; try { b = JSON.parse(await readBody(req)); } catch { return json(400, { error: { message: "Invalid JSON body" } }); }
+      try { const out = await extra(url.pathname, b); if (out) return json(200, out); } catch (e) { return json(e instanceof BridgeError ? e.status : 500, { error: { message: e.message } }); }
+    }
     if (url.pathname !== "/v1/chat/completions" || req.method !== "POST") return json(404, { error: { message: "Not found" } });
     if (!keyOk(req.headers.authorization)) return json(401, { error: { message: "Invalid bridge key" } });
     let body;
