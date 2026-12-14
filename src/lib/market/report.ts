@@ -166,5 +166,7 @@ export function marketKeyOk(symbol: string, key: string | null | undefined, secr
 /** The page's address, with today's key so a fresh Edge window opens it straight away. */
 export function marketPageUrl(symbol: string): string {
   const s = marketSymbol(symbol).symbol;
-  return `${env.appUrl}/market/${s}${env.authSecret.length >= 16 ? `?k=${marketKey(s, env.authSecret)}` : ""}`;
+  // on the laptop: the laptop's own JARVIS (fresh Zerodha data, works even if .env.local points APP_URL at the cloud)
+  const base = process.platform === "win32" ? `http://localhost:${process.env.PORT || 3000}` : env.appUrl;
+  return `${base}/market/${s}${env.authSecret.length >= 16 ? `?k=${marketKey(s, env.authSecret)}` : ""}`;
 }

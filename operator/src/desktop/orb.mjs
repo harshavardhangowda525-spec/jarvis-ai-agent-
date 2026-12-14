@@ -83,7 +83,7 @@ export const wakeText = (t) => {
 export const commandLike = (t) => {
   const s = String(t || "").trim().toLowerCase().replace(/^(so|and|okay|ok|now|please|hey)[\s,]+/, "");
   if (s.split(/\s+/).length < 2) return false;
-  return /^(open|close|play|pause|stop|skip|resume|send|call|message|reply|check|show|tell|read|find|search|get|give|add|set|remind|order|book|move|mark|create|make|prepare|draft|start|turn|switch|put|remove|delete|cancel|schedule|what|what's|whats|how|when|where|who|which|why|is there|are there|do i|did|can you|could you|will you|would you|i want|i wanted|i need|i'd like|let's|lets|go ahead)\b/.test(s);
+  return /^(open|close|play|pause|stop|skip|resume|send|call|message|reply|check|show|pull up|bring up|load up|launch|tell|read|find|search|get|give|add|set|analyse|analyze|remind|order|book|move|mark|create|make|prepare|draft|start|turn|switch|put|remove|delete|cancel|schedule|what|what's|whats|how|when|where|who|which|why|is there|are there|do i|did|can you|could you|will you|would you|i want|i wanted|i need|i'd like|let's|lets|go ahead)\b/.test(s);
 };
 /** "Thank you", "okay", "cool" — nothing to do, so JARVIS stays quiet. Pure (tested). */
 export const isSmallTalk = (t) => /^(thank(s| you)( (so|very) much| a lot)?|ok(ay)?|cool|great|nice|got it|alright|all right|fine|good|hmm+|uh+|um+|yeah|yes|no|bye|you)( (jarvis|boss|buddy))?[.!?, ]*$/i.test(String(t || "").trim());

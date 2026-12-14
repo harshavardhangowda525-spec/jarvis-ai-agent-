@@ -3,6 +3,8 @@ import { analyse, levels, marketShortcut, marketSymbol, pressure, reasons, spoke
 import { driverFrom, marketKey, marketKeyOk, parseFlows } from "@/lib/market/report";
 import { edgeArgs, edgeHere, safeWebUrl } from "@/lib/edge";
 import type { Candle } from "@/lib/mike/types";
+import { parseOpenApp } from "@/lib/local-apps";
+import { commandLike } from "../operator/src/desktop/orb.mjs";
 
 const day = 86_400_000;
 function bars(closes: number[], vol = 1000): Candle[] {
@@ -93,7 +95,8 @@ describe("market page — data + access", () => {
 describe("open in Edge", () => {
   it("only on the Windows laptop, and can be turned off", () => {
     expect(edgeHere({}, "win32")).toBe(true);
-    expect(edgeHere({ VERCEL: "1" }, "win32")).toBe(false);
+    expect(edgeHere({ VERCEL: "1" }, "win32")).toBe(true); // a pulled .env.local on the laptop
+    expect(edgeHere({ VERCEL: "1" }, "linux")).toBe(false);
     expect(edgeHere({ EDGE_OPEN: "off" }, "win32")).toBe(false);
     expect(edgeHere({}, "linux")).toBe(false);
   });
@@ -102,5 +105,13 @@ describe("open in Edge", () => {
     for (const u of ["javascript:alert(1)", "file:///c:/x", "https://x.com/\" & calc", "notaurl"]) expect(safeWebUrl(u)).toBeNull();
     expect(edgeArgs("https://a.b/", true)[0]).toBe("--app=https://a.b/");
     expect(edgeArgs("https://a.b/").at(-1)).toBe("https://a.b/");
+  });
+});
+
+describe("'pull up NiftyBees chart' reaches JARVIS", () => {
+  it("isn't taken for an app, and the orb hears it without 'Jarvis'", () => {
+    for (const t of ["pull up NiftyBees chart", "bring up the whole analysis"]) expect(parseOpenApp(t)).toBeNull();
+    expect(parseOpenApp("open spotify")).toEqual(["spotify"]);
+    expect(commandLike("pull up NiftyBees chart")).toBe(true);
   });
 });

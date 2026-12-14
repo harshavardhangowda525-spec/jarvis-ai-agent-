@@ -42,6 +42,8 @@ export function parseOpenApp(text: string): string[] | null {
     .filter(Boolean);
   if (!names.length || names.length > 4) return null;
   if (names.some((n) => n.length > 40 || JARVIS_THINGS.test(n.toLowerCase()) || /\b(search|for|about)\b/i.test(n))) return null;
+  // "pull up NiftyBees chart", "bring up the whole analysis" → JARVIS's own pages (the brain), not an app
+  if (names.some((n) => /\b(charts?|analysis|analyse|analyze|prediction|signal|holdings?|portfolio)\b/i.test(n))) return null;
   return names;
 }
 

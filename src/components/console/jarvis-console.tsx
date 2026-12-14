@@ -169,10 +169,16 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   browserRef.current = browser;
   // On the laptop every site opens at once in its own Edge window (the server spawns it); anywhere
   // else (phone, Vercel) — or if that fails — JARVIS's glass browser as before.
+  // Order: the laptop's server opens Edge → ULTRON opens Edge → a real browser tab → only if ALL are
+  // blocked, JARVIS's glass browser (so a link never just disappears).
   const showInJarvis = useCallback((site: SiteTarget) => {
     const inJarvis = () => setBrowser({ url: site.url, label: site.label, key: Date.now() });
+    const elsewhere = async () => {
+      if (ultronKnown() && (await openUrlOnPc(site.url, "edge").catch(() => false))) return;
+      if (!openTab(site.url)) inJarvis();
+    };
     fetch("/api/desktop/open-edge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: site.url }) })
-      .then((r) => r.json()).then((j) => { if (!j?.opened) inJarvis(); }).catch(inJarvis);
+      .then((r) => r.json()).then((j) => { if (!j?.opened) void elsewhere(); }).catch(() => void elsewhere());
   }, []);
   const fetchWeatherRef = useRef<(place?: string) => void>(() => {});
   const [input, setInput] = useState("");

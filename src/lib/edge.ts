@@ -5,11 +5,12 @@ import { spawn } from "node:child_process";
 
 /**
  * "open Amazon", "pull up NiftyBees chart" → its own Microsoft Edge window on the laptop, at once —
- * not JARVIS's in-app browser. Only when this server IS the laptop (Windows, not Vercel);
+ * not JARVIS's in-app browser. Only when this server IS the laptop (Windows);
  * elsewhere it returns false and the caller opens the link the old way. EDGE_OPEN=off turns it off.
  */
 export function edgeHere(env: Record<string, string | undefined> = process.env, platform: string = process.platform): boolean {
-  return platform === "win32" && !env.VERCEL && !/^(0|off|false|no)$/i.test(String(env.EDGE_OPEN ?? "").trim());
+  // Vercel never runs Windows, so Windows = the laptop — even when .env.local carries VERCEL=1 from `vercel env pull`
+  return platform === "win32" && !/^(0|off|false|no)$/i.test(String(env.EDGE_OPEN ?? "").trim());
 }
 
 export function safeWebUrl(url: unknown): string | null {
