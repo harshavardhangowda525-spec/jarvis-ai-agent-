@@ -1,5 +1,7 @@
 import "server-only";
+import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { VOICE_DIR } from "./local-tts";
@@ -109,4 +111,28 @@ function silentWav(sec: number): Buffer {
   b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
   b.write("data", 36); b.writeUInt32LE(n * 2, 40);
   return b;
+}
+
+/**
+ * The laptop's Whisper missing (its one-time install failed)? Install it now, in the background, once per
+ * start — so speech-to-text becomes free and unlimited without anyone running a setup. Windows laptop only.
+ */
+let installing: Promise<boolean> | null = null;
+export function ensureLocalStt(): Promise<boolean> {
+  if (localSttAvailable()) return Promise.resolve(true);
+  if (process.platform !== "win32" || process.env.VERCEL || process.env.JARVIS_STT === "off-local") return Promise.resolve(false);
+  installing ??= new Promise<boolean>((resolve) => {
+    try {
+      fs.mkdirSync(VOICE_DIR, { recursive: true });
+      const pkg = path.join(VOICE_DIR, "package.json");
+      const cur = fs.existsSync(pkg) ? JSON.parse(fs.readFileSync(pkg, "utf8")) : { name: "jarvis-voice", private: true, dependencies: {} };
+      cur.dependencies = { ...(cur.dependencies ?? {}), "@huggingface/transformers": cur.dependencies?.["@huggingface/transformers"] ?? "3.8.1" };
+      fs.writeFileSync(pkg, JSON.stringify(cur, null, 2));
+      console.warn("[stt] JARVIS's own speech recognition isn't installed — installing it now (one time, ~2 min)…");
+      const child = spawn("npm install --no-audit --no-fund --omit=dev", { cwd: VOICE_DIR, shell: true, stdio: "ignore", windowsHide: true });
+      child.on("close", (code) => { const ok = code === 0 && localSttAvailable(); console.warn(ok ? "[stt] installed — speech-to-text now runs on this laptop." : `[stt] install failed (npm exit ${code}).`); if (ok) warmLocalStt(); else installing = null; resolve(ok); });
+      child.on("error", () => { installing = null; resolve(false); });
+    } catch { installing = null; resolve(false); }
+  });
+  return installing;
 }

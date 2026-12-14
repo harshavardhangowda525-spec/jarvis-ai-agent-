@@ -3,15 +3,15 @@ import { callerUser } from "@/lib/calls/device-auth";
 import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { VoiceNotConfiguredError, VoiceProviderError } from "@/lib/voice/provider";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
-import { groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
-import { cleanWhisper, localSttAvailable, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
+import { groqResting, groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
+import { cleanWhisper, ensureLocalStt, localSttAvailable, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
 import { isMe, warmSpeaker } from "@/lib/voice/speaker";
 import { sarvamAvailable, sarvamTranscribe } from "@/lib/voice/sarvam";
 
 export const runtime = "nodejs";
 
 // load the on-laptop speech recognition as soon as JARVIS starts serving voice
-if (!process.env.VERCEL && process.env.NEXT_PHASE !== "phase-production-build") { warmLocalStt(); warmSpeaker(); }
+if (!process.env.VERCEL && process.env.NEXT_PHASE !== "phase-production-build") { warmLocalStt(); warmSpeaker(); void ensureLocalStt(); }
 export const maxDuration = 30;
 
 /** Speech-to-text: accepts a recorded audio blob, returns the transcript. */
@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
       }
     }
     if (!result && !provider.isConfigured() && !useGroq) return fail("JARVIS couldn't make out that recording on this laptop.", 502);
+    // the orb's clips while Groq is resting after a rate limit: nothing heard (quietly) instead of an error every few seconds
+    if (!result && orbLang && groqResting()) { void ensureLocalStt(); return ok({ text: "", language: null, resting: true }); }
     if (!result) try {
       result = useGroq ? await groq() : await provider.transcribe(file, file.type || "audio/webm");
     } catch (e) {

@@ -35,3 +35,13 @@ describe("Groq speech-to-text — language", () => {
     expect(langs).toEqual(["en", null]);
   });
 });
+
+describe("Groq speech-to-text — rests after a rate limit", () => {
+  it("remembers the 429 so the orb stops hammering it", async () => {
+    const mod = await import("@/lib/voice/groq-stt");
+    const st429 = (async () => new Response("{}", { status: 429, headers: { "retry-after": "30" } })) as unknown as typeof fetch;
+    await expect(mod.groqTranscribe(new Blob([new Uint8Array(4)]), st429)).rejects.toThrow(/limit/);
+    expect(mod.groqResting()).toBe(true);
+    expect(mod.groqResting(Date.now() + 31_000)).toBe(false);
+  });
+});
