@@ -41,3 +41,12 @@ describe("voiceprint maths", () => {
     expect(makePrint(me, { JARVIS_SPEAKER_MATCH: "0.7" }).threshold).toBe(0.7);
   });
 });
+
+describe("English-only Whisper (the default)", () => {
+  it("knows which models take no language option", async () => {
+    const { englishOnly } = await import("@/lib/voice/local-stt");
+    expect(englishOnly("Xenova/whisper-base.en")).toBe(true);
+    expect(englishOnly("Xenova/whisper-small.en")).toBe(true);
+    expect(englishOnly("onnx-community/whisper-base")).toBe(false);
+  });
+});

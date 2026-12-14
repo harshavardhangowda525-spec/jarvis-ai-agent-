@@ -594,7 +594,7 @@ if (await waitFor(`${local}/login`, 120)) {
   };
   // load JARVIS's American voice now, so the first spoken reply is quick
   fetch(`${local}/api/cron/voice-warm`, { headers: { Authorization: `Bearer ${cronSecret}` }, signal: AbortSignal.timeout(300_000) })
-    .then((r) => r.json()).then((j) => { if (j?.data?.warmed) say(`  [voice] JARVIS's American voice (Michael) is loaded — ${Math.round(j.data.ms / 100) / 10}s.`); })
+    .then((r) => r.json()).then((j) => { if (j?.data?.warmed) say(`  [voice] JARVIS's American voice (Michael) is loaded — ${Math.round(j.data.ms / 100) / 10}s.`); if (j?.data?.stt) say(`  [voice] JARVIS's own ears (${j.data.stt}) are loaded — free, unlimited speech-to-text on this laptop.`); })
     .catch(() => {});
   setTimeout(niosCheck, 60_000);
   setInterval(niosCheck, 15 * 60_000);

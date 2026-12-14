@@ -8,11 +8,18 @@ import { isNoise } from "./addressed";
 /**
  * Speech-to-text on this laptop, free and offline: Whisper (the same local AI engine JARVIS's own voice
  * runs on, installed in tools/voice by npm run local). The first use downloads the model (~80 MB).
- *   JARVIS_STT_MODEL = onnx-community/whisper-base (default) · onnx-community/whisper-small (better, slower)
- *   JARVIS_STT_LANG  = english (default) · hindi · kannada …
+ * Free and unlimited, all day — nothing leaves the laptop.
+ *   JARVIS_STT_MODEL = Xenova/whisper-base.en (default: English-only — more accurate for English and it
+ *                      can never drift into another language) · Xenova/whisper-small.en (better, slower)
+ *                      · onnx-community/whisper-base (multilingual, with JARVIS_STT_LANG)
+ *   JARVIS_STT_LANG  = english (default) · hindi · kannada … (multilingual models only)
  */
 const TRANSFORMERS = ["@huggingface", "transformers"].join("/");
-const MODEL = () => process.env.JARVIS_STT_MODEL?.trim() || "onnx-community/whisper-base";
+const FALLBACK_MODEL = "onnx-community/whisper-base";
+const MODEL = () => process.env.JARVIS_STT_MODEL?.trim() || "Xenova/whisper-base.en";
+/** English-only Whisper models take no language / task options (they throw if given). Pure (tested). */
+export const englishOnly = (m: string) => /\.en$/i.test(m);
+let loaded = "";
 
 export function localSttAvailable(): boolean {
   if (process.env.JARVIS_STT === "off-local") return false;
@@ -58,8 +65,12 @@ async function model(): Promise<Asr> {
     const req = createRequire(path.join(VOICE_DIR, "package.json"));
     const tf = (await import(/* webpackIgnore: true */ pathToFileURL(req.resolve(TRANSFORMERS)).href)) as { env: { cacheDir: string }; pipeline: (t: string, m: string, o: Record<string, unknown>) => Promise<Asr> };
     tf.env.cacheDir = path.join(VOICE_DIR, "hf-cache");
-    try { return await tf.pipeline("automatic-speech-recognition", MODEL(), { dtype: "q8", device: "cpu" }); }
-    catch { return tf.pipeline("automatic-speech-recognition", MODEL(), { dtype: "fp32", device: "cpu" }); }
+    // the chosen model (quantised, then full precision); if it can't be fetched, the multilingual one that worked before
+    for (const [m, dtype] of [[MODEL(), "q8"], [MODEL(), "fp32"], [FALLBACK_MODEL, "q8"]] as const) {
+      try { const p = await tf.pipeline("automatic-speech-recognition", m, { dtype, device: "cpu" }); loaded = m; return p; }
+      catch (e) { console.warn(`[stt] couldn't load ${m} (${dtype}):`, (e as Error).message); }
+    }
+    throw new Error("JARVIS's own speech recognition couldn't load.");
   })();
   try { return await asr; } catch (e) { asr = null; throw e; }
 }
@@ -72,15 +83,30 @@ export async function localTranscribe(audio: Blob): Promise<{ text: string; lang
   if (!pcm) throw new Error("not a WAV");
   const lang = process.env.JARVIS_STT_LANG?.trim() || "english";
   const run = queue.then(async () => {
-    const out = await (await model())(pcm, { language: lang, task: "transcribe", chunk_length_s: 30 });
+    const asr = await model();
+    const out = await asr(pcm, englishOnly(loaded) ? { chunk_length_s: 30 } : { language: lang, task: "transcribe", chunk_length_s: 30 });
     return cleanWhisper(Array.isArray(out) ? out.map((o) => o.text).join(" ") : out.text);
   });
   queue = run.catch(() => {});
-  return { text: await run, language: lang };
+  return { text: await run, language: englishOnly(loaded) ? "english" : lang };
 }
 
 /** Start loading (and on first run downloading) the model now, so the first "Jarvis" isn't slow. */
 export function warmLocalStt() {
   if (!localSttAvailable()) return;
-  void model().then(() => console.info(`[stt] speech recognition on this laptop is ready (${MODEL()})`)).catch((e) => console.warn("[stt] couldn't load speech recognition on this laptop:", (e as Error).message));
+  void model().then(() => console.info(`[stt] speech recognition on this laptop is ready (${loaded || MODEL()})`)).catch((e) => console.warn("[stt] couldn't load speech recognition on this laptop:", (e as Error).message));
+}
+
+/** Load the model and run it once (at JARVIS's start), returning which model is in use. */
+export async function loadLocalStt(): Promise<string | null> {
+  if (!localSttAvailable()) return null;
+  await localTranscribe(new Blob([new Uint8Array(silentWav(0.5))], { type: "audio/wav" })).catch(() => null);
+  return loaded || null;
+}
+function silentWav(sec: number): Buffer {
+  const n = Math.floor(16000 * sec), b = Buffer.alloc(44 + n * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVE", 8); b.write("fmt ", 12); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(16000, 24); b.writeUInt32LE(32000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34);
+  b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  return b;
 }

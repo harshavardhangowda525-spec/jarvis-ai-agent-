@@ -48,9 +48,15 @@ export async function POST(req: NextRequest) {
       : Promise.resolve(null);
     let result;
     // on this laptop, free and offline: Whisper (the orb's recordings are WAV; the browser's go below)
+    // (one retry before any paid / rate-limited service — the laptop's Whisper is free and unlimited)
     if (useLocal && !useSarvam) {
-      try { result = await localTranscribe(file); }
-      catch (e) { if ((e as Error).message !== "not a WAV") console.warn("[stt] local speech recognition failed, using the backup:", (e as Error).message); }
+      for (let attempt = 0; attempt < 2 && !result; attempt++) {
+        try { result = await localTranscribe(file); }
+        catch (e) {
+          if ((e as Error).message === "not a WAV") break;
+          console.warn(`[stt] local speech recognition failed${attempt ? ", using the backup" : ", retrying"}:`, (e as Error).message);
+        }
+      }
     }
     // Sarvam only when you chose it (JARVIS_STT=sarvam); the others are the backup
     if (useSarvam) {
