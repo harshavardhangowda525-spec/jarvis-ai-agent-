@@ -36,13 +36,16 @@ import { buildAstonSystemPrompt } from "@/lib/aston/prompt";
 import { buildFridaySystemPrompt } from "@/lib/friday/chat-prompt";
 import { findBlender } from "@/lib/friday/blender";
 import { todayPlanSummary } from "@/lib/plans/engine";
+import { openInEdge } from "@/lib/edge";
+import { marketShortcut, spokenReport } from "@/lib/market/analysis";
+import { marketPageUrl, marketReport } from "@/lib/market/report";
 
 export type AgentEvent =
   | { type: "activity"; label: string }
   | { type: "text"; delta: string }
   | { type: "tool"; name: string; status: "ok" | "error"; summary: string; popup?: Popup | null }
   | { type: "navigate"; path: string }
-  | { type: "open"; url: string; label: string }
+  | { type: "open"; url: string; label: string; opened?: "edge" }
   /** Open installed desktop apps on the user's computer (done by the browser via ULTRON). */
   | { type: "open_app"; names: string[] }
   /** An extra clickable link for the reply (not opened automatically). */
@@ -118,6 +121,24 @@ export async function* runAgent(
   const isRobin = input.agent === "robin";
   const isAston = input.agent === "aston";
   const isFriday = input.agent === "friday";
+
+  // "pull up NiftyBees chart / the whole analysis" → its page opens NOW (no brain round-trip), then the short read-out.
+  const market = !input.agent ? marketShortcut(input.message) : null;
+  if (market) {
+    yield { type: "activity", label: "Pulling up the market" };
+    const url = marketPageUrl(market);
+    const edge = openInEdge(url, { app: true });
+    yield { type: "open", url, label: `${market} analysis`, ...(edge ? { opened: "edge" as const } : {}) };
+    try {
+      const r = await marketReport(market);
+      yield { type: "tool", name: "market_page", status: "ok", summary: r.summary.slice(0, 300) };
+      yield { type: "done", text: spokenReport(r) };
+    } catch (e) {
+      yield { type: "tool", name: "market_page", status: "error", summary: String((e as Error).message).slice(0, 200) };
+      yield { type: "done", text: `I opened the ${market} page, but the live prices didn't load yet — ${String((e as Error).message).slice(0, 140)}` };
+    }
+    return;
+  }
 
   // "Remember that …" / "From now on …" is saved straight away, so it's kept
   // even if the model (especially a small local one) forgets to call the tool.
@@ -602,7 +623,9 @@ async function* runOneTool(
       yield { type: "pending_media", kind: pm.kind, projectId: pm.projectId, label: String(pm.label ?? "").slice(0, 80), ...(fb ? { fallback: fb } : {}) };
     }
     if (data && typeof data.openUrl === "string") {
-      yield { type: "open", url: data.openUrl, label: String(data.label ?? "link") };
+      // on the laptop: straight into its own Edge window (the console / orb then don't open it again)
+      const edge = openInEdge(data.openUrl, { app: data.edgeApp === true });
+      yield { type: "open", url: data.openUrl, label: String(data.label ?? "link"), ...(edge ? { opened: "edge" as const } : {}) };
     }
     if (tool.name === "quotation_prepare" && data?.print) yield { type: "quote", print: data.print };
     if (tool.name === "swiggy_order" && data) {

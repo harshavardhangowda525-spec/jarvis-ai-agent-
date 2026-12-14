@@ -246,7 +246,7 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
                 onOpenApp?.(ev.names);
                 break;
               case "open":
-                onOpen?.(ev.url);
+                if (!ev.opened) onOpen?.(ev.url); // "edge": the laptop already opened it in its own window
                 setMessages((m) =>
                   m.map((x) =>
                     x.id === assistantId

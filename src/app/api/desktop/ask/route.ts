@@ -53,7 +53,7 @@ export async function POST(req: Request) {
         // a page to show (calendar, map, studio, recall…): the orb opens it on the laptop
         if (ev.type === "navigate" && typeof ev.path === "string" && ev.path.startsWith("/dashboard")) navigate = ev.path;
         // a web page to open (search, YouTube, a link): the orb opens it on the laptop at once
-        if (ev.type === "open" && /^https?:\/\//.test(ev.url)) openUrl = ev.url;
+        if (ev.type === "open" && /^https?:\/\//.test(ev.url) && !ev.opened) openUrl = ev.url; // already in Edge → don't open twice
         if (ev.type === "error") error = ev.message;
         if (ev.type === "tool" && ev.status === "ok" && ev.summary) did.push(ev.summary.slice(0, 160));
         if (ev.type === "tool" && ev.status === "ok" && ev.popup) popup = ev.popup; // the last job's pop-up

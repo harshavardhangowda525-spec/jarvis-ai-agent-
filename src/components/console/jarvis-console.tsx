@@ -167,7 +167,13 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   const [browser, setBrowser] = useState<BrowserTarget | null>(null);
   const browserRef = useRef<BrowserTarget | null>(null);
   browserRef.current = browser;
-  const showInJarvis = useCallback((site: SiteTarget) => { setBrowser({ url: site.url, label: site.label, key: Date.now() }); }, []);
+  // On the laptop every site opens at once in its own Edge window (the server spawns it); anywhere
+  // else (phone, Vercel) — or if that fails — JARVIS's glass browser as before.
+  const showInJarvis = useCallback((site: SiteTarget) => {
+    const inJarvis = () => setBrowser({ url: site.url, label: site.label, key: Date.now() });
+    fetch("/api/desktop/open-edge", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: site.url }) })
+      .then((r) => r.json()).then((j) => { if (!j?.opened) inJarvis(); }).catch(inJarvis);
+  }, []);
   const fetchWeatherRef = useRef<(place?: string) => void>(() => {});
   const [input, setInput] = useState("");
   const [uploading, setUploading] = useState(false);

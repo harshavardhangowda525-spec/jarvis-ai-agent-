@@ -19,7 +19,7 @@ const schema = z.object({
 export const openLinkTool: ToolDefinition<z.infer<typeof schema>> = {
   name: "open_link",
   description:
-    "Open a website for the user (it opens inside JARVIS's browser window) — any site: Amazon, Flipkart, YouTube, Gmail, Maps, Netflix, Instagram, " +
+    "Open a website for the user — on the laptop it opens instantly in its own Microsoft Edge window — any site: Amazon, Flipkart, YouTube, Gmail, Maps, Netflix, Instagram, " +
     "GitHub, or any address like example.com. Give the site name (and optionally what to search for on it). " +
     "Use whenever the user says 'open …', 'go to …' or 'search <site> for …'. For reading/sending email or " +
     "managing calendar events use the gmail / google_calendar tools — this only opens the page. For apps installed on the " +

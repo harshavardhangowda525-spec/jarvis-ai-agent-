@@ -19,7 +19,8 @@ const r2 = (n: number) => Math.round(n * 100) / 100;
 export const niftyTradeTool: ToolDefinition<z.infer<typeof schema>> = {
   name: "chart_prediction",
   description:
-    "Pull up a live chart and analyse it in front of the user, with a trade PREDICTION (entry, stop loss, targets): 'analyse Nifty BeES 15 minute', 'what's your prediction on Nifty bees', 'give me entry, stop loss and target for Nifty'. " +
+    "A quick intraday trade PREDICTION on a timeframe (entry, stop loss, targets): 'analyse Nifty BeES 15 minute', 'entry, stop loss and target for Nifty on 5 minute'. " +
+    "For 'pull up NiftyBees chart' / 'the whole analysis' use market_page (the full animated page in its own window). " +
     "Opens the chart. Read back: direction, entry zone, stop loss, target 1 and 2, risk:reward, and the 2–3 main reasons — or that there's no clean setup and why. Always say it's a prediction to test, not financial advice. Never place orders.",
   schema,
   inputSchema: { type: "object", properties: { symbol: { type: "string" }, timeframe: { type: "string", enum: ["5m", "15m", "1h", "4h", "1d"] } } },
