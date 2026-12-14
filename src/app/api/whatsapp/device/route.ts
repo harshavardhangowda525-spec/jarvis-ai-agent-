@@ -23,7 +23,7 @@ export async function POST(req: Request) {
     if (body.replied?.length) await import("@/lib/replies/service").then((m) => m.youReplied(user.id, body.replied!.map((x) => x.chat))).catch((e) => console.warn("[replies] replied:", (e as Error).message));
     // a new message just came in → start drafting its reply right now (not when the orb next asks)
     const g = globalThis as unknown as { __deskTickAt?: number };
-    const due = Date.now() - (g.__deskTickAt ?? 0) > 10_000;
+    const due = Date.now() - (g.__deskTickAt ?? 0) > 30_000; // 30 s: each desk check reads the reply desk from the database
     if ((body.inbox?.length || due) && process.env.ORB_REPLIES !== "off") {
       g.__deskTickAt = Date.now();
       void import("@/lib/replies/service").then((m) => m.refreshDesk(user.id)).catch((e) => console.warn("[replies] drafting:", (e as Error).message));

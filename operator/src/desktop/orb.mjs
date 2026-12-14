@@ -140,7 +140,7 @@ export class CornerOrb {
     // what it hears goes into JARVIS's memory every 45 s; Google Meet calls open by themselves when it's time
     this.timers.push(setInterval(() => { void this.flushHeard().catch((e) => log.warn(`[orb] memory: ${e.message}`)); }, 45_000).unref?.() ?? 0);
     this.timers.push(setInterval(() => { void this.meetWatch().catch(() => {}); }, 60_000).unref?.() ?? 0);
-    this.timers.push(setInterval(() => { void this.presence().catch(() => {}); }, 4000).unref?.() ?? 0);
+    this.timers.push(setInterval(() => { void this.presence().catch(() => {}); }, 15_000).unref?.() ?? 0); // 15 s: each check is a database read
     // your daily schedule: JARVIS says each block a few minutes before it starts (ORB_SCHEDULE=off turns it off)
     // founder videos → Instagram at 5 PM: the laptop's JARVIS checks your content folder every minute (CONTENT_AUTOPOST=off stops it)
     if (this.env.CONTENT_AUTOPOST !== "off") this.timers.push(setInterval(() => { const l = this.link(); if (l) void this.fetch(`${l.url}/api/content/tick`, { method: "POST", headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(9 * 60_000) }).catch(() => {}); }, 60_000).unref?.() ?? 0);
@@ -148,8 +148,8 @@ export class CornerOrb {
     if (this.env.ORB_AUTOPILOT !== "off") this.timers.push(setInterval(() => { void this.opsTick().catch((e) => log.warn(`[orb] autopilot: ${e.message}`)); }, 5 * 60_000).unref?.() ?? 0);
     if (this.env.ORB_AUTOPILOT !== "off") setTimeout(() => { void this.opsTick().catch((e) => log.warn(`[orb] autopilot: ${e.message}`)); }, 45_000).unref?.();
     // reply desk: new WhatsApp / portal messages get a drafted reply; shown here when you're at the laptop (ORB_REPLIES=off stops it)
-    // every 5 s, so a new message comes up within seconds (each check is quick; drafting happens only for new ones)
-    if (this.env.ORB_REPLIES !== "off") this.timers.push(setInterval(() => { if (!this.replyChecking) { this.replyChecking = true; void this.replyTick().catch((e) => log.warn(`[orb] replies: ${e.message}`)).finally(() => { this.replyChecking = false; }); } }, 5_000).unref?.() ?? 0);
+    // every 15 s: a new message comes up within seconds, without reading the whole reply desk from the database 17,000× a day
+    if (this.env.ORB_REPLIES !== "off") this.timers.push(setInterval(() => { if (!this.replyChecking) { this.replyChecking = true; void this.replyTick().catch((e) => log.warn(`[orb] replies: ${e.message}`)).finally(() => { this.replyChecking = false; }); } }, 15_000).unref?.() ?? 0);
     if (this.env.ORB_SCHEDULE !== "off") this.timers.push(setInterval(() => { void this.scheduleTick().catch((e) => log.warn(`[orb] schedule: ${e.message}`)); }, 30_000).unref?.() ?? 0);
     log.info(this.asleep
       ? "[orb] JARVIS is listening quietly — say \"Jarvis, wake up\" to bring it up."

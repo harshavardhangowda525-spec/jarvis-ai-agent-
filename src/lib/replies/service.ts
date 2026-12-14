@@ -211,9 +211,14 @@ export async function answerDraft(userId: string, id: string, action: "send" | "
 }
 
 /** The orb tells JARVIS whether you're at the laptop (written only when it changes, or every minute). */
+// what was last written, so an unchanged "here / away" costs no database read (the orb reports it every check)
+const presenceSeen = new Map<string, { away: boolean; at: number }>();
 export async function setPresence(userId: string, idleSec: number) {
-  const d = await load(userId);
   const away = idleSec >= 60;
+  const last = presenceSeen.get(userId);
+  if (last && last.away === away && Date.now() - last.at < 60_000) return;
+  presenceSeen.set(userId, { away, at: Date.now() });
+  const d = await load(userId);
   const awaySince = away ? (d.awaySince ?? new Date(Date.now() - idleSec * 1000).toISOString()) : null;
   const stale = !d.presenceAt || Date.now() - Date.parse(d.presenceAt) > 60_000;
   if (awaySince === (d.awaySince ?? null) && !stale) return;

@@ -282,9 +282,15 @@ export interface Listing {
 }
 
 /** Whose laptop is this? (the operator's jmf_ key — also lets JARVIS's own calling window on that laptop act for you) */
+const finderCache = new Map<string, { userId: string; at: number }>();
 export async function finderUserId(token: string | null | undefined): Promise<string | null> {
   if (!token || !token.startsWith("jmf_")) return null;
-  const f = await db().mapsFinder.findUnique({ where: { tokenHash: hash(token) }, select: { userId: true } });
+  // the laptop sends its key with every request (many a minute): remembered 5 minutes instead of a database read each time
+  const key = hash(token);
+  const hit = finderCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60_000) return hit.userId;
+  const f = await db().mapsFinder.findUnique({ where: { tokenHash: key }, select: { userId: true } });
+  if (f?.userId) finderCache.set(key, { userId: f.userId, at: Date.now() }); else finderCache.delete(key);
   return f?.userId ?? null;
 }
 
