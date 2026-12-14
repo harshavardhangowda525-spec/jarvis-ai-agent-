@@ -38,7 +38,7 @@ import { findBlender } from "@/lib/friday/blender";
 import { todayPlanSummary } from "@/lib/plans/engine";
 import { openInEdge } from "@/lib/edge";
 import { marketShortcut, spokenReport } from "@/lib/market/analysis";
-import { marketPageUrl, marketReport } from "@/lib/market/report";
+import { marketPageUrl, marketReport, myPosition } from "@/lib/market/report";
 
 export type AgentEvent =
   | { type: "activity"; label: string }
@@ -130,9 +130,10 @@ export async function* runAgent(
     const edge = openInEdge(url, { app: true });
     yield { type: "open", url, label: `${market} analysis`, ...(edge ? { opened: "edge" as const } : {}) };
     try {
-      const r = await marketReport(market);
+      const r = await marketReport(market, fetch, { kiteUserId: input.userId });
+      const pos = await myPosition(input.userId, market, r);
       yield { type: "tool", name: "market_page", status: "ok", summary: r.summary.slice(0, 300) };
-      yield { type: "done", text: spokenReport(r) };
+      yield { type: "done", text: spokenReport(r) + (pos ? ` You hold ${pos.units} units at ₹${pos.avg} — ${pos.pnl >= 0 ? "up" : "down"} ₹${Math.abs(pos.pnl).toLocaleString("en-IN")}; at the stop you'd give back ₹${Math.abs(pos.atStop).toLocaleString("en-IN")}, at target you'd add ₹${pos.atTarget.toLocaleString("en-IN")}.` : "") };
     } catch (e) {
       yield { type: "tool", name: "market_page", status: "error", summary: String((e as Error).message).slice(0, 200) };
       yield { type: "done", text: `I opened the ${market} page, but the live prices didn't load yet — ${String((e as Error).message).slice(0, 140)}` };

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ToolDefinition } from "./types";
 import { ToolError } from "./types";
 import { marketSymbol } from "@/lib/market/analysis";
-import { marketPageUrl, marketReport } from "@/lib/market/report";
+import { marketPageUrl, marketReport, myPosition } from "@/lib/market/report";
 
 /**
  * "Pull up NiftyBees chart and give me the whole analysis" → the animated market page in its own
@@ -25,15 +25,15 @@ export const marketPageTool: ToolDefinition<z.infer<typeof schema>> = {
   inputSchema: { type: "object", properties: { symbol: { type: "string", description: "Default NIFTYBEES" } } },
   agentScope: "jarvis",
   activityLabel: "Pulling up the market",
-  async execute(i) {
+  async execute(i, ctx) {
     const s = marketSymbol(i.symbol);
     const url = marketPageUrl(s.symbol);
-    const r = await marketReport(s.symbol).catch((e) => { throw new ToolError(String((e as Error).message).slice(0, 200)); });
+    const r = await marketReport(s.symbol, fetch, { kiteUserId: ctx.userId }).catch((e) => { throw new ToolError(String((e as Error).message).slice(0, 200)); });
     return {
       data: {
         openUrl: url, label: `${s.symbol} analysis`, edgeApp: true,
         price: r.price, changePct: r.changePct, trend: r.trend.label,
-        signal: r.signal, reasons: r.reasons.map((x) => `${x.bold} ${x.text}`), flows: r.flows, note: "Analysis, not financial advice.",
+        signal: r.signal, yourPosition: await myPosition(ctx.userId, s.symbol, r), reasons: r.reasons.map((x) => `${x.bold} ${x.text}`), flows: r.flows, note: "Analysis, not financial advice.",
       },
       summary: r.summary,
     };

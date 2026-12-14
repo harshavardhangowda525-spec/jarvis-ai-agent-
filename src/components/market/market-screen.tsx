@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Driver, MarketReport } from "@/lib/market/analysis";
+import type { Driver, MarketReport as Report } from "@/lib/market/analysis";
+import type { MyPosition } from "@/lib/market/report";
+import { riskPlan } from "@/lib/market/trading";
+
+type MarketReport = Report & { position?: MyPosition | null };
 
 /**
  * The full-screen animated market page (NIFTYBEES by default). Every number is
@@ -69,6 +73,10 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
   }, [symbol, k]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const price = useRollUp(r?.price ?? 0);
+  // the risk calculator: your units (prefilled with what you hold) at today's price, JARVIS's stop and target
+  const [units, setUnits] = useState<string>(initial?.position?.units ? String(initial.position.units) : "100");
+  // entry defaults to JARVIS's buy zone (or today's price when it's already below it)
+  const [entry, setEntry] = useState<string>(initial ? String(Math.min(initial.price, initial.signal.buyBelow)) : "");
   // the chart fills its panel: the drawing's height follows the panel's shape
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [H, setH] = useState(390);
@@ -154,6 +162,9 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
           <div className="trendbox">
             <div className={`tb tb-${r.trend.label}`}>{r.trend.label.toUpperCase()}</div>
             <div className="muted small">{r.trend.line}</div>
+            {r.position && (
+              <div className={`mine ${r.position.pnl >= 0 ? "pos" : "neg"}`}>YOU HOLD {r.position.units.toLocaleString("en-IN")} @ ₹{fmt(r.position.avg)} · {r.position.pnl >= 0 ? "+" : "−"}₹{Math.abs(r.position.pnl).toLocaleString("en-IN")} ({pct(r.position.pnlPct)})</div>
+            )}
           </div>
           <div className="px">
             <div className="n">₹{fmt(price)}</div>
@@ -207,6 +218,27 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
               <div><small>STOP-LOSS</small><b style={{ color: "var(--r)" }}>{fmt(r.signal.stopLoss)}</b></div>
             </div>
             <p className="sline">{r.signal.line}</p>
+            {(() => {
+              const n = Math.max(0, Math.floor(Number(units) || 0));
+              const e = Number(entry) > 0 ? Number(entry) : Math.min(r.price, r.signal.buyBelow);
+              const p = riskPlan({ units: n, entry: e, stop: r.signal.stopLoss, target: r.signal.target });
+              const atMarket = e !== r.price ? riskPlan({ units: n, entry: r.price, stop: r.signal.stopLoss, target: r.signal.target }) : null;
+              return (
+                <div className="calc">
+                  <label>UNITS<input inputMode="numeric" value={units} onChange={(ev) => setUnits(ev.target.value.replace(/[^0-9]/g, "").slice(0, 7))} aria-label="Units to buy" /></label>
+                  <label>ENTRY ₹<input inputMode="decimal" value={entry} onChange={(ev) => setEntry(ev.target.value.replace(/[^0-9.]/g, "").slice(0, 9))} aria-label="Entry price" /></label>
+                  {p.verdict === "invalid" ? <span className="muted small">{p.line}</span> : (
+                    <div className="cv">
+                      <span>Cost <b>₹{Math.round(p.cost).toLocaleString("en-IN")}</b></span>
+                      <span>Risk <b className="dn">₹{Math.round(p.risk).toLocaleString("en-IN")}</b></span>
+                      <span>Reward <b className="up">₹{Math.round(p.reward).toLocaleString("en-IN")}</b></span>
+                      <span>R:R <b style={{ color: p.verdict === "good" ? "var(--g)" : p.verdict === "ok" ? "var(--a)" : "var(--r)" }}>{p.rr}:1</b></span>
+                      <span className="muted">{atMarket && atMarket.verdict !== "invalid" ? `at today's ₹${fmt(r.price)}: ${atMarket.rr}:1` : `win ${p.breakEvenWinRate}%+ of such trades to profit`}</span>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
           </section>
           <section className="glass why">
             <div className="lab"><span>{head}</span><em>JARVIS EXPLAINS</em></div>
@@ -288,7 +320,8 @@ const CSS = `
 .mk .dot{animation:mk-pulse 1.2s ease-in-out infinite}@keyframes mk-pulse{50%{r:9}}
 .mk .ring{animation:mk-ripple 1.8s ease-out infinite;transform-origin:center;transform-box:fill-box}@keyframes mk-ripple{from{transform:scale(1);opacity:.8}to{transform:scale(4);opacity:0}}
 .mk .side{display:flex;flex-direction:column;gap:14px;min-height:0}
-@media (max-height:800px){.mk .sline{display:none}.mk .sym{font-size:34px}.mk .px .n{font-size:42px}}
+@media (max-height:940px){.mk .sline{display:none}}
+@media (max-height:800px){.mk .sym{font-size:34px}.mk .px .n{font-size:42px}}
 .mk .sig{padding:14px 18px 12px;animation-delay:.35s}
 .mk .gauge{position:relative;width:min(180px,19vh);height:min(180px,19vh);margin:8px auto 2px}
 .mk .gauge .disc{position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 200deg,var(--r),var(--a) 35%,var(--g) 70%,transparent 70%);-webkit-mask:radial-gradient(circle,transparent 62%,#000 63%);mask:radial-gradient(circle,transparent 62%,#000 63%)}
@@ -305,6 +338,11 @@ const CSS = `
 .mk .lv div{border-radius:14px;padding:7px 10px;background:#ffffff08;border:1px solid #ffffff14;opacity:0;transform:translateY(12px);animation:mk-rise .6s forwards}
 .mk .lv div:nth-child(1){animation-delay:1.6s}.mk .lv div:nth-child(2){animation-delay:1.75s}.mk .lv div:nth-child(3){animation-delay:1.9s}
 .mk .lv small{font-family:Orbitron,sans-serif;font-size:9px;letter-spacing:.2em;color:#9fb6cc}.mk .lv b{display:block;font-family:Orbitron,sans-serif;font-size:clamp(16px,1.5vw,22px);margin-top:3px}
+.mk .mine{margin-top:6px;display:inline-block;font-size:12px;font-weight:700;letter-spacing:.06em;padding:4px 10px;border-radius:999px;border:1px solid}.mk .mine.pos{color:var(--g);border-color:#2bffb055;background:#2bffb010}.mk .mine.neg{color:var(--r);border-color:#ff4d6d55;background:#ff4d6d10}
+.mk .calc{display:flex;align-items:center;gap:12px;margin-top:8px;padding:8px 10px;border-radius:14px;background:#ffffff06;border:1px solid #ffffff12;opacity:0;animation:mk-fade .8s 2.4s forwards}
+.mk .calc label{font-family:Orbitron,sans-serif;font-size:9px;letter-spacing:.2em;color:#9fb6cc;display:flex;flex-direction:column;gap:3px}
+.mk .calc input{width:78px;background:#0b1224;border:1px solid #3df5ff55;border-radius:8px;color:#eaf6ff;font:700 15px "Space Grotesk",sans-serif;padding:4px 8px;outline:none}.mk .calc input:focus{border-color:var(--c);box-shadow:0 0 0 3px #3df5ff22}
+.mk .cv{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12.5px;color:#a9c6dd}.mk .cv b{color:#eaf6ff}
 .mk .sline{margin-top:8px;font-size:12.5px;line-height:1.4;color:#cfe3f5;opacity:0;animation:mk-fade .8s 2.2s forwards}
 .mk .why{padding:14px 18px;animation-delay:.5s;flex:1;min-height:0;overflow:hidden}
 .mk .tug{position:relative;height:14px;border-radius:10px;background:#ffffff0d;margin:10px 0 4px;overflow:hidden}

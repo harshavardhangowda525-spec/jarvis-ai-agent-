@@ -2,6 +2,7 @@ import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Candle } from "@/lib/mike/types";
 import { env } from "@/lib/env";
+import { kiteCandles, kiteHoldings, kiteQuote } from "@/lib/kite";
 import { analyse, marketSymbol, type Driver, type Flows, type MarketReport } from "./analysis";
 
 /**
@@ -99,27 +100,54 @@ async function nseFlows(f: FetchFn = fetch): Promise<Flows | null> {
 const cache = new Map<string, { at: number; r: MarketReport }>();
 
 /** The whole analysis for a symbol (cached 45 s, so the page and the voice answer share one fetch). */
-export async function marketReport(raw?: string | null, f: FetchFn = fetch): Promise<MarketReport> {
+export async function marketReport(raw?: string | null, f: FetchFn = fetch, o: { kiteUserId?: string | null } = {}): Promise<MarketReport> {
   const s = marketSymbol(raw);
-  const hit = cache.get(s.symbol);
-  if (hit && Date.now() - hit.at < 45_000) return hit.r;
-  const [daily, intra, flows, ...drv] = await Promise.all([
+  const ck = `${s.symbol}:${o.kiteUserId ? "kite" : "free"}`;
+  const hit = cache.get(ck);
+  if (hit && Date.now() - hit.at < (o.kiteUserId ? 15_000 : 45_000)) return hit.r;
+  const [daily, intra, flows, kite, ...drv] = await Promise.all([
     yahooChart(s.yahoo, "1d", "1y", f),
     yahooChart(s.yahoo, "15m", "5d", f),
     nseFlows(f),
+    o.kiteUserId && !s.yahoo.startsWith("^") ? kiteLive(o.kiteUserId, s.symbol) : Promise.resolve(null),
     ...DRIVERS.map((d) => yahooChart(d.yahoo, "1d", "1mo", f)),
   ]);
   if (!daily || daily.candles.length < 30) throw new Error(`Couldn't get live prices for ${s.symbol} right now (Yahoo Finance didn't answer).`);
   const drivers = DRIVERS.map((d, i) => driverFrom(d, drv[i] as Chart | null)).filter((d): d is Driver => !!d && d.id !== (s.yahoo === "^NSEI" ? "nifty" : ""));
+  // Zerodha (when connected): the real-time price and exchange-accurate 15-minute bars
+  const intraday = kite?.intraday.length ? kite.intraday : intra?.candles ?? [];
   const r = analyse({
-    symbol: s.symbol, name: s.name, daily: daily.candles, intraday: intra?.candles ?? [],
-    price: daily.price, prevClose: daily.candles.length >= 2 ? daily.candles[daily.candles.length - 2].c : daily.prevClose,
-    drivers, flows, asOf: (intra?.candles.at(-1)?.t ?? daily.candles.at(-1)!.t),
+    symbol: s.symbol, name: s.name, daily: daily.candles, intraday,
+    price: kite?.price ?? daily.price, prevClose: kite?.prevClose ?? (daily.candles.length >= 2 ? daily.candles[daily.candles.length - 2].c : daily.prevClose),
+    drivers, flows, asOf: kite ? Date.now() : (intra?.candles.at(-1)?.t ?? daily.candles.at(-1)!.t),
     freshness: daily.open ? "live" : "closed",
-    note: daily.open ? `${daily.exchange} · free feed, may lag up to 15 min` : `${daily.exchange} closed · last session's prices`,
+    note: kite ? (daily.open ? "Zerodha · real-time" : "Zerodha · market closed") : daily.open ? `${daily.exchange} · free feed, may lag up to 15 min` : `${daily.exchange} closed · last session's prices`,
   });
-  cache.set(s.symbol, { at: Date.now(), r });
+  cache.set(ck, { at: Date.now(), r });
   return r;
+}
+
+async function kiteLive(userId: string, symbol: string): Promise<{ price: number; prevClose: number | null; intraday: Candle[] } | null> {
+  try {
+    const q = await kiteQuote(userId, symbol);
+    if (!q || !(q.last_price > 0)) return null;
+    const intraday = await kiteCandles(userId, q.instrument_token, "15minute", 7).catch(() => [] as Candle[]);
+    return { price: q.last_price, prevClose: q.ohlc?.close && q.ohlc.close > 0 ? q.ohlc.close : null, intraday };
+  } catch { return null; } // Zerodha logged out → the free feed, silently
+}
+
+/** Your own stake in this symbol (Zerodha), for the page and the voice answer. */
+export interface MyPosition { units: number; avg: number; pnl: number; pnlPct: number; value: number; atStop: number; atTarget: number; rr: number | null }
+export async function myPosition(userId: string, symbol: string, r: MarketReport): Promise<MyPosition | null> {
+  try {
+    const hs = await kiteHoldings(userId);
+    const h = hs.find((x) => x.tradingsymbol === symbol);
+    const units = h ? (h.quantity || 0) + (h.t1_quantity || 0) : 0;
+    if (!h || units <= 0) return null;
+    const price = r.price, avg = h.average_price;
+    const atStop = Math.round((r.signal.stopLoss - price) * units), atTarget = Math.round((r.signal.target - price) * units);
+    return { units, avg: Math.round(avg * 100) / 100, pnl: Math.round((price - avg) * units), pnlPct: Math.round(((price - avg) / avg) * 10000) / 100, value: Math.round(price * units), atStop, atTarget, rr: atStop < 0 ? Math.round((atTarget / -atStop) * 100) / 100 : null };
+  } catch { return null; }
 }
 
 /** A read-only key for the page (market data only, valid today + tomorrow) so a fresh Edge window opens it without signing in. */

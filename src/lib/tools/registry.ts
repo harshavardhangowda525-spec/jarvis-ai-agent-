@@ -23,6 +23,7 @@ import { navigationTool } from "./navigation";
 import { instagramQueueTool } from "./instagram-queue";
 import { niftyTradeTool } from "./nifty";
 import { marketPageTool } from "./market-page";
+import { tradeCoachTool, tradeRiskTool, zerodhaTool } from "./trading-desk";
 import { quickOpenTool } from "./quick";
 import { scriptWriteTool, scriptOpenTool } from "./scripts";
 import { geoNearbyTool, geoFocusTool } from "./geo";
@@ -103,6 +104,9 @@ const ALL_TOOLS: ToolDefinition[] = [
   navigationTool as ToolDefinition,
   instagramQueueTool as ToolDefinition,
   marketPageTool as ToolDefinition,
+  zerodhaTool as ToolDefinition,
+  tradeRiskTool as ToolDefinition,
+  tradeCoachTool as ToolDefinition,
   niftyTradeTool as ToolDefinition,
   quickOpenTool as ToolDefinition,
   scriptWriteTool as ToolDefinition,

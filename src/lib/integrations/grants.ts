@@ -80,3 +80,7 @@ export async function access(userId:string,provider:Service,rejected?:string):Pr
   refreshes.set(id,promise);
   return promise;
 }
+
+/** Encrypt / decrypt a single secret (e.g. Zerodha's daily access token) with the same at-rest key. */
+export const sealSecret = (value: string, context: string) => seal(value, context);
+export const openSecret = (value: string, context: string) => open(value, context);

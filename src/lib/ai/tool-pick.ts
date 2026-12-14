@@ -6,6 +6,7 @@ const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", 
 const GROUPS: [RegExp, string[]][] = [
   [/\b(spotify|music|song|tracks?|playlists?|play|playing|pause|resume|skip|playback|volume)\b/i, ["spotify"]],
   [/\bzepto\b/i, ["zepto", "zepto_order"]],
+  [/\b(zerodha|kite|portfolio|holdings?|positions?|p ?& ?l|pnl|my (stocks|shares|trades?|investments?)|units?|risk|reward|r ?: ?r|stop ?loss|lacking|improve (my )?trad|review my trad|trading|trader)\b/i, ["zerodha", "trade_risk", "trade_coach", "market_page"]],
   [/\b(pay|payee|send money|transfer|payout)\b/i, ["pay", "payee_add"]],
   [/\b(leads? now|find (me )?(some )?leads|places key|get (me )?(some )?leads|test the (places|maps) key)\b/i, ["leads_now"]],
   [/\b(infinity|iwa|our (company|services?|prices?|pricing|packages?|policy|policies)|company|orbit|packages?|pricing|price list|rate card|how much (do|does|is|for)|charge for|mission|vision|founder|maintenance plan|payment terms|revisions?)\b/i, ["company_info"]],
