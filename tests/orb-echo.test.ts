@@ -27,3 +27,14 @@ describe("calling JARVIS", () => {
     for (const t of ["para o mundo", "nice song", "yeah", "the weather was nice yesterday"]) expect(commandLike(t)).toBe(false);
   });
 });
+
+describe("wake word — how 'hey buddy' / 'Jarvis' actually get transcribed", () => {
+  it("wakes on the mishearings from the logs, not on ordinary talk", async () => {
+    const { wakeText } = await import("../operator/src/desktop/orb.mjs");
+    expect(wakeText("Hey body, open Spotify")).toBe("Jarvis, open Spotify");
+    expect(wakeText("A buddy, open Spotify")).toBe("Jarvis, open Spotify");
+    expect(wakeText("Hey Bodhi open spotify")).toBe("Jarvis open spotify");
+    expect(wakeText("کہ جاربیس")).toBe("Jarvis");
+    for (const t of ["My body hurts", "somebody said hi", "Travis said hi"]) expect(wakeText(t)).toBeNull();
+  });
+});

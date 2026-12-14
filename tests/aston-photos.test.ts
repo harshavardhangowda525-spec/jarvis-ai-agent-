@@ -43,8 +43,8 @@ describe("ASTON photos (never avatars)", () => {
 describe("AI bridges run below normal priority", () => {
   it("lowers itself unless JARVIS_PRIORITY=normal", () => {
     const calls: number[] = [];
-    expect(lowPriority({}, ((_: number, p: number) => { calls.push(p); }) as never)).toBe(true);
+    expect(lowPriority({} as never, ((_: number, p: number) => { calls.push(p); }) as never)).toBe(true);
     expect(calls).toHaveLength(1);
-    expect(lowPriority({ JARVIS_PRIORITY: "normal" }, (() => { throw new Error("no"); }) as never)).toBe(false);
+    expect(lowPriority({ JARVIS_PRIORITY: "normal" } as never, (() => { throw new Error("no"); }) as never)).toBe(false);
   });
 });

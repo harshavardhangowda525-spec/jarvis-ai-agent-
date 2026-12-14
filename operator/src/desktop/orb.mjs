@@ -66,11 +66,12 @@ export const likelyForMe = (t) => {
 export const wakeText = (t) => {
   const s = String(t || "")
     // how speech-to-text tends to write "Jarvis" in an Indian accent / noisy room
-    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|jarbis|jarvies|jar\s?vis|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|జార్విస్/gi, "Jarvis")
+    .replace(/\b(jarvis|jarvish|jarvees|jarviss|jarvi|jarviz|jervis|jervice|javis|jaavis|jaarvis|jarwis|jarves|jarbis|jarvies|jar\s?vis|jarvis's)\b|जार्विस|जारविस|जर्विस|जार्वीस|ಜಾರ್ವಿಸ್|ಜಾರ್ವೀಸ್|ஜார்விஸ்|ஜார்விஸ|జార్విస్|جاربیس|جارویس|جاروس|جارفيس|جارفس/gi, "Jarvis")
     // as the FIRST word only: what "Jarvis" gets misheard as in your logs ("Service, open up", "nervous open up")
     .replace(/^\s*(service|nervous|charvis|garvis|harvis|jarbiz)\b/i, "Jarvis")
     // "hey buddy / okay buddy …" at the start calls JARVIS too (how you usually start)
-    .replace(/^\s*((hey|hi|ok|okay|yo|oye)[\s,]+)?buddy\b/i, "Jarvis");
+    // also how "hey buddy" gets misheard ("hey body", "a buddy", "hey bodhi", "hey baddie")
+    .replace(/^\s*((hey|hi|ok|okay|yo|oye|a|hay|he)[\s,]+)?(buddy|budy|baddy|baddie)\b|^\s*(hey|hi|hay)[\s,]+(body|bodhi|bodi|buddhi)\b/i, "Jarvis");
   const i = s.search(/\bJarvis\b/);
   // only when you call it: "Jarvis" near the start ("ok so Jarvis, …"), not mentioned mid-sentence
   if (i < 0 || s.slice(0, i).trim().split(/\s+/).filter(Boolean).length > 3) return null;

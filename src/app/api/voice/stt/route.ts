@@ -39,6 +39,10 @@ export async function POST(req: NextRequest) {
 
     // the orb asks "is this the owner's voice?" alongside the words (only once a voiceprint exists)
     const checkSpeaker = form.get("speaker") === "1" && !process.env.VERCEL;
+    // the laptop orb (it sends "speaker"): always English, so "Jarvis" / "hey buddy" come out in English letters.
+    // JARVIS_STT_LANG=auto lets Whisper guess again.
+    const orbLang = form.get("speaker") === "1" && !/^auto$/i.test(process.env.JARVIS_STT_LANG ?? "") ? "en" : undefined;
+    const groq = () => groqTranscribe(file, fetch, orbLang);
     const speakerP = checkSpeaker
       ? file.arrayBuffer().then((b) => { const pcm = wavToMono16k(Buffer.from(b)); return pcm ? isMe(pcm) : null; }).catch((e) => { console.warn("[voice] couldn't check whose voice it was:", (e as Error).message); return null; })
       : Promise.resolve(null);
@@ -58,15 +62,15 @@ export async function POST(req: NextRequest) {
     }
     if (!result && !provider.isConfigured() && !useGroq) return fail("JARVIS couldn't make out that recording on this laptop.", 502);
     if (!result) try {
-      result = useGroq ? await groqTranscribe(file) : await provider.transcribe(file, file.type || "audio/webm");
+      result = useGroq ? await groq() : await provider.transcribe(file, file.type || "audio/webm");
     } catch (e) {
       // the first speech-to-text failed (rate limit, quota, key, network) → the next one that's set up, so the
       // orb is never deaf: Groq ↔ ElevenLabs, then Sarvam as the last resort
       console.warn("[stt] first speech-to-text failed, using the backup:", (e as Error).message);
       const backups: (() => Promise<{ text: string; language?: string | null }>)[] = [];
       if (useGroq && provider.isConfigured()) backups.push(() => provider.transcribe(file, file.type || "audio/webm"));
-      if (!useGroq && groqSttAvailable()) backups.push(() => groqTranscribe(file));
-      if (useGroq) backups.push(async () => { await new Promise((r) => setTimeout(r, 700)); return groqTranscribe(file); });
+      if (!useGroq && groqSttAvailable()) backups.push(groq);
+      if (useGroq) backups.push(async () => { await new Promise((r) => setTimeout(r, 700)); return groq(); });
       if (sarvamAvailable() && !useSarvam) backups.push(() => sarvamTranscribe(file));
       let last: unknown = e;
       for (const b of backups) { try { result = await b(); if (result) break; } catch (x) { last = x; } }

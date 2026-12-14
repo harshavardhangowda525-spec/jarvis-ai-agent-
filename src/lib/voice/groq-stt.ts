@@ -10,9 +10,11 @@ export function groqSttAvailable(): boolean {
   return !!env.groqApiKey && !/^(your|x+|changeme)/i.test(env.groqApiKey);
 }
 
-export async function groqTranscribe(audio: Blob, fetchImpl: typeof fetch = fetch): Promise<{ text: string; language?: string }> {
+export async function groqTranscribe(audio: Blob, fetchImpl: typeof fetch = fetch, language?: string): Promise<{ text: string; language?: string }> {
   const form = new FormData();
   form.append("file", audio, "audio.webm");
+  // the orb: English only — auto-detect turned "Hey Jarvis" into Urdu script and other lines into Dutch / Tamil
+  if (language && /^[a-z]{2}$/.test(language)) form.append("language", language);
   form.append("model", process.env.GROQ_STT_MODEL || "whisper-large-v3-turbo");
   form.append("response_format", "verbose_json"); // includes the language it heard (English / Hindi / Kannada on calls)
   let res: Response;

@@ -25,3 +25,13 @@ describe("Groq speech-to-text fallback", () => {
     await expect(groqTranscribe(new Blob([]), st(429))).rejects.toThrow(/limit/);
   });
 });
+
+describe("Groq speech-to-text — language", () => {
+  it("sends a fixed language only when asked (the orb: English)", async () => {
+    const langs: unknown[] = [];
+    const fake = (async (_u: string, init: RequestInit) => { langs.push((init.body as FormData).get("language")); return new Response(JSON.stringify({ text: "hi" }), { status: 200 }); }) as unknown as typeof fetch;
+    await groqTranscribe(new Blob([new Uint8Array(4)]), fake, "en");
+    await groqTranscribe(new Blob([new Uint8Array(4)]), fake);
+    expect(langs).toEqual(["en", null]);
+  });
+});
