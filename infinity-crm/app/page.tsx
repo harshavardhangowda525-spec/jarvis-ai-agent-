@@ -138,6 +138,8 @@ export default function App() {
     [offline, O] = useState(false),
     [tab, F] = useState("All"),
     [tokenScopes, L] = useState(["leads:read"]);
+  const [mode, setMode] = useState<"login" | "request" | "reset">("login");
+  const [notice, setNotice] = useState("");
   const auth = useRef<any>(null),
     pending = useRef(false),
     seeded = useRef(false),
@@ -230,8 +232,27 @@ export default function App() {
       .then((c) => {
         if (stopped) return;
         C(c);
-        if (!c.local && c.url && c.key)
+        if (!c.local && c.url && c.key) {
+          const fragment = new URLSearchParams(location.hash.slice(1));
+          const recovery = fragment.get("type") === "recovery";
+          const failed = fragment.has("error") || fragment.has("error_code");
           auth.current = createClient(c.url, c.key);
+          if (recovery || failed) {
+            auth.current.auth.getSession().then(({data, error}: any) => {
+              if (stopped) return;
+              history.replaceState(null, "", location.pathname);
+              if (!failed && !error && data.session && fragment.has("access_token")
+                  && data.session.access_token === fragment.get("access_token")) {
+                setMode("reset");
+              } else {
+                E("This link is invalid or expired. Request a fresh reset email.");
+                setMode("request");
+              }
+              R(true);
+            });
+            return;
+          }
+        }
         sync(true);
       })
       .catch((e) => {
@@ -310,13 +331,35 @@ export default function App() {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
     E("");
+    setNotice("");
     B(true);
     try {
-      if (cfg.local) await api("login", { password: f.get("password") });
+      const email = String(f.get("email") || "").trim().toLowerCase();
+      const password = String(f.get("password") || "");
+      if (!cfg) throw Error("Unable to load sign-in settings. Reload this page.");
+      if (cfg.local) await api("login", { password });
       else {
-        const { error } = await auth.current.auth.signInWithPassword(
-          Object.fromEntries(f),
-        );
+        const client = auth.current.auth;
+        if (mode === "request") {
+          const {error} = await client.resetPasswordForEmail(email, {
+            redirectTo: location.origin + "/",
+          });
+          if (error) throw error;
+          setNotice("If this address has an account, check your inbox and spam folder for a reset link.");
+          return;
+        }
+        if (mode === "reset") {
+          if (password !== f.get("confirm")) throw Error("Passwords do not match.");
+          const {error} = await client.updateUser({password});
+          if (error) throw error;
+          await client.signOut({scope:"local"});
+          setMode("login");
+          setNotice("Password updated. Sign in with your new password.");
+          return;
+        }
+        const { error } = await client.signInWithPassword({email, password});
+        if (error?.code === "invalid_credentials")
+          throw Error("Email or password not recognized. Check the CRM email or use Forgot password.");
         if (error) throw error;
       }
       await sync();
@@ -354,26 +397,31 @@ export default function App() {
     return (
       <main className="login">
         <div className="sculpture" aria-hidden="true" />
-        <form className="card" onSubmit={login}>
+        <form className="card" onSubmit={login} key={mode}>
           <Brand />
-          <h2>Sign in to your workspace</h2>
-          <p>
-            Infinity Web & Apps ·{" "}
-            {cfg?.local ? "Local workspace" : "Private access"}
-          </p>
-          {!cfg?.local && (
-            <input name="email" type="email" placeholder="Email" required />
+          <h2>{mode === "reset" ? "Choose a new password" : mode === "request" ? "Reset your password" : "Sign in to your workspace"}</h2>
+          <p>{mode === "request" ? "Enter the email you use for Infinity CRM." : mode === "reset" ? "Use at least 12 characters." : "Infinity Web & Apps · " + (cfg?.local ? "Local workspace" : "Private access")}</p>
+          {!cfg?.local && mode !== "reset" && (
+            <input name="email" type="email" placeholder="Email" aria-label="Email" autoComplete="username" autoCapitalize="none" required />
           )}
-          <input
+          {mode !== "request" && <input
             type="password"
             name="password"
-            placeholder="Password"
-            autoComplete="current-password"
+            placeholder={mode === "reset" ? "New password" : "Password"}
+            aria-label={mode === "reset" ? "New password" : "Password"}
+            minLength={mode === "reset" ? 12 : undefined}
+            autoComplete={mode === "reset" ? "new-password" : "current-password"}
             required
-          />
-          <button className="primary" disabled={busy}>
-            Sign in <ArrowRight />
+          />}
+          {mode === "reset" && <input type="password" name="confirm" placeholder="Confirm password" aria-label="Confirm password" autoComplete="new-password" required />}
+          <button className="primary" disabled={busy || !cfg}>
+            {mode === "reset" ? "Save password" : mode === "request" ? "Send reset link" : "Sign in"} <ArrowRight />
           </button>
+          {cfg && !cfg.local && <button type="button" disabled={busy} style={{width:"100%",marginTop:12,color:"#2154b6"}} onClick={async () => {
+            if(mode === "reset") await auth.current.auth.signOut({scope:"local"});
+            E(""); setNotice(""); setMode(mode === "login" ? "request" : "login");
+          }}>{mode === "login" ? "Forgot password?" : "Back to sign in"}</button>}
+          {notice && <p role="status">{notice}</p>}
           <p role="alert">{error}</p>
         </form>
       </main>
