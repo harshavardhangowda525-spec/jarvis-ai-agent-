@@ -48,7 +48,7 @@ async function connect() {
     prepare: false,
     max: 4,
     ssl: env.DB_SSL === "require" ? "require" : "verify-full",
-    idle_timeout: 20,
+    idle_timeout: 75,
   });
   return <T>(fn: (q: Query) => Promise<T>) =>
     sql.begin((tx) =>

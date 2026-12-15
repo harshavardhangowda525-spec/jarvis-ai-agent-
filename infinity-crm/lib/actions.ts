@@ -89,13 +89,19 @@ export async function action(
     check(row, "Record unavailable", 404);
     return row;
   };
+  const changes: Record<string, any[]> = {};
+  const partial = !bot && !get && b?.returnChanges === true && (resource === "leads" || path === "bulk");
+  const track = (table: string, row: any) => {
+    if (partial && (table !== "audit_logs" || owner)) (changes[table === "audit_logs" ? "audit" : table] ??= []).unshift(row);
+    return row;
+  };
   const add = async (t: string, lead: string | null, info: any) =>
-    (
+    track(t, (
       await q(
         "insert into " + t + "(org,lead,info) values($1,$2,$3) returning *",
         [org, lead, json(info)],
       )
-    )[0];
+    )[0]);
   const audit = (event: string, id?: string) =>
     add("audit_logs", id || null, { actor, event, bot });
   const log = (lead: string, type: string, note: string) =>
@@ -259,6 +265,7 @@ export async function action(
         "(org,lead,due,info) values($1,$2,$3,$4) returning *",
       [org, id, date(due), json({ note: z.string().max(2000).parse(note) })],
     );
+    track(t, r);
     await log(
       id,
       meeting ? "Meeting scheduled" : "Follow-up scheduled",
@@ -309,6 +316,7 @@ export async function action(
           "insert into leads(org,name,stage,value,info) values($1,$2,$3,$4,$5) returning *",
           args,
         );
+    track("leads", r);
     const id = r.id;
     if (prev?.stage !== r.stage) {
       await add("lead_status_history", id, {
@@ -334,12 +342,14 @@ export async function action(
     if (input.due) await schedule(id, input.due, "Follow-up");
     return r;
   }
-  if (resource === "leads")
-    return save(b, key ? await one("leads", key) : undefined);
+  if (resource === "leads") {
+    const saved = await save(b, key ? await one("leads", key) : undefined);
+    return partial ? { id: saved.id, changes } : saved;
+  }
   if (path === "bulk") {
-    for (const id of z.array(z.uuid()).max(500).parse(b.ids))
+    for (const id of new Set(z.array(z.uuid()).max(500).parse(b.ids)))
       await save({ stage: b.stage, info: b.info }, await one("leads", id));
-    return { ok: true };
+    return partial ? { ok: true, changes } : { ok: true };
   }
   if (resource === "followups" && key) {
     const f = await one("followups", key);
