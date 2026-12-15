@@ -23,28 +23,6 @@ if (ref && serverPw) {
   if (got) {
     fs.writeFileSync("lib/pooler-host.json", JSON.stringify({ host: got.h }));
     console.log(`[setup] database ready via ${got.h}`);
-    // Read-only account health check. No identities, credentials or auth payloads in logs.
-    if (env.VERCEL_ENV === "production" && env.OWNER_EMAIL && env.SUPABASE_SERVICE_ROLE_KEY && /^[a-z0-9]{20}$/.test(ref)) {
-      try {
-        const owners = await got.s`select id from public.profiles where role = 'owner' limit 2`;
-        if (owners.length !== 1) console.log("[auth] check workspace owner membership");
-        else {
-          const key = env.SUPABASE_SERVICE_ROLE_KEY;
-          const response = await fetch("https://" + ref + ".supabase.co/auth/v1/admin/users/" + owners[0].id, {
-            headers: {apikey:key, Authorization:"Bearer " + key}, redirect:"error", signal:AbortSignal.timeout(6000)
-          });
-          if (!response.ok) console.log("[auth] account lookup status", response.status);
-          else {
-            const user = await response.json();
-            console.log("[auth] workspace owner", JSON.stringify({
-              matchesConfiguredEmail: !!user.email && user.email.toLowerCase() === env.OWNER_EMAIL.trim().toLowerCase(),
-              confirmed: !!user.email_confirmed_at, blocked: Date.parse(user.banned_until) > Date.now(),
-              emailIdentity: user.identities?.some(i => i.provider === "email"), previousLogin: !!user.last_sign_in_at
-            }));
-          }
-        }
-      } catch { console.log("[auth] account health check unavailable"); }
-    }
     await got.s.end({ timeout: 1 }).catch(() => {});
     process.exit(0);
   }

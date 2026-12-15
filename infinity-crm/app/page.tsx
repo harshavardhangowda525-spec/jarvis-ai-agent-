@@ -138,8 +138,9 @@ export default function App() {
     [offline, O] = useState(false),
     [tab, F] = useState("All"),
     [tokenScopes, L] = useState(["leads:read"]);
-  const [mode, setMode] = useState<"login" | "request" | "reset">("login");
+  const [mode, setMode] = useState<"login" | "request" | "link" | "reset">("login");
   const [notice, setNotice] = useState("");
+  const recoveryClient = useRef<any>(null);
   const auth = useRef<any>(null),
     pending = useRef(false),
     seeded = useRef(false),
@@ -339,13 +340,34 @@ export default function App() {
       if (!cfg) throw Error("Unable to load sign-in settings. Reload this page.");
       if (cfg.local) await api("login", { password });
       else {
-        const client = auth.current.auth;
+        const client = recoveryClient.current?.auth || auth.current.auth;
+        if (mode === "link") {
+          const invalid = "Copy the original Reset Password link from a new Infinity CRM email.";
+          let link: URL;
+          try { link = new URL(String(f.get("recoveryLink") || "").trim()); }
+          catch { throw Error(invalid); }
+          if (link.origin !== new URL(cfg.url).origin || link.protocol !== "https:" ||
+              link.username || link.password || link.pathname !== "/auth/v1/verify" ||
+              link.searchParams.get("type") !== "recovery") throw Error(invalid);
+          const hash = link.searchParams.get("token") || link.searchParams.get("token_hash");
+          if (!hash || hash.length > 1024) throw Error(invalid);
+          e.currentTarget.reset();
+          const isolated = createClient(cfg.url, cfg.key, {auth: {
+            storageKey: "infinity-recovery", persistSession: false,
+            detectSessionInUrl: false, autoRefreshToken: false
+          }});
+          const {data,error} = await isolated.auth.verifyOtp({type:"recovery", token_hash:hash});
+          if (error || !data.session) throw Error("That reset link is invalid or expired. Request another and copy it without opening it.");
+          recoveryClient.current = isolated;
+          setMode("reset");
+          return;
+        }
         if (mode === "request") {
           const {error} = await client.resetPasswordForEmail(email, {
-            redirectTo: location.origin + "/",
+            redirectTo: "https://infinity-crm-seven.vercel.app/",
           });
           if (error) throw error;
-          setNotice("If this address has an account, check your inbox and spam folder for a reset link.");
+          setNotice("If this address has an account, check your inbox and spam folder. Copy the reset link without opening it, then choose Use email link here.");
           return;
         }
         if (mode === "reset") {
@@ -353,6 +375,7 @@ export default function App() {
           const {error} = await client.updateUser({password});
           if (error) throw error;
           await client.signOut({scope:"local"});
+          recoveryClient.current = null;
           setMode("login");
           setNotice("Password updated. Sign in with your new password.");
           return;
@@ -399,12 +422,13 @@ export default function App() {
         <div className="sculpture" aria-hidden="true" />
         <form className="card" onSubmit={login} key={mode}>
           <Brand />
-          <h2>{mode === "reset" ? "Choose a new password" : mode === "request" ? "Reset your password" : "Sign in to your workspace"}</h2>
-          <p>{mode === "request" ? "Enter the email you use for Infinity CRM." : mode === "reset" ? "Use at least 12 characters." : "Infinity Web & Apps · " + (cfg?.local ? "Local workspace" : "Private access")}</p>
-          {!cfg?.local && mode !== "reset" && (
+          <h2>{mode === "link" ? "Verify reset link" : mode === "reset" ? "Choose a new password" : mode === "request" ? "Reset your password" : "Sign in to your workspace"}</h2>
+          <p>{mode === "link" ? "Right-click or long-press Reset Password in your latest email. Copy the link without opening it and paste it here. Never share this link." : mode === "request" ? "Enter the email you use for Infinity CRM." : mode === "reset" ? "Use at least 12 characters." : "Infinity Web & Apps · " + (cfg?.local ? "Local workspace" : "Private access")}</p>
+          {mode === "link" && <input type="password" name="recoveryLink" required maxLength={4096} autoComplete="off" placeholder="Paste reset link" aria-label="Paste reset link" />}
+          {!cfg?.local && mode !== "reset" && mode !== "link" && (
             <input name="email" type="email" placeholder="Email" aria-label="Email" autoComplete="username" autoCapitalize="none" required />
           )}
-          {mode !== "request" && <input
+          {mode !== "request" && mode !== "link" && <input
             type="password"
             name="password"
             placeholder={mode === "reset" ? "New password" : "Password"}
@@ -415,10 +439,14 @@ export default function App() {
           />}
           {mode === "reset" && <input type="password" name="confirm" placeholder="Confirm password" aria-label="Confirm password" autoComplete="new-password" required />}
           <button className="primary" disabled={busy || !cfg}>
-            {mode === "reset" ? "Save password" : mode === "request" ? "Send reset link" : "Sign in"} <ArrowRight />
+            {mode === "link" ? "Verify link" : mode === "reset" ? "Save password" : mode === "request" ? "Send reset link" : "Sign in"} <ArrowRight />
           </button>
+          {mode === "request" && <button type="button" disabled={busy} style={{width:"100%", marginTop:12, color:"#2154b6"}} onClick={() => {
+            E(""); setNotice(""); setMode("link");
+          }}>Use email link here</button>}
           {cfg && !cfg.local && <button type="button" disabled={busy} style={{width:"100%",marginTop:12,color:"#2154b6"}} onClick={async () => {
-            if(mode === "reset") await auth.current.auth.signOut({scope:"local"});
+            if(mode === "reset") await (recoveryClient.current || auth.current).auth.signOut({scope:"local"});
+            recoveryClient.current = null;
             E(""); setNotice(""); setMode(mode === "login" ? "request" : "login");
           }}>{mode === "login" ? "Forgot password?" : "Back to sign in"}</button>}
           {notice && <p role="status">{notice}</p>}
