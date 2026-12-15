@@ -165,6 +165,8 @@ async function control(uid:string,i:Input) {
   else if (act==="volume") await call("me/player/volume?volume_percent="+i.volume+"&"+device,"PUT");
   else if (act==="pause") await call("me/player/pause?"+device,"PUT");
   else await call("me/player/play?"+device,"PUT",act==="my_music"?{uris:list}:act==="track"?{uris:[uri]}:act==="playlist"?{context_uri:uri}:undefined);
+  // a playlist or "my music" keeps looping until you say stop / pause
+  if (act==="playlist" || act==="my_music") await call("me/player/repeat?state=context&"+device,"PUT").catch(()=>{});
   for (const ms of [150,450,900]) {
     await new Promise(resolve=>setTimeout(resolve,ms));
     const s=await read();
@@ -178,7 +180,7 @@ async function control(uid:string,i:Input) {
 }
 export const spotifyTool:ToolDefinition<Input>={
   name:"spotify",agentScope:"jarvis",activityLabel:"Checking Spotify",schema,
-  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order. save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command. If no player is on, this tool opens the Spotify app on the laptop by itself — NEVER use computer_task, open_app or open_link for music.",
+  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order, on repeat until they say stop or pause (playlists repeat too). save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command. If no player is on, this tool opens the Spotify app on the laptop by itself — NEVER use computer_task, open_app or open_link for music.",
   inputSchema:{type:"object",properties:{action:{type:"string",enum:[...actions]},query:{type:"string"},songs:{type:"array",items:{type:"string"}},device:{type:"string"},volume:{type:"integer",minimum:0,maximum:100}},required:["action"]},
   async execute(input,ctx) {
     const write=!["current","devices"].includes(input.action);
