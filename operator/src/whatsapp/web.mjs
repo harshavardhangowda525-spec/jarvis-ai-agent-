@@ -20,7 +20,7 @@ const QR = 'canvas[aria-label*="Scan" i], div[data-ref] canvas';
 const BOX = 'footer div[contenteditable="true"]';
 // WhatsApp Web's attach button (the "+" / paperclip — its icon name has changed over versions)
 const ATTACH = '[data-icon="plus-rounded"], [data-icon="plus"], [data-icon="attach-menu-plus"], [data-icon="clip"], [title="Attach"], [aria-label="Attach"]';
-const SEND_DOC = '[data-icon="send"], [data-icon="wds-ic-send-filled"], div[role="button"][aria-label="Send"], [aria-label="Send"]';
+const SEND_DOC = '[data-icon="send"], [data-icon="wds-ic-send-filled"], [data-icon^="send"], [data-icon*="ic-send"], div[role="button"][aria-label="Send"], [aria-label="Send"], [aria-label="Send" i], button[aria-label*="Send"]';
 
 /** A safe local filename for a document. Pure (tested). */
 export const docName = (n) => (String(n || "document.pdf").replace(/[^\w.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 120) || "document.pdf");
@@ -316,7 +316,7 @@ export class WhatsAppWeb {
       if (!quick) await p.goto(link, { waitUntil: "domcontentloaded" });
       const hit = await Promise.race([
         p.waitForSelector(BOX, { timeout: 30_000 }).then(() => "box"),
-        p.waitForFunction(() => /invalid|not on whatsapp/i.test(document.querySelector('[role="dialog"]')?.innerText || ""), null, { timeout: 30_000 }).then(() => "invalid"),
+        p.waitForFunction(() => /phone number shared via url is invalid|not on whatsapp|isn't on whatsapp/i.test(document.body?.innerText || ""), null, { timeout: 30_000, polling: 500 }).then(() => "invalid"),
       ]).catch(() => "timeout");
       if (hit !== "box") return { ...job, ok: false, error: hit === "invalid" ? "That number isn't on WhatsApp." : "WhatsApp didn't open the chat in time.", at };
       await p.waitForTimeout(150);
@@ -358,8 +358,10 @@ export class WhatsAppWeb {
         const [chooser] = await Promise.all([p.waitForEvent("filechooser", { timeout: 10_000 }), p.getByText(/^Document$/).first().click()]);
         await chooser.setFiles(local);
       }
-      await p.waitForSelector(SEND_DOC, { state: "visible", timeout: 30_000 });
-      await p.click(SEND_DOC);
+      // the preview's send button (WhatsApp keeps renaming it) — or Enter, which sends the preview too
+      const btn = await p.waitForSelector(SEND_DOC, { state: "visible", timeout: 15_000 }).catch(() => null);
+      if (btn) await btn.click();
+      else { await p.waitForTimeout(800); await p.keyboard.press("Enter"); }
       // sent once the preview closes (usually under a second) — then the page can move on
       await p.waitForSelector(SEND_DOC, { state: "detached", timeout: 8000 }).catch(() => {});
       await p.waitForTimeout(400);
