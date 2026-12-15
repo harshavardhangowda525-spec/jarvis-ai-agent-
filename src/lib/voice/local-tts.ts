@@ -45,6 +45,8 @@ export function scriptLang(text: string): VoiceLang {
 /** Is the American voice (kokoro-js in tools/voice) installed and chosen? */
 export function kokoroAvailable() {
   if (/^piper$/i.test(kokoroVoice())) return false;
+  // plain file check first (works the same inside the JARVIS server as in a terminal), then Node's resolver
+  if (fs.existsSync(path.join(VOICE_DIR, "node_modules", "kokoro-js", "package.json"))) return true;
   try { createRequire(path.join(VOICE_DIR, "package.json")).resolve("kokoro-js"); return true; } catch { return false; }
 }
 

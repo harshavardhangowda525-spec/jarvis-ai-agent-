@@ -59,3 +59,15 @@ describe("speech recognition leaves the laptop room to breathe", () => {
     expect(aiThreads({ JARVIS_AI_THREADS: "3" }, 8)).toBe(3);
   });
 });
+
+describe("finding the laptop's Whisper", () => {
+  it("finds transformers.js on disk in tools/voice or inside kokoro-js", async () => {
+    const { transformersPath } = await import("@/lib/voice/local-stt");
+    const path = await import("node:path");
+    const top = path.join("V", "node_modules", "@huggingface", "transformers", "dist", "transformers.node.mjs");
+    expect(transformersPath("V", (p) => p === top)).toBe(top);
+    const nested = path.join("V", "node_modules", "kokoro-js", "node_modules", "@huggingface", "transformers", "dist", "transformers.node.cjs");
+    expect(transformersPath("V", (p) => p === nested)).toBe(nested);
+    expect(transformersPath("V-missing", () => false)).toBeNull();
+  });
+});

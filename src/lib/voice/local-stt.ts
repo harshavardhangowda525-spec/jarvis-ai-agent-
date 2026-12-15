@@ -29,12 +29,25 @@ export function aiThreads(env: Record<string, string | undefined> = process.env,
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : Math.max(2, Math.floor(cores / 2));
 }
 
-/** Where transformers.js is: tools/voice itself, or inside the American voice's package (kokoro-js ships its own copy). */
-function transformersPath(): string | null {
-  const base = path.join(VOICE_DIR, "package.json");
-  try { return createRequire(base).resolve(TRANSFORMERS); } catch { /* not at the top */ }
-  try { return createRequire(createRequire(base).resolve("kokoro-js")).resolve(TRANSFORMERS); } catch { return null; }
+/**
+ * Where transformers.js is: tools/voice itself, or inside the American voice's package (kokoro-js ships its own copy).
+ * Checked as files on disk first (plain fs — works the same inside the JARVIS server as in a terminal), then Node's resolver.
+ */
+let whyNot = "";
+export function transformersPath(dir = VOICE_DIR, exists: (p: string) => boolean = fs.existsSync): string | null {
+  const roots = [path.join(dir, "node_modules"), path.join(dir, "node_modules", "kokoro-js", "node_modules")];
+  for (const r of roots) {
+    const base = path.join(r, "@huggingface", "transformers", "dist");
+    for (const f of ["transformers.node.mjs", "transformers.node.cjs"]) if (exists(path.join(base, f))) return path.join(base, f);
+  }
+  const pkg = path.join(dir, "package.json");
+  try { return createRequire(pkg).resolve(TRANSFORMERS); } catch (e) { whyNot = (e as Error).message.split("\n")[0]; }
+  try { return createRequire(createRequire(pkg).resolve("kokoro-js")).resolve(TRANSFORMERS); } catch { /* no */ }
+  whyNot = `no @huggingface/transformers in ${path.join(dir, "node_modules")}${whyNot ? ` (${whyNot})` : ""}`;
+  return null;
 }
+/** Why the laptop's Whisper can't be used (for the log). */
+export const localSttWhyNot = () => (process.env.JARVIS_STT === "off-local" ? "JARVIS_STT=off-local" : whyNot || `not found in ${VOICE_DIR}`);
 export function localSttAvailable(): boolean {
   if (process.env.JARVIS_STT === "off-local") return false;
   return !!transformersPath();

@@ -4,7 +4,7 @@ import { getVoiceProvider } from "@/lib/voice/elevenlabs";
 import { VoiceNotConfiguredError, VoiceProviderError } from "@/lib/voice/provider";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
 import { groqResting, groqSttAvailable, groqTranscribe } from "@/lib/voice/groq-stt";
-import { cleanWhisper, ensureLocalStt, localSttAvailable, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
+import { cleanWhisper, ensureLocalStt, localSttAvailable, localSttWhyNot, localTranscribe, warmLocalStt, wavToMono16k } from "@/lib/voice/local-stt";
 import { isMe, warmSpeaker } from "@/lib/voice/speaker";
 import { sarvamAvailable, sarvamTranscribe } from "@/lib/voice/sarvam";
 
@@ -22,7 +22,7 @@ function noteNoLocal(useLocal: boolean) {
   lastNote = Date.now();
   console.warn(useLocal
     ? "[stt] the laptop's own speech recognition failed on that clip and Groq's limit is used up — nothing was heard. See the [stt] lines above for the error."
-    : "[stt] the laptop's own speech recognition isn't available (see the [stt] line at start) and Groq's limit is used up — the orb can't hear until one of them works.");
+    : `[stt] the laptop's own speech recognition isn't available — ${localSttWhyNot()} (JARVIS folder: ${process.cwd()}) — and Groq's limit is used up, so the orb can't hear.`);
 }
 
 export async function POST(req: NextRequest) {
