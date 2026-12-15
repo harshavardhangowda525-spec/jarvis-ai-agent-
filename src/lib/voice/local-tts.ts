@@ -201,8 +201,8 @@ export async function kokoroModel(): Promise<Kokoro> {
   try { return await kokoro; } catch (e) { kokoro = null; throw e; }
 }
 async function kokoroTts(text: string): Promise<Buffer> {
-  // 1.5× by default: quick but every word still clear; JARVIS_VOICE_SPEED (0.7–2) changes it
-  const speed = Math.min(2, Math.max(0.7, Number(process.env.JARVIS_VOICE_SPEED) || 1.5));
+  // 1.7× by default: fast but every word still clear; JARVIS_VOICE_SPEED (0.7–2) changes it
+  const speed = Math.min(2, Math.max(0.7, Number(process.env.JARVIS_VOICE_SPEED) || 1.7));
   const out = await (await kokoroModel()).generate(text, { voice: kokoroVoice(), speed });
   return louder(wavFromFloat32(out.audio, out.sampling_rate));
 }
