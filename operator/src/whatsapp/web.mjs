@@ -63,7 +63,7 @@ export function parseRow(raw, title) {
 }
 
 /**
- * Which chat rows are new incoming messages: unread, or a changed latest message that isn't ours (no ticks).
+ * Which chat rows are new incoming messages: only chats with an unread badge whose latest message is new (never yours).
  * `last` remembers each chat's latest text between looks; on the first look only unread chats count
  * (so old conversations aren't answered when JARVIS starts). Pure (tested).
  */
@@ -96,7 +96,9 @@ export function pickNew(rows, last, first = false) {
     const before = last.get(p.chat);
     last.set(p.chat, p.text);
     if (r.mine) continue;
-    if (r.unread ? before !== p.text || first : !first && before !== undefined && before !== p.text) out.push(p);
+    // ONLY an unread badge means "new from them". A changed preview without one can be YOUR own reply (WhatsApp
+    // keeps renaming its tick icons, so "no ticks" isn't proof) — answering that interrupted clients.
+    if (r.unread && (before !== p.text || first)) out.push(p);
   }
   return out;
 }

@@ -83,11 +83,13 @@ describe("states aren't messages", () => {
 import { pickNew } from "../operator/src/whatsapp/web.mjs";
 describe("new messages even when already read", () => {
   const row = (title: string, msg: string, o: { unread?: boolean; mine?: boolean; group?: boolean } = {}) => ({ raw: `${title}\n10:30 am\n${msg}`, title, unread: !!o.unread, mine: !!o.mine, group: !!o.group });
-  it("first look: only unread chats; later: any changed incoming message", () => {
+  it("only chats with an unread badge count — a changed preview without one may be YOUR reply", () => {
     const last = new Map<string, string>();
     expect(pickNew([row("Mom", "old msg"), row("Ravi", "hi", { unread: true })], last, true).map((p: any) => p.chat)).toEqual(["Ravi"]);
-    // mom says hello, already read on the phone (no badge) → still caught
-    expect(pickNew([row("Mom", "hello"), row("Ravi", "hi", { unread: true })], last).map((p: any) => p.text)).toEqual(["hello"]);
+    // a changed latest message with no unread badge (could be your own reply with the tick icon missed) → never answered
+    expect(pickNew([row("Mom", "hello"), row("Ravi", "hi", { unread: true })], last)).toEqual([]);
+    // a new unread message → answered
+    expect(pickNew([row("Mom", "are you coming?", { unread: true }), row("Ravi", "hi", { unread: true })], last).map((p: any) => p.text)).toEqual(["are you coming?"]);
     // nothing changed → nothing new
     expect(pickNew([row("Mom", "hello"), row("Ravi", "hi", { unread: true })], last)).toEqual([]);
   });
@@ -107,6 +109,8 @@ describe("only real incoming messages", () => {
     expect(sameStart("Hi! Harshavardhan Gowda is a bit busy right now", "hi! harshavardhan gowda is a bit busy right now — he'll")).toBe(true);
     const seen = new Map<string, string>();
     pickNew([{ raw: "Mom\n10:00\nHello", title: "Mom" }], seen, true);
-    expect(pickNew([{ raw: "Mom\n10:01\nHello again", title: "Mom" }], seen)).toEqual([{ chat: "Mom", text: "Hello again" }]);
+    // your own reply on the phone (no unread badge, ticks not recognised) is never treated as new from them
+    expect(pickNew([{ raw: "Mom\n10:01\nOn my way", title: "Mom" }], seen)).toEqual([]);
+    expect(pickNew([{ raw: "Mom\n10:02\nHello again", title: "Mom", unread: true }], seen)).toEqual([{ chat: "Mom", text: "Hello again" }]);
   });
 });
