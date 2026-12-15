@@ -142,6 +142,7 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const recoveryClient = useRef<any>(null);
   const auth = useRef<any>(null),
+    recentWrites = useRef(new Set<string>()),
     pending = useRef(false),
     seeded = useRef(false),
     request = useRef(0);
@@ -194,13 +195,33 @@ export default function App() {
     }
   }
   async function run(path: string, b: any) {
-    if (pending.current) return;
+    if (pending.current) { notify("Save in progress. Try again in a moment."); return; }
     pending.current = true;
     B(true);
     E("");
     try {
-      const r = await api(path, b);
-      if (
+      const partial = path === "bulk" || path === "leads" || path.startsWith("leads/");
+      const r = await api(path, partial ? { ...b, returnChanges: true } : b);
+      if (partial && r?.changes) {
+        request.current++;
+        const changes: Record<string, any[]> = r.changes;
+        recentWrites.current = new Set((changes.audit || []).map(row => row.id));
+        D((old: any) => {
+          if (!old) return old;
+          const next = { ...old };
+          for (const [table, rows] of Object.entries(changes)) {
+            const updates = new Map(rows.map(row => [row.id, row]));
+            const existing = (old[table] || []).map((row: any) => {
+              const replacement = updates.get(row.id);
+              updates.delete(row.id);
+              return replacement || row;
+            });
+            next[table] = [...Array.from(updates.values()), ...existing];
+            if (table === "audit") next.audit = next.audit.slice(0, 100);
+          }
+          return next;
+        });
+      } else if (
         ((path === "activities" && b.type === "Note") ||
           path.startsWith("notes/")) &&
         r?.id
@@ -302,7 +323,7 @@ export default function App() {
     if (!d?.actor) return;
     let refresh: ReturnType<typeof setTimeout>;
     const interval = setInterval(() => {
-      if (navigator.onLine && !document.hidden) sync();
+      if (!pending.current && navigator.onLine && !document.hidden) sync();
     }, 60000);
     const client = auth.current,
       channel = client
@@ -316,6 +337,7 @@ export default function App() {
             filter: "org=eq." + d.org,
           },
           (event: any) => {
+            if (recentWrites.current.has(event.new?.id)) return;
             if (event.new?.info?.actor === d.actor && pending.current) return;
             clearTimeout(refresh);
             refresh = setTimeout(() => sync(), 350);
