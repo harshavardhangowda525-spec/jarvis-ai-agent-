@@ -15,6 +15,16 @@ if (!process.env.VERCEL && process.env.NEXT_PHASE !== "phase-production-build") 
 export const maxDuration = 30;
 
 /** Speech-to-text: accepts a recorded audio blob, returns the transcript. */
+let lastNote = 0;
+/** Once a minute at most: why the laptop's own Whisper didn't hear that (so the window says what to fix). */
+function noteNoLocal(useLocal: boolean) {
+  if (Date.now() - lastNote < 60_000) return;
+  lastNote = Date.now();
+  console.warn(useLocal
+    ? "[stt] the laptop's own speech recognition failed on that clip and Groq's limit is used up — nothing was heard. See the [stt] lines above for the error."
+    : "[stt] the laptop's own speech recognition isn't available (see the [stt] line at start) and Groq's limit is used up — the orb can't hear until one of them works.");
+}
+
 export async function POST(req: NextRequest) {
   try {
     const user = await callerUser(req);
@@ -74,7 +84,18 @@ export async function POST(req: NextRequest) {
     }
     if (!result && !provider.isConfigured() && !useGroq) return fail("JARVIS couldn't make out that recording on this laptop.", 502);
     // the orb's clips while Groq is resting after a rate limit: nothing heard (quietly) instead of an error every few seconds
-    if (!result && orbLang && groqResting()) { void ensureLocalStt(); return ok({ text: "", language: null, resting: true }); }
+    // Groq resting (its limit is used up): never deaf — the other speech-to-text services that are set up, then nothing
+    if (!result && groqResting()) {
+      void ensureLocalStt();
+      for (const other of [provider.isConfigured() ? () => provider.transcribe(file, file.type || "audio/webm") : null, sarvamAvailable() ? () => sarvamTranscribe(file) : null]) {
+        if (!other || result) continue;
+        try { result = await other(); } catch (e) { console.warn("[stt] backup speech-to-text failed:", (e as Error).message); }
+      }
+      if (!result) {
+        noteNoLocal(useLocal);
+        return ok({ text: "", language: null, resting: true });
+      }
+    }
     if (!result) try {
       result = useGroq ? await groq() : await provider.transcribe(file, file.type || "audio/webm");
     } catch (e) {
