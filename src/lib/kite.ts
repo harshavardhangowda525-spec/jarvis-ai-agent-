@@ -104,7 +104,7 @@ export async function kiteQuote(userId: string, nseSymbol: string): Promise<Kite
 }
 
 const ist = (ms: number) => new Date(ms + 5.5 * 3600_000).toISOString().slice(0, 19).replace("T", " ");
-export async function kiteCandles(userId: string, instrumentToken: number, interval: "15minute" | "day", days: number): Promise<Candle[]> {
+export async function kiteCandles(userId: string, instrumentToken: number, interval: "minute" | "5minute" | "15minute" | "day", days: number): Promise<Candle[]> {
   const to = Date.now(), from = to - days * 86_400_000;
   const d = await get<{ candles: [string, number, number, number, number, number][] }>(userId, `/instruments/historical/${instrumentToken}/${interval}?from=${encodeURIComponent(ist(from))}&to=${encodeURIComponent(ist(to))}`);
   return (d.candles ?? []).map(([t, o, h, l, c, v]) => ({ t: Date.parse(t), o, h, l, c, v: v || 0 })).filter((c) => Number.isFinite(c.t));

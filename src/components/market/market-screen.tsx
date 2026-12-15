@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Driver, MarketReport as Report } from "@/lib/market/analysis";
 import type { MyPosition } from "@/lib/market/report";
 import { riskPlan } from "@/lib/market/trading";
+import { CandleChart, type Bar } from "./candle-chart";
 
 type MarketReport = Report & { position?: MyPosition | null };
 
@@ -13,7 +14,6 @@ type MarketReport = Report & { position?: MyPosition | null };
  * so it stays smooth on the laptop. Refreshes itself every minute.
  */
 
-const W = 860, PAD_T = 34;
 const fmt = (n: number, d = 2) => n.toLocaleString("en-IN", { minimumFractionDigits: d, maximumFractionDigits: d });
 const sign = (n: number) => (n > 0 ? "+" : n < 0 ? "−" : "");
 const pct = (n: number) => `${sign(n)}${Math.abs(n).toFixed(2)}%`;
@@ -56,19 +56,18 @@ function driverValue(d: Driver) {
 export function MarketScreen({ symbol, name, k, initial, error: firstError }: { symbol: string; name: string; k: string | null; initial: MarketReport | null; error: string | null }) {
   const [r, setR] = useState<MarketReport | null>(initial);
   const [error, setError] = useState<string | null>(firstError);
-  const [gen, setGen] = useState(0); // bumps to replay the chart draw on refresh
 
   useEffect(() => {
     const load = async () => {
       try {
         const q = new URLSearchParams({ symbol, ...(k ? { k } : {}) });
         const j = await fetch(`/api/market/report?${q}`, { cache: "no-store" }).then((x) => x.json());
-        if (j?.ok && j.data) { setR((old) => { if (!old || old.chart.at(-1)?.c !== j.data.chart.at(-1)?.c) setGen((g) => g + 1); return j.data; }); setError(null); }
+        if (j?.ok && j.data) { setR(j.data); setError(null); }
         else if (!r) setError(j?.error ?? "Couldn't load live prices.");
       } catch { /* keep what's on screen */ }
     };
     if (!initial) void load();
-    const iv = setInterval(load, 60_000);
+    const iv = setInterval(load, 30_000); // signal, levels and reasons (the candles refresh on their own)
     return () => clearInterval(iv);
   }, [symbol, k]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -77,59 +76,29 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
   const [units, setUnits] = useState<string>(initial?.position?.units ? String(initial.position.units) : "100");
   // entry defaults to JARVIS's buy zone (or today's price when it's already below it)
   const [entry, setEntry] = useState<string>(initial ? String(Math.min(initial.price, initial.signal.buyBelow)) : "");
-  // the chart fills its panel: the drawing's height follows the panel's shape
-  const boxRef = useRef<HTMLDivElement | null>(null);
-  const [H, setH] = useState(390);
+  // the real chart: candles on the chosen timeframe, refreshed every few seconds (Zerodha) / 30 s (free feed)
+  const [tf, setTf] = useState<"1m" | "5m" | "15m" | "1d">("5m");
+  const [feed, setFeed] = useState<{ candles: Bar[]; ltp: number | null; source: string; realtime: boolean; note: string } | null>(null);
+  const [feedErr, setFeedErr] = useState<string | null>(null);
   useEffect(() => {
-    const el = boxRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(([e]) => { const { width, height } = e.contentRect; if (width > 0 && height > 0) setH(Math.round(Math.max(300, Math.min(640, (W * height) / width)))); });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [r == null]); // eslint-disable-line react-hooks/exhaustive-deps
-  const PLOT_H = H - 140, VOL_BASE = H - 18;
+    let alive = true, timer: ReturnType<typeof setTimeout> | null = null;
+    const pull = async () => {
+      try {
+        const q = new URLSearchParams({ symbol, tf, ...(k ? { k } : {}) });
+        const j = await fetch(`/api/market/candles?${q}`, { cache: "no-store" }).then((x) => x.json());
+        if (!alive) return;
+        if (j?.ok && j.data) { setFeed(j.data); setFeedErr(null); } else setFeedErr(j?.error ?? "Couldn't load candles.");
+        timer = setTimeout(pull, j?.data?.realtime ? 3000 : 30_000);
+      } catch { if (alive) timer = setTimeout(pull, 10_000); }
+    };
+    setFeed(null); void pull();
+    return () => { alive = false; if (timer) clearTimeout(timer); };
+  }, [symbol, tf, k]);
 
-  const g = useMemo(() => {
-    if (!r || r.chart.length < 2) return null;
-    const cs = r.chart.map((p) => p.c);
-    let lo = Math.min(...cs), hi = Math.max(...cs);
-    const span0 = hi - lo || hi * 0.01;
-    // bring support / resistance into view when they're close to the action
-    if (r.levels.support >= lo - span0 * 0.6) lo = Math.min(lo, r.levels.support);
-    if (r.levels.resistance <= hi + span0 * 0.6) hi = Math.max(hi, r.levels.resistance);
-    const pad = (hi - lo) * 0.08 || 1; lo -= pad; hi += pad;
-    const n = cs.length;
-    const X = (i: number) => 10 + (i * (W - 30)) / (n - 1);
-    const Y = (v: number) => PAD_T + ((hi - v) / (hi - lo)) * PLOT_H;
-    const line = cs.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
-    const area = `${line} L${X(n - 1).toFixed(1)},${PAD_T + PLOT_H + 20} L${X(0)},${PAD_T + PLOT_H + 20}Z`;
-    // volume: ~42 buckets, coloured by the bucket's move
-    const buckets = Math.min(42, n - 1), per = (n - 1) / buckets;
-    const vols: { x: number; h: number; up: boolean }[] = [];
-    let vmax = 0;
-    const raw: { x: number; v: number; up: boolean }[] = [];
-    for (let b = 0; b < buckets; b++) {
-      const a = Math.floor(b * per), z = Math.max(a + 1, Math.floor((b + 1) * per));
-      let v = 0; for (let i = a + 1; i <= z && i < n; i++) v += r.chart[i].v || 0;
-      raw.push({ x: (X(a) + X(Math.min(z, n - 1))) / 2, v, up: cs[Math.min(z, n - 1)] >= cs[a] });
-      vmax = Math.max(vmax, v);
-    }
-    for (const b of raw) vols.push({ x: b.x, h: vmax ? 6 + (b.v / vmax) * 70 : 10, up: b.up });
-    const barW = Math.max(4, ((W - 30) / buckets) * 0.55);
-    // session labels (intraday) or month labels (daily)
-    const days: { x: number; label: string }[] = [];
-    let last = "";
-    r.chart.forEach((p, i) => {
-      const d = new Date(p.t).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
-      if (d !== last) { if (days.length < 8) days.push({ x: X(i), label: d }); last = d; }
-    });
-    const inView = (v: number) => v > lo && v < hi;
-    return { line, area, vols, barW, X, Y, n, ex: X(n - 1), ey: Y(cs[n - 1]), days: days.length <= 8 ? days : [], sY: inView(r.levels.support) ? Y(r.levels.support) : null, rY: inView(r.levels.resistance) ? Y(r.levels.resistance) : null, vY: r.levels.vwap && inView(r.levels.vwap) ? Y(r.levels.vwap) : null };
-  }, [r, H]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!r) {
     return (
-      <div className="mk"><style dangerouslySetInnerHTML={{ __html: CSS }} /><Backdrop />
+      <div className="mk"><style dangerouslySetInnerHTML={{ __html: CSS }} />
         <div className="mk-empty glass"><div className="sym">{symbol}</div><p>{error ?? "Pulling live prices…"}</p></div>
       </div>
     );
@@ -151,7 +120,6 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
   return (
     <div className="mk">
       <style dangerouslySetInnerHTML={{ __html: CSS }} />
-      <Backdrop />
       <div className="wrap">
         <header className="glass hdr">
           <div>
@@ -173,35 +141,28 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
         </header>
 
         <section className="glass chart">
-          <div className="lab"><span>PRICE ACTION · <em>{r.chart.length > 80 ? "5D · 15M" : "60D"}</em></span>
+          <div className="lab"><span>
+              {(["1m", "5m", "15m", "1d"] as const).map((x) => <button key={x} className={`tfb${tf === x ? " on" : ""}`} onClick={() => setTf(x)}>{x === "1d" ? "1D" : x.toUpperCase()}</button>)}
+              <em className={feed?.realtime ? "rt" : "dl"}>{feed ? feed.note : "loading candles…"}</em>
+            </span>
             <span className="stats">
               {r.indicators.rsi != null && <b>RSI <i>{Math.round(r.indicators.rsi)}</i></b>}
               {r.indicators.sma20 != null && <b>20D <i>{fmt(r.indicators.sma20)}</i></b>}
               {r.indicators.sma50 != null && <b>50D <i>{fmt(r.indicators.sma50)}</i></b>}
-              {r.levels.vwap != null && <b>VWAP <i>{fmt(r.levels.vwap)}</i></b>}
             </span>
           </div>
-          <div className="plotbox" ref={boxRef}>{g && (
-            <svg key={gen} className="plot" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet">
-              <defs>
-                <linearGradient id="mk-ln" x1="0" x2="1"><stop offset="0" stopColor="#3df5ff" /><stop offset=".6" stopColor="#8b5cff" /><stop offset="1" stopColor="#ff3d9a" /></linearGradient>
-                <linearGradient id="mk-ar" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#8b5cff" stopOpacity=".42" /><stop offset="1" stopColor="#3df5ff" stopOpacity="0" /></linearGradient>
-                <linearGradient id="mk-bm" x1="0" x2="1"><stop offset="0" stopColor="#3df5ff" stopOpacity="0" /><stop offset=".5" stopColor="#3df5ff" stopOpacity=".28" /><stop offset="1" stopColor="#3df5ff" stopOpacity="0" /></linearGradient>
-              </defs>
-              {[0, 1, 2, 3].map((i) => <line key={i} x1="0" x2={W} y1={PAD_T + (PLOT_H / 3) * i} y2={PAD_T + (PLOT_H / 3) * i} stroke="#ffffff0d" />)}
-              <g>{g.vols.map((b, i) => <rect key={i} className="cdl" x={b.x - g.barW / 2} y={VOL_BASE - b.h} width={g.barW} height={b.h} rx="2.5" fill={b.up ? "#2bffb099" : "#ff4d6d99"} style={{ animationDelay: `${0.5 + i * 0.035}s` }} />)}</g>
-              <path className="area" d={g.area} fill="url(#mk-ar)" />
-              <path className="glow" d={g.line} fill="none" stroke="url(#mk-ln)" strokeWidth="9" strokeLinejoin="round" pathLength={1} />
-              <path className="line" d={g.line} fill="none" stroke="url(#mk-ln)" strokeWidth="3" strokeLinejoin="round" strokeLinecap="round" pathLength={1} />
-              {g.rY != null && <><line className="lvl" x1="0" x2={W - 20} y1={g.rY} y2={g.rY} stroke="#ff4d6d" /><text x="6" y={g.rY - 7} fill="#ff8aa0">RESISTANCE {fmt(r.levels.resistance)} — sellers waiting</text></>}
-              {g.sY != null && <><line className="lvl" x1="0" x2={W - 20} y1={g.sY} y2={g.sY} stroke="#2bffb0" /><text x="6" y={g.sY - 7} fill="#6fffcf">SUPPORT {fmt(r.levels.support)} — buy zone</text></>}
-              {g.vY != null && <><line x1="0" x2={W - 20} y1={g.vY} y2={g.vY} stroke="#ffb02088" strokeDasharray="2 5" /><text x={W - 24} y={g.vY - 6} fill="#ffcf70" textAnchor="end">VWAP {fmt(r.levels.vwap!)}</text></>}
-              {g.days.map((d, i) => <text key={i} x={d.x + 4} y={H - 2} fill="#6f86a0" fontSize="11">{d.label}</text>)}
-              <rect className="beam" x="0" y="20" width="80" height={PLOT_H + 30} fill="url(#mk-bm)" />
-              <circle className="ring" cx={g.ex} cy={g.ey} r="7" fill="none" stroke={up ? "#2bffb0" : "#ff3d9a"} strokeWidth="2" />
-              <circle className="dot" cx={g.ex} cy={g.ey} r="6" fill="#fff" />
-            </svg>
-          )}</div>
+          <div className="plotbox">
+            {feed && feed.candles.length ? (
+              <CandleChart bars={feed.candles} ltp={feed.ltp} daily={tf === "1d"} live={feed.realtime}
+                levels={[
+                  { price: r.levels.resistance, label: "RESISTANCE", color: "#ef5350" },
+                  { price: r.levels.support, label: "SUPPORT", color: "#26a69a" },
+                  { price: r.signal.stopLoss, label: "STOP", color: "#ff8aa0" },
+                  { price: r.signal.target, label: "TARGET", color: "#6fffcf" },
+                  ...(r.position ? [{ price: r.position.avg, label: "YOUR AVG", color: "#93c5fd" }] : []),
+                ]} />
+            ) : <div className="muted small" style={{ padding: 20 }}>{feedErr ?? "Loading candles…"}</div>}
+          </div>
         </section>
 
         <div className="side">
@@ -263,12 +224,11 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
   );
 }
 
-function Backdrop() {
-  return <><div className="mesh"><i /><i /><i /><i /></div><div className="floorwrap"><div className="floor" /></div><div className="grain" /><div className="scan" /></>;
-}
 
 const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700;900&family=Space+Grotesk:wght@400;500;700&display=swap');
+.mk .tfb{font:700 11px 'Space Grotesk',sans-serif;letter-spacing:.06em;color:#8ea6bd;background:transparent;border:1px solid #ffffff1a;border-radius:7px;padding:3px 9px;margin-right:6px;cursor:pointer}.mk .tfb.on{color:#04060d;background:var(--c);border-color:var(--c)}
+.mk .lab em.rt{color:var(--g);margin-left:6px;letter-spacing:.08em}.mk .lab em.dl{color:var(--a);margin-left:6px;letter-spacing:.08em}
 .mk{--c:#3df5ff;--v:#8b5cff;--p:#ff3d9a;--g:#2bffb0;--r:#ff4d6d;--a:#ffb020;position:fixed;inset:0;overflow:hidden;background:#04060d;color:#eaf6ff;font-family:'Space Grotesk',system-ui,sans-serif;z-index:0}
 .mk *{box-sizing:border-box;margin:0}
 .mk .mesh{position:absolute;inset:0;overflow:hidden;opacity:.55}
@@ -286,7 +246,7 @@ const CSS = `
 @keyframes mk-scan{from{transform:translate3d(0,-200px,0)}to{transform:translate3d(0,110vh,0)}}
 .mk .wrap{position:relative;padding:18px 28px 28px;display:grid;grid-template-columns:minmax(0,1.6fr) minmax(340px,1fr);grid-template-rows:auto minmax(0,1fr) auto;gap:16px;height:100%}
 .mk .glass{position:relative;border-radius:22px;background:linear-gradient(145deg,#0b1224d9,#070c18ee);border:1px solid #ffffff1f;box-shadow:0 30px 80px #0009,inset 0 1px 0 #ffffff26;overflow:hidden;opacity:0;transform:translateY(30px) scale(.97);animation:mk-rise .9s cubic-bezier(.2,.9,.2,1.2) forwards}
-.mk .glass::before{content:"";position:absolute;inset:0;border-radius:22px;padding:1px;background:conic-gradient(from var(--mk-ang),transparent 0 70%,var(--c),var(--v),transparent 95%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:mk-spin 6s linear infinite;pointer-events:none}
+.mk .glass::before{display:none;content:"";position:absolute;inset:0;border-radius:22px;padding:1px;background:conic-gradient(from var(--mk-ang),transparent 0 70%,var(--c),var(--v),transparent 95%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;animation:mk-spin 6s linear infinite;pointer-events:none}
 @property --mk-ang{syntax:"<angle>";inherits:false;initial-value:0deg}
 @keyframes mk-spin{to{--mk-ang:360deg}}
 @keyframes mk-rise{to{opacity:1;transform:none}}
