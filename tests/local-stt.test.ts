@@ -50,3 +50,12 @@ describe("English-only Whisper (the default)", () => {
     expect(englishOnly("onnx-community/whisper-base")).toBe(false);
   });
 });
+
+describe("speech recognition leaves the laptop room to breathe", () => {
+  it("uses half the cores by default, or JARVIS_AI_THREADS", async () => {
+    const { aiThreads } = await import("@/lib/voice/local-stt");
+    expect(aiThreads({}, 8)).toBe(4);
+    expect(aiThreads({}, 2)).toBe(2);
+    expect(aiThreads({ JARVIS_AI_THREADS: "3" }, 8)).toBe(3);
+  });
+});

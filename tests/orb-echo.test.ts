@@ -38,3 +38,15 @@ describe("wake word — how 'hey buddy' / 'Jarvis' actually get transcribed", ()
     for (const t of ["My body hurts", "somebody said hi", "Travis said hi"]) expect(wakeText(t)).toBeNull();
   });
 });
+
+describe("the orb speaks sentence by sentence", () => {
+  it("splits at sentence ends but keeps decimals whole, merging tiny parts", async () => {
+    const { speechChunks } = await import("../operator/src/desktop/orb.mjs");
+    const parts = speechChunks("Right here, boss. NiftyBees is up 0.4% at 296. My read: BUY — buy below 291.6, stop-loss 286.9. Not financial advice.");
+    expect(parts[0]).toBe("Right here, boss. NiftyBees is up 0.4% at 296.");
+    expect(parts.join(" ")).toContain("291.6, stop-loss 286.9.");
+    expect(speechChunks("Done.")).toEqual(["Done."]);
+    expect(speechChunks("")).toEqual([]);
+    expect(speechChunks("a ".repeat(200)).every((p: string) => p.length <= 220)).toBe(true);
+  });
+});

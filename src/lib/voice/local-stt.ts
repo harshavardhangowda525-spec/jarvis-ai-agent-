@@ -1,5 +1,6 @@
 import "server-only";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
@@ -22,6 +23,11 @@ const MODEL = () => process.env.JARVIS_STT_MODEL?.trim() || "Xenova/whisper-base
 /** English-only Whisper models take no language / task options (they throw if given). Pure (tested). */
 export const englishOnly = (m: string) => /\.en$/i.test(m);
 let loaded = "";
+/** Half the processor for speech recognition (JARVIS_AI_THREADS overrides), so the rest of the laptop — and the dashboard — stays quick. */
+export function aiThreads(env: Record<string, string | undefined> = process.env, cores = os.cpus().length || 4): number {
+  const n = Number(env.JARVIS_AI_THREADS);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : Math.max(2, Math.floor(cores / 2));
+}
 
 export function localSttAvailable(): boolean {
   if (process.env.JARVIS_STT === "off-local") return false;
@@ -69,7 +75,7 @@ async function model(): Promise<Asr> {
     tf.env.cacheDir = path.join(VOICE_DIR, "hf-cache");
     // the chosen model (quantised, then full precision); if it can't be fetched, the multilingual one that worked before
     for (const [m, dtype] of [[MODEL(), "q8"], [MODEL(), "fp32"], [FALLBACK_MODEL, "q8"]] as const) {
-      try { const p = await tf.pipeline("automatic-speech-recognition", m, { dtype, device: "cpu" }); loaded = m; return p; }
+      try { const p = await tf.pipeline("automatic-speech-recognition", m, { dtype, device: "cpu", session_options: { intraOpNumThreads: aiThreads(), interOpNumThreads: 1 } }); loaded = m; return p; }
       catch (e) { console.warn(`[stt] couldn't load ${m} (${dtype}):`, (e as Error).message); }
     }
     throw new Error("JARVIS's own speech recognition couldn't load.");
@@ -77,14 +83,20 @@ async function model(): Promise<Asr> {
   try { return await asr; } catch (e) { asr = null; throw e; }
 }
 
-// one at a time: the laptop's processor does the work
+// one at a time: the laptop's processor does the work. At most ONE clip waits behind the running one —
+// an older waiting clip is dropped (it's stale by now), so a command never sits behind a backlog of chatter.
 let queue: Promise<unknown> = Promise.resolve();
+let waiting = 0, gen = 0;
 /** A WAV → its words. Throws if the audio isn't 16-bit WAV (the browser's recordings go to the other providers). */
 export async function localTranscribe(audio: Blob): Promise<{ text: string; language?: string }> {
   const pcm = wavToMono16k(Buffer.from(await audio.arrayBuffer()));
   if (!pcm) throw new Error("not a WAV");
   const lang = process.env.JARVIS_STT_LANG?.trim() || "english";
+  const mine = ++gen;
+  waiting++;
   const run = queue.then(async () => {
+    waiting--;
+    if (mine !== gen && waiting > 0) return ""; // a newer clip is already waiting: skip this stale one
     const asr = await model();
     const out = await asr(pcm, englishOnly(loaded) ? { chunk_length_s: 30 } : { language: lang, task: "transcribe", chunk_length_s: 30 });
     return cleanWhisper(Array.isArray(out) ? out.map((o) => o.text).join(" ") : out.text);

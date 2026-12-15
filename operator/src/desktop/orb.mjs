@@ -103,6 +103,26 @@ export const popupCard = (p, reply = "") => {
 export const isLearnVoice = (t) => /\b(learn|train on|remember|recogni[sz]e|register|save)\b.{0,12}\bmy voice\b|\bonly (listen|respond|answer) to me\b/i.test(String(t || ""));
 export const isForgetVoice = (t) => /\b(forget|delete|remove|reset|clear)\b.{0,12}\bmy voice\b|\blisten to (everyone|anyone)\b/i.test(String(t || ""));
 export const command = (t) => String(t || "").replace(/^\s*((hey|okay|ok|hi)\s+)?(jarvis|orb)\b[\s,.!:-]*/i, "").trim();
+/**
+ * A reply split for speaking: whole sentences, tiny ones merged (each ≥ ~40 chars), long ones cut at a comma
+ * (≤ ~220 chars) — so the first part is ready to play in a moment. Pure (tested).
+ */
+export function speechChunks(text, min = 40, max = 220) {
+  const s = String(text || "").replace(/\s+/g, " ").trim();
+  if (!s) return [];
+  // a sentence ends at . ! ? … followed by a space (or the end) — so "0.4%" and "291.6" stay whole
+  const sentences = s.match(/.+?(?:[.!?…]+["')\]]*(?=\s|$)|$)/g)?.map((x) => x.trim()).filter(Boolean) ?? [s];
+  const pieces = [];
+  for (const sen of sentences) {
+    if (sen.length <= max) { pieces.push(sen); continue; }
+    let rest = sen;
+    while (rest.length > max) { const cut = Math.max(rest.lastIndexOf(", ", max), rest.lastIndexOf(" ", max)); const at = cut > min ? cut + 1 : max; pieces.push(rest.slice(0, at).trim()); rest = rest.slice(at).trim(); }
+    if (rest) pieces.push(rest);
+  }
+  const out = [];
+  for (const p of pieces) { if (out.length && (out[out.length - 1].length < min) && out[out.length - 1].length + p.length < max) out[out.length - 1] += ` ${p}`; else out.push(p); }
+  return out;
+}
 /** What the orb says when you call it ("Orb"). ORB_GREETING overrides it. */
 export const greeting = (env = process.env) => String(env.ORB_GREETING || "").trim() || "Yes boss, what can I do for you?";
 /** A spoken answer, short enough for a subtitle. Pure (tested). */
@@ -407,13 +427,30 @@ export class CornerOrb {
     const started = () => { if (current()) this.set("speaking", card ?? { ...display, wave: "1" }); };
     let file, played = false;
     this.voiceAbort = new AbortController();
+    const parts = greetingOnly ? [line] : speechChunks(line);
     try {
-      file = greetingOnly && this.greetFile && fs.existsSync(this.greetFile)
-        ? this.greetFile : await this.tts(line, this.voiceAbort.signal);
-      if (!current()) return;
-      if (file) {
-        played = (await this.h.play(file, started)) === true;
-        if (greetingOnly && played) this.greetFile = file;
+      if (parts.length > 1) {
+        // sentence by sentence: the first one plays while the next is being made — no long silence before a long answer
+        const signal = this.voiceAbort.signal;
+        const make = (t) => this.tts(t, signal).catch(() => null);
+        let next = make(parts[0]);
+        for (let i = 0; i < parts.length; i++) {
+          const f = await next;
+          if (!current()) { if (f) fs.rm(f, { force: true }, () => {}); return; }
+          next = i + 1 < parts.length ? make(parts[i + 1]) : null;
+          if (!f) { if (!played) break; continue; }
+          try { if ((await this.h.play(f, played ? () => {} : started)) === true) played = true; }
+          finally { fs.rm(f, { force: true }, () => {}); }
+          if (!current()) return;
+        }
+      } else {
+        file = greetingOnly && this.greetFile && fs.existsSync(this.greetFile)
+          ? this.greetFile : await this.tts(line, this.voiceAbort.signal);
+        if (!current()) return;
+        if (file) {
+          played = (await this.h.play(file, started)) === true;
+          if (greetingOnly && played) this.greetFile = file;
+        }
       }
     } catch { if (current()) log.warn("[orb] server audio unavailable, trying Windows voice"); }
     finally {

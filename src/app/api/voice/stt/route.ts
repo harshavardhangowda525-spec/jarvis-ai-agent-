@@ -47,6 +47,12 @@ export async function POST(req: NextRequest) {
       ? file.arrayBuffer().then((b) => { const pcm = wavToMono16k(Buffer.from(b)); return pcm ? isMe(pcm) : null; }).catch((e) => { console.warn("[voice] couldn't check whose voice it was:", (e as Error).message); return null; })
       : Promise.resolve(null);
     let result;
+    // the laptop orb, once it knows your voice: someone else talking (TV, family, calls) isn't transcribed at all —
+    // that was most of the laptop's speech work. A near-match still is (colds, distance). ORB_AMBIENT_OTHERS=on keeps it.
+    if (checkSpeaker && process.env.ORB_AMBIENT_OTHERS !== "on") {
+      const sp = await speakerP;
+      if (sp && sp.me === false && !sp.near) return ok({ text: "", language: null, me: false, score: sp.score, near: false, skipped: "not your voice" });
+    }
     // on this laptop, free and offline: Whisper (the orb's recordings are WAV; the browser's go below)
     // (one retry before any paid / rate-limited service — the laptop's Whisper is free and unlimited)
     if (useLocal && !useSarvam) {
