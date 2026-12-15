@@ -1,5 +1,5 @@
 "use client";
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
 import {
   LayoutDashboard,
   Users,
@@ -25,6 +25,7 @@ import {
   Check,
   ArrowRight,
 } from "lucide-react";
+import { Book, Dock } from "./book";
 import { motion, MotionConfig } from "framer-motion";
 import { createClient } from "@supabase/supabase-js";
 import {
@@ -115,7 +116,7 @@ const formLabels: any = {
   renewal: "Renewal date",
 };
 export default function App() {
-  const [filter, setFilter] = useState("");
+  const [boardLimit, setBoardLimit] = useState(25);
   const [cfg, C] = useState<any>(),
     [d, D] = useState<any>(),
     [ready, R] = useState(false),
@@ -127,8 +128,6 @@ export default function App() {
     [pal, K] = useState(false),
     [term, Q] = useState(""),
     [stage, G] = useState(-1),
-    [sort, H] = useState("Newest"),
-    [selected, V] = useState<string[]>([]),
     [edit, A] = useState<any>(),
     [task, J] = useState<any>(),
     [period, W] = useState(1),
@@ -198,7 +197,24 @@ export default function App() {
     E("");
     try {
       const r = await api(path, b);
-      await sync();
+      if (
+        ((path === "activities" && b.type === "Note") ||
+          path.startsWith("notes/")) &&
+        r?.id
+      ) {
+        request.current++;
+        D((old: any) =>
+          old
+            ? {
+                ...old,
+                activities: [
+                  r,
+                  ...old.activities.filter((a: any) => a.id !== r.id),
+                ],
+              }
+            : old,
+        );
+      } else await sync();
       notify("Saved");
       return r;
     } catch (e: any) {
@@ -262,6 +278,7 @@ export default function App() {
   }, []);
   useEffect(() => {
     if (!d?.actor) return;
+    let refresh: ReturnType<typeof setTimeout>;
     const interval = setInterval(() => {
       if (navigator.onLine && !document.hidden) sync();
     }, 60000);
@@ -276,11 +293,16 @@ export default function App() {
             table: "audit_logs",
             filter: "org=eq." + d.org,
           },
-          () => sync(),
+          (event: any) => {
+            if (event.new?.info?.actor === d.actor && pending.current) return;
+            clearTimeout(refresh);
+            refresh = setTimeout(() => sync(), 350);
+          },
         )
         .subscribe();
     return () => {
       clearInterval(interval);
+      clearTimeout(refresh);
       if (channel) client.removeChannel(channel);
     };
   }, [d?.actor]);
@@ -304,6 +326,24 @@ export default function App() {
       B(false);
     }
   }
+  const byId = useMemo(
+    () => new Map<string, any>(d?.leads.map((l: any) => [l.id, l]) || []),
+    [d],
+  );
+  const clients = useMemo(() => (d ? accounts(d) : []), [d]);
+  const due = useMemo(
+    () =>
+      d
+        ? d.followups
+            .filter((f: any) => !f.completed)
+            .sort((a: any, b: any) => Date.parse(a.due) - Date.parse(b.due))
+        : [],
+    [d],
+  );
+  const reportData = useMemo(
+    () => (d && page === "Reports" ? intelligence(d) : null),
+    [page, d],
+  );
   if (!ready)
     return (
       <div className="loading">
@@ -313,7 +353,7 @@ export default function App() {
   if (!d)
     return (
       <main className="login">
-        <Mesh />
+        <div className="sculpture" aria-hidden="true" />
         <form className="card" onSubmit={login}>
           <Brand />
           <h2>Sign in to your workspace</h2>
@@ -340,16 +380,15 @@ export default function App() {
     );
   const owner = d.role === "owner",
     leads: any[] = d.leads,
-    clients = accounts(d),
-    find = (id: string) => leads.find((l) => l.id === id);
+    find = (id: string) => byId.get(id);
   function go(p: string, n = -1) {
-    setFilter("");
+    setBoardLimit(25);
     P(p);
     G(n);
     U(false);
     K(false);
     Q("");
-    V([]);
+
     F("All");
     Z("");
     window.scrollTo(0, 0);
@@ -370,27 +409,6 @@ export default function App() {
       kind: "Call",
     });
   }
-  const list = leads
-    .filter(
-      (l) =>
-        (stage < 0 || l.stage === stage) &&
-        (page !== "Clients" || l.stage === 10) &&
-        (tab !== "Hot" || score(l).n >= 75) &&
-        (tab !== "High" || l.info.priority === "High") &&
-        JSON.stringify(l).toLowerCase().includes(filter.toLowerCase()),
-    )
-    .sort((a, b) =>
-      sort === "Value"
-        ? b.value - a.value
-        : sort === "Score"
-          ? score(b).n - score(a).n
-          : sort === "Name"
-            ? a.name.localeCompare(b.name)
-            : 0,
-    );
-  const due = d.followups
-    .filter((f: any) => !f.completed)
-    .sort((a: any, b: any) => +new Date(a.due) - +new Date(b.due));
   const nav = pages.map((p, i) => {
     const Icon = icons[i];
     return !owner && [7, 8].includes(i) ? null : (
@@ -441,18 +459,6 @@ export default function App() {
   );
   const item = (l: any) => (
     <div key={l.id} className="record">
-      <input
-        type="checkbox"
-        aria-label={"Select " + l.name}
-        checked={selected.includes(l.id)}
-        onChange={() =>
-          V(
-            selected.includes(l.id)
-              ? selected.filter((x) => x !== l.id)
-              : [...selected, l.id],
-          )
-        }
-      />
       <button onClick={() => open(l.id)} className="name">
         {l.name}
         <small>{l.info.contact || l.info.category || l.info.phone}</small>
@@ -565,8 +571,22 @@ export default function App() {
   };
   const paymentList = clients.filter((l: any) => l.balance > 0);
   const renew = clients.filter((l: any) => l.info.renewal);
+  const filteredDue =
+    page === "Follow-ups"
+      ? due.filter(
+          (f: any) =>
+            tab === "All" ||
+            (tab === "Calls" && /call/i.test(f.info.note)) ||
+            (tab === "Today" && day(f.due) === day()) ||
+            (tab === "Upcoming" && +new Date(f.due) > Date.now()) ||
+            (tab === "Overdue" && +new Date(f.due) < Date.now()) ||
+            (tab === "High priority" &&
+              (score(find(f.lead)).n >= 90 ||
+                find(f.lead).info.priority === "High")),
+        )
+      : [];
   const next = due.find((f: any) => +new Date(f.due) > Date.now());
-  const reportData = intelligence(d);
+
   async function enablePush() {
     try {
       if (
@@ -591,6 +611,9 @@ export default function App() {
         {menu && <div className="scrim" onClick={() => U(false)} />}
         <aside className={menu ? "show" : ""}>
           <Brand />
+          <div className="workspace">
+            <BriefcaseBusiness size={16} /> Infinity Web &amp; Apps
+          </div>
           <small>WORKSPACE</small>
           {nav.slice(0, 7)}
           <small>TOOLS</small>
@@ -615,13 +638,22 @@ export default function App() {
             <LogOut />
             Sign out
           </button>
+          <button className="person" onClick={() => go("Settings")}>
+            <span className="avatar">HG</span>
+            <span>
+              Harshavardhan<small>{owner ? "Founder" : d.role}</small>
+            </span>
+          </button>
         </aside>
         <main>
           <header>
             <button className="mobile" onClick={() => U(true)}>
               <Menu />
             </button>
-            <h2>{page}</h2>
+            <h2>
+              <span>Workspace　/　</span>
+              {page}
+            </h2>
             <button
               className="search"
               onClick={() => {
@@ -636,25 +668,27 @@ export default function App() {
             <button aria-label="Notifications" onClick={() => go("Follow-ups")}>
               <Bell />
             </button>
-            <button
-              className="primary"
-              onPointerMove={(e) => {
-                if (e.pointerType === "mouse") {
-                  const box = e.currentTarget.getBoundingClientRect();
-                  e.currentTarget.style.transform =
-                    "translate(" +
-                    (e.clientX - box.left - box.width / 2) * 0.07 +
-                    "px," +
-                    (e.clientY - box.top - box.height / 2) * 0.09 +
-                    "px)";
-                }
-              }}
-              onPointerLeave={(e) => (e.currentTarget.style.transform = "")}
-              onClick={() => open()}
-            >
-              <Plus />
-              Add lead
-            </button>
+            {!["Leads", "Clients"].includes(page) && d.role !== "viewer" && (
+              <button
+                className="primary"
+                onPointerMove={(e) => {
+                  if (e.pointerType === "mouse") {
+                    const box = e.currentTarget.getBoundingClientRect();
+                    e.currentTarget.style.transform =
+                      "translate(" +
+                      (e.clientX - box.left - box.width / 2) * 0.07 +
+                      "px," +
+                      (e.clientY - box.top - box.height / 2) * 0.09 +
+                      "px)";
+                  }
+                }}
+                onPointerLeave={(e) => (e.currentTarget.style.transform = "")}
+                onClick={() => open()}
+              >
+                <Plus />
+                Add lead
+              </button>
+            )}{" "}
             <button className="avatar" onClick={() => go("Settings")}>
               HG
             </button>
@@ -665,7 +699,9 @@ export default function App() {
             </p>
           )}
           <motion.article
+            data-view={page}
             key={page}
+            transition={{ duration: 0.17 }}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
           >
@@ -673,100 +709,10 @@ export default function App() {
               <Dashboard {...{ d, s, open, go, period, setPeriod: W }} />
             )}
             {["Leads", "Clients"].includes(page) && (
-              <>
-                <div className="tools">
-                  <input
-                    placeholder="Search names, tags, notes…"
-                    value={filter}
-                    onChange={(e) => setFilter(e.target.value)}
-                  />
-                  <select value={stage} onChange={(e) => G(+e.target.value)}>
-                    <option value={-1}>All stages</option>
-                    {stages.map((v, i) => (
-                      <option key={v} value={i}>
-                        {v}
-                      </option>
-                    ))}
-                  </select>
-                  <select value={tab} onChange={(e) => F(e.target.value)}>
-                    <option>All</option>
-                    <option>High</option>
-                    <option>Hot</option>
-                  </select>
-                  <select value={sort} onChange={(e) => H(e.target.value)}>
-                    {["Newest", "Score", "Name", "Value"].map((t) => (
-                      <option key={t}>{t}</option>
-                    ))}
-                  </select>
-                  <button
-                    onClick={() =>
-                      download(
-                        "leads.csv",
-                        csv(
-                          list.map((l) => ({
-                            name: l.name,
-                            stage: stages[l.stage],
-                            value: l.value,
-                            ...l.info,
-                            custom: JSON.stringify(l.info.custom),
-                            due: due.find((f: any) => f.lead === l.id)?.due,
-                          })),
-                        ),
-                      )
-                    }
-                  >
-                    Export CSV
-                  </button>
-                  {owner && (
-                    <button onClick={() => go("Import CSV")}>Import CSV</button>
-                  )}
-                </div>
-                {!!selected.length && (
-                  <div className="tools">
-                    {selected.length} selected{" "}
-                    <select
-                      value=""
-                      onChange={(e) =>
-                        run("bulk", { ids: selected, stage: +e.target.value })
-                      }
-                    >
-                      <option disabled value="">
-                        Set stage
-                      </option>
-                      {stages.map((t, i) => (
-                        <option key={t} value={i}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                    {["tags", "assigned", "priority"].map((k) => (
-                      <button
-                        key={k}
-                        onClick={() => {
-                          const v = prompt("Replace " + k);
-                          if (v)
-                            run("bulk", { ids: selected, info: { [k]: v } });
-                        }}
-                      >
-                        Set {k}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <section className="card">
-                  <h3>
-                    {list.length} {page.toLowerCase()}
-                  </h3>
-                  {list.map(item)}
-                  {!list.length && (
-                    <p>
-                      {page === "Clients"
-                        ? "Move a lead to Converted to create a client."
-                        : "Add a lead or import your existing CSV to get started."}
-                    </p>
-                  )}
-                </section>
-              </>
+              <Book
+                key={page + stage + tab}
+                {...{ d, page, stage, tab, open, taskFor, run, busy, go }}
+              />
             )}
             {page === "Pipeline" && (
               <>
@@ -804,6 +750,7 @@ export default function App() {
                       </h3>
                       {leads
                         .filter((l) => l.stage === i)
+                        .slice(0, boardLimit)
                         .map((l) => (
                           <motion.button
                             layoutId={l.id}
@@ -820,6 +767,12 @@ export default function App() {
                             </small>
                           </motion.button>
                         ))}
+                      {leads.filter((l) => l.stage === i).length >
+                        boardLimit && (
+                        <button onClick={() => setBoardLimit((n) => n + 25)}>
+                          Show more
+                        </button>
+                      )}
                     </section>
                   ))}
                 </div>
@@ -858,7 +811,10 @@ export default function App() {
                     <button
                       key={t}
                       className={t === tab ? "active" : ""}
-                      onClick={() => F(t)}
+                      onClick={() => {
+                        F(t);
+                        setBoardLimit(25);
+                      }}
                     >
                       {t}
                     </button>
@@ -886,68 +842,58 @@ export default function App() {
                           ? leads
                               .filter((l) => [1, 2, 3].includes(l.stage))
                               .map(item)
-                          : due
-                              .filter(
-                                (f: any) =>
-                                  tab === "All" ||
-                                  (tab === "Calls" &&
-                                    /call/i.test(f.info.note)) ||
-                                  (tab === "Today" && day(f.due) === day()) ||
-                                  (tab === "Upcoming" &&
-                                    +new Date(f.due) > Date.now()) ||
-                                  (tab === "Overdue" &&
-                                    +new Date(f.due) < Date.now()) ||
-                                  (tab === "High priority" &&
-                                    (score(find(f.lead)).n >= 90 ||
-                                      find(f.lead).info.priority === "High")),
-                              )
-                              .map((f: any) => (
-                                <div className="line" key={f.id}>
-                                  <button onClick={() => open(f.lead)}>
-                                    {find(f.lead)?.name} · {f.info.note}
-                                  </button>
-                                  <small>{display(f.due)}</small>
-                                  <select
-                                    value=""
-                                    onChange={(e) =>
-                                      e.target.value === "custom"
-                                        ? taskFor("followups", f.lead, f.id)
-                                        : run("followups/" + f.id, {
-                                            due: new Date(
-                                              Date.now() +
-                                                Number(e.target.value) * 60000,
-                                            ).toISOString(),
-                                          })
-                                    }
-                                  >
-                                    <option disabled value="">
-                                      Snooze
+                          : filteredDue.slice(0, boardLimit).map((f: any) => (
+                              <div className="line" key={f.id}>
+                                <button onClick={() => open(f.lead)}>
+                                  {find(f.lead)?.name} · {f.info.note}
+                                </button>
+                                <small>{display(f.due)}</small>
+                                <select
+                                  value=""
+                                  onChange={(e) =>
+                                    e.target.value === "custom"
+                                      ? taskFor("followups", f.lead, f.id)
+                                      : run("followups/" + f.id, {
+                                          due: new Date(
+                                            Date.now() +
+                                              Number(e.target.value) * 60000,
+                                          ).toISOString(),
+                                        })
+                                  }
+                                >
+                                  <option disabled value="">
+                                    Snooze
+                                  </option>
+                                  {[15, 30, 60, 1440, 10080].map((n, i) => (
+                                    <option value={n} key={n}>
+                                      {
+                                        [
+                                          "15 min",
+                                          "30 min",
+                                          "1 hour",
+                                          "Tomorrow",
+                                          "Next week",
+                                        ][i]
+                                      }
                                     </option>
-                                    {[15, 30, 60, 1440, 10080].map((n, i) => (
-                                      <option value={n} key={n}>
-                                        {
-                                          [
-                                            "15 min",
-                                            "30 min",
-                                            "1 hour",
-                                            "Tomorrow",
-                                            "Next week",
-                                          ][i]
-                                        }
-                                      </option>
-                                    ))}
-                                    <option value="custom">Custom</option>
-                                  </select>
-                                  <button
-                                    onClick={() =>
-                                      run("followups/" + f.id + "/complete", {})
-                                    }
-                                  >
-                                    <Check />
-                                    Done
-                                  </button>
-                                </div>
-                              ))}
+                                  ))}
+                                  <option value="custom">Custom</option>
+                                </select>
+                                <button
+                                  onClick={() =>
+                                    run("followups/" + f.id + "/complete", {})
+                                  }
+                                >
+                                  <Check />
+                                  Done
+                                </button>
+                              </div>
+                            ))}
+                  {filteredDue.length > boardLimit && (
+                    <button onClick={() => setBoardLimit((n) => n + 25)}>
+                      Show more · {filteredDue.length - boardLimit} remaining
+                    </button>
+                  )}
                   <p className="empty">No matching records</p>
                 </div>
               </>
@@ -1047,10 +993,10 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {Object.keys(reportData.today).map((k) => (
+                    {Object.keys(reportData!.today).map((k) => (
                       <tr key={k}>
                         <td>{k}</td>
-                        {Object.values(reportData)
+                        {Object.values(reportData!)
                           .slice(0, 5)
                           .map((v: any, i) => (
                             <td key={i}>{v[k]}</td>
@@ -1060,7 +1006,7 @@ export default function App() {
                   </tbody>
                 </table>
                 <h3>Tomorrow · highest score first</h3>
-                {reportData.tomorrow.map((f: any) => (
+                {reportData!.tomorrow.map((f: any) => (
                   <button
                     className="line"
                     key={f.id}
@@ -1070,7 +1016,7 @@ export default function App() {
                   </button>
                 ))}
                 <h3>Open leads unchanged for over 7 days</h3>
-                {reportData.stalled.map((l: any) => (
+                {reportData!.stalled.map((l: any) => (
                   <button
                     className="line"
                     key={l.id}
@@ -1311,25 +1257,7 @@ export default function App() {
             )}
           </motion.article>
         </main>
-        <nav>
-          {[0, 1, 3, 4].map((i) => {
-            const Icon = icons[i];
-            return (
-              <button
-                key={i}
-                onClick={() => go(pages[i])}
-                className={page === pages[i] ? "active" : ""}
-              >
-                <Icon />
-                {i ? pages[i] : "Home"}
-              </button>
-            );
-          })}
-          <button onClick={() => U(true)}>
-            <Menu />
-            More
-          </button>
-        </nav>
+        <Dock page={page} go={go} more={() => U(true)} />
         {edit &&
           modal(
             <form onSubmit={saveEdit}>

@@ -129,7 +129,8 @@ export async function action(
     }
     if (resource === "documents") return one("documents", key);
     const d: any = { role, org, actor };
-    for (const t of [
+    // One consistent snapshot and one pooler round trip. Only static SQL identifiers.
+    const tables = [
       "leads",
       "clients",
       "followups",
@@ -139,8 +140,36 @@ export async function action(
       "activities",
       "lead_status_history",
       "projects",
-    ])
-      d[t] = await rows(t, "*", "order by created_at desc");
+    ];
+    const parts = tables.map(
+      (t) =>
+        "coalesce((select json_agg(x order by x.created_at desc) from " +
+        t +
+        " x where org=$1),'[]') as " +
+        t,
+    );
+    if (path === "state") {
+      parts.push(
+        "coalesce((select info from user_settings where org=$1),'{}') as settings",
+        "coalesce((select json_agg(x) from (select id,lead,info,created_at from documents where org=$1)x),'[]') as documents",
+        "coalesce((select json_agg(x) from custom_fields x where org=$1),'[]') as custom_fields",
+      );
+      if (owner)
+        parts.push(
+          "coalesce((select json_agg(x) from (select id,created_at,info-'before'-'after'-'related' as info from csv_imports where org=$1 order by created_at desc)x),'[]') as csv_imports",
+          "coalesce((select json_agg(x) from (select * from audit_logs where org=$1 order by created_at desc limit 100)x),'[]') as audit",
+          "coalesce((select json_agg(x) from (select id,created_at,info-'data' as info from webhook_events where org=$1 order by created_at desc limit 100)x),'[]') as events",
+          "coalesce((select json_agg(x) from (select id,created_at,info,revoked from api_tokens where org=$1)x),'[]') as tokens",
+        );
+    }
+    Object.assign(d, (await q("select " + parts.join(","), [org]))[0]);
+    if (path === "state" && !bot) {
+      if (owner) {
+        d.service = env.INFINITY_CRM_SERVICE_ID;
+        d.webhook = !!env.WEBHOOK_URL;
+      }
+      return d;
+    }
     if (resource === "report") return intelligence(d);
     if (resource === "outstanding")
       return accounts(d).filter((a: any) => a.balance > 0);
@@ -194,6 +223,29 @@ export async function action(
     } else check(path !== "export", "Owner required", 403);
     return d;
   }
+  if (resource === "notes" && key) {
+    const a = await one("activities", key);
+    check(a.info.type === "Note" && a.lead === b.lead, "Invalid note");
+    check(
+      +new Date(a.updated_at) === +new Date(b.version),
+      "This note changed. Refresh before editing.",
+      409,
+    );
+    const delta =
+      b.pinned !== undefined
+        ? { pinned: z.boolean().parse(b.pinned) }
+        : {
+            note: z.string().trim().min(1).max(5000).parse(b.note),
+            editedAt: new Date().toISOString(),
+          };
+    await audit(b.pinned !== undefined ? "note.pin" : "note.edit", a.lead);
+    return (
+      await q(
+        "update activities set info=info||$3::jsonb,updated_at=clock_timestamp() where org=$1 and id=$2 returning *",
+        [org, key, json(delta)],
+      )
+    )[0];
+  }
   async function schedule(
     id: string,
     due: string,
@@ -222,6 +274,8 @@ export async function action(
       info: { ...prev?.info, ...input.info },
     });
     v.info.normalized = phone(v.info.phone);
+    if (v.info.notes !== prev?.info.notes)
+      v.info.noteUpdatedAt = new Date().toISOString();
     if (prev?.stage === 10) {
       const [paid] = await q(
         "select coalesce(sum(amount),0) as n from payments where org=$1 and lead=$2",
