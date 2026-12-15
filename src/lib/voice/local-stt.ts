@@ -29,9 +29,15 @@ export function aiThreads(env: Record<string, string | undefined> = process.env,
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : Math.max(2, Math.floor(cores / 2));
 }
 
+/** Where transformers.js is: tools/voice itself, or inside the American voice's package (kokoro-js ships its own copy). */
+function transformersPath(): string | null {
+  const base = path.join(VOICE_DIR, "package.json");
+  try { return createRequire(base).resolve(TRANSFORMERS); } catch { /* not at the top */ }
+  try { return createRequire(createRequire(base).resolve("kokoro-js")).resolve(TRANSFORMERS); } catch { return null; }
+}
 export function localSttAvailable(): boolean {
   if (process.env.JARVIS_STT === "off-local") return false;
-  try { createRequire(path.join(VOICE_DIR, "package.json")).resolve(TRANSFORMERS); return true; } catch { return false; }
+  return !!transformersPath();
 }
 
 /** 16-bit PCM WAV → mono Float32 at 16 kHz (what Whisper wants). null if it isn't such a WAV. Pure (tested). */
@@ -71,7 +77,7 @@ let asr: Promise<Asr> | null = null;
 async function model(): Promise<Asr> {
   asr ??= (async () => {
     const req = createRequire(path.join(VOICE_DIR, "package.json"));
-    const tf = (await import(/* webpackIgnore: true */ pathToFileURL(req.resolve(TRANSFORMERS)).href)) as { env: { cacheDir: string }; pipeline: (t: string, m: string, o: Record<string, unknown>) => Promise<Asr> };
+    const tf = (await import(/* webpackIgnore: true */ pathToFileURL(transformersPath() ?? req.resolve(TRANSFORMERS)).href)) as { env: { cacheDir: string }; pipeline: (t: string, m: string, o: Record<string, unknown>) => Promise<Asr> };
     tf.env.cacheDir = path.join(VOICE_DIR, "hf-cache");
     // the chosen model (quantised, then full precision); if it can't be fetched, the multilingual one that worked before
     for (const [m, dtype] of [[MODEL(), "q8"], [MODEL(), "fp32"], [FALLBACK_MODEL, "q8"]] as const) {
@@ -107,7 +113,8 @@ export async function localTranscribe(audio: Blob): Promise<{ text: string; lang
 
 /** Start loading (and on first run downloading) the model now, so the first "Jarvis" isn't slow. */
 export function warmLocalStt() {
-  if (!localSttAvailable()) return;
+  if (process.env.JARVIS_STT === "off-local") { console.warn("[stt] the laptop's own speech recognition is OFF (JARVIS_STT=off-local) — every clip goes to Groq, which has a daily limit"); return; }
+  if (!localSttAvailable()) { console.warn(`[stt] the laptop's own speech recognition isn't installed (no transformers.js in ${VOICE_DIR}) — using Groq until it is; installing it now…`); return; }
   void model().then(() => console.info(`[stt] speech recognition on this laptop is ready (${loaded || MODEL()})`)).catch((e) => console.warn("[stt] couldn't load speech recognition on this laptop:", (e as Error).message));
 }
 
