@@ -1,4 +1,4 @@
-const cache = "infinity-static-1";
+const cache = "infinity-static-3";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches
@@ -30,3 +30,4 @@ self.addEventListener("notificationclick", (e) => {
     clients.openWindow("/?lead=" + encodeURIComponent(e.notification.data)),
   );
 });
+

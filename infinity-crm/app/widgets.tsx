@@ -57,13 +57,13 @@ export function Mesh() {
     >
       <defs>
         <linearGradient id="wave">
-          <stop stopColor="#6355f6" stopOpacity="0" />
-          <stop offset=".45" stopColor="#7856ff" />
+          <stop stopColor="#c3efff" stopOpacity="0" />
+          <stop offset=".45" stopColor="#297fff" />
           <stop offset=".78" stopColor="#43dfff" />
-          <stop offset="1" stopColor="#4f5fff" />
+          <stop offset="1" stopColor="#134ce8" />
         </linearGradient>
       </defs>
-      {Array.from({ length: 52 }, (_, i) => (
+      {Array.from({ length: 24 }, (_, i) => (
         <path
           key={i}
           d={`M0 ${156 + i} C340 ${275 - i * 4} 350 ${-144 + i * 9} 580 ${115 + i} S790 ${164 - i * 5} 1020 ${20 + i * 3}`}
@@ -79,7 +79,26 @@ export function Mesh() {
 export function Brand() {
   return (
     <div className="brand">
-      <Logo size={40} strokeWidth={2.6} />
+      <svg
+        width="39"
+        height="32"
+        viewBox="0 0 44 32"
+        fill="none"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id="orbitBlue" x1="0" y1="0" x2="1" y2="1">
+            <stop stopColor="#0951ff" />
+            <stop offset=".5" stopColor="#1acaff" />
+            <stop offset="1" stopColor="#164cf9" />
+          </linearGradient>
+        </defs>
+        <path
+          d="M22 16C14 6 11 5 6 10S4 25 11 25C18 25 26 7 33 7S43 17 38 22S29 26 22 16Z"
+          stroke="url(#orbitBlue)"
+          strokeWidth="6"
+        />
+      </svg>
       Infinity <small>CRM</small>
     </div>
   );
@@ -109,7 +128,9 @@ export function Counter({ value, prefix = "" }: any) {
   return (
     <strong>
       {prefix}
-      {Number(n).toLocaleString("en-IN", { maximumFractionDigits: 2 })}
+      {Number(n).toLocaleString("en-IN", {
+        maximumFractionDigits: prefix ? 2 : 0,
+      })}
     </strong>
   );
 }
@@ -125,7 +146,7 @@ export function Countdown({ due }: any) {
       className="ring"
       style={{
         background:
-          "conic-gradient(#54dcf8 " + (s % 3600) / 36 + "%,#272d48 0)",
+          "conic-gradient(#086cff " + (s % 3600) / 36 + "%,#dde6fa 0)",
       }}
     >
       <span>
@@ -291,12 +312,12 @@ export function Dashboard({ d, s, open, go, period, setPeriod }: any) {
               >
                 <defs>
                   <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-                    <stop stopColor="#7669ff" stopOpacity=".6" />
-                    <stop offset="1" stopColor="#7669ff" stopOpacity="0" />
+                    <stop stopColor="#397fff" stopOpacity=".6" />
+                    <stop offset="1" stopColor="#397fff" stopOpacity="0" />
                   </linearGradient>
                 </defs>
                 <CartesianGrid
-                  stroke="#25283d"
+                  stroke="#dce5f5"
                   vertical={false}
                   strokeDasharray="4 5"
                 />
@@ -316,14 +337,14 @@ export function Dashboard({ d, s, open, go, period, setPeriod }: any) {
                 />
                 <Tooltip
                   contentStyle={{
-                    background: "#15172b",
-                    borderColor: "#373654",
+                    background: "#ffffff",
+                    borderColor: "#dfe7ff",
                   }}
                 />
                 <Area
                   dataKey="Revenue"
                   type="monotone"
-                  stroke="#9085ff"
+                  stroke="#155bff"
                   strokeWidth={3}
                   fill="url(#area)"
                   isAnimationActive={false}

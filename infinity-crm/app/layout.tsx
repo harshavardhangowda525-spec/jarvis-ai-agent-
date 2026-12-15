@@ -6,7 +6,7 @@ export const metadata = {
   appleWebApp: { capable: true, title: "Infinity CRM" },
 };
 export const viewport = {
-  themeColor: "#090b13",
+  themeColor: "#edf5ff",
   width: "device-width",
   initialScale: 1,
 };
@@ -17,3 +17,4 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     </html>
   );
 }
+
