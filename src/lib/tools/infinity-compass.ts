@@ -199,7 +199,7 @@ export const compassOpenTool: ToolDefinition<Record<string, never>> = {
   name: "compass_open",
   agentScope: "jarvis",
   activityLabel: "Opening Infinity Compass",
-  description: "Open Infinity Compass (the CRM) for the user in their own browser (a new window, never inside JARVIS): 'open Compass', 'open my CRM', 'let's start today's business work'.",
+  description: "Open Infinity Compass (the CRM) for the user in their own browser (a new window, never inside JARVIS): 'open Compass', 'open my CRM', 'pull up my business work', 'let's start today's business work'.",
   schema: z.object({}),
   inputSchema: { type: "object", properties: {} },
   async execute() {

@@ -29,7 +29,12 @@ export function compassLogin(env = process.env, read = () => { try { return fs.r
 }
 
 /** "open compass", "open my crm", "pull up the crm"… Pure (tested). */
-export const isOpenCompass = (t) => /\b(open|pull up|show|bring up|launch|go to)\b.{0,20}\b(compass|crm)\b/i.test(String(t || ""));
+export const isOpenCompass = (t) => {
+  const s = String(t || "");
+  return /\b(open|pull up|show|bring up|launch|go to)\b.{0,20}\b(compass|crm)\b/i.test(s)
+    // "pull up my business work", "let's start today's business work", "open business work"
+    || /\b(open|pull up|pull|show|bring up|launch|start|let'?s start|begin)\b.{0,25}\bbusiness (work|stuff|day|tasks?)\b/i.test(s);
+};
 
 const EMAIL = 'input[type="email"], input[name*="email" i], input[autocomplete="username"], input[placeholder*="email" i]';
 const PASS = 'input[type="password"]';
