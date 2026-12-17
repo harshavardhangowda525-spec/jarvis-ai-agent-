@@ -1,6 +1,7 @@
 import "server-only";
 import type { Notice, Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db";
+import { paidAllowed } from "@/lib/ai/paid-budget";
 import { recordActivity } from "@/lib/activity/record";
 import type { AiConfig } from "@/lib/env";
 import { completeDetailed } from "@/lib/ai/complete";
@@ -107,6 +108,7 @@ export function priceOf(provider: string, model: string): [number, number] {
   const m = model.toLowerCase();
   if (["claude", "antigravity", "codex", "ollama"].includes(provider)) return [0, 0];
   if (provider === "anthropic") return /opus/.test(m) ? [15, 75] : /haiku/.test(m) ? [1, 5] : [3, 15];
+  if (provider === "aicredits") return [1, 5]; // Claude Haiku via AI Credits (estimate; JARVIS_MONTHLY_BUDGET_INR caps it)
   if (provider === "groq") return [0.1, 0.3];
   if (provider === "cerebras") return [0.1, 0.3];
   if (provider === "gemini") return /pro/.test(m) ? [1.25, 10] : [0.1, 0.4];
@@ -140,6 +142,7 @@ export async function metered(userId: string, feature: string, configs: AiConfig
   const s = await getProactive(userId);
   const u = await usageSummary(userId);
   const b = budgetLeft(s, u.today.cost, u.month.cost);
+  if (configs.some((c) => c.provider === "aicredits") && !(await paidAllowed(userId).catch(() => true))) configs = configs.filter((c) => c.provider !== "aicredits");
   const free = configs.filter((c) => priceOf(c.provider, c.model)[0] === 0);
   const order = b.ok ? [...free, ...configs.filter((c) => !free.includes(c))] : free;
   if (!order.length) throw new BudgetError(`AI skipped: ${b.why}.`);

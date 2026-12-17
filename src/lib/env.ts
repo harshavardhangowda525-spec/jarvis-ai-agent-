@@ -66,6 +66,10 @@ export const env = {
   // OpenRouter (OpenAI-compatible aggregator; has free models).
   openrouterApiKey: read("OPENROUTER_API_KEY"),
   openrouterModel: read("OPENROUTER_MODEL"),
+  // AI Credits (OpenAI-compatible gateway; Claude Haiku). Capped by JARVIS_MONTHLY_BUDGET_INR.
+  aicreditsApiKey: read("AICREDITS_API_KEY"),
+  aicreditsBaseUrl: read("AICREDITS_BASE_URL"),
+  aicreditsModel: read("AICREDITS_MODEL"),
   // Cerebras (OpenAI-compatible, very fast, free tier).
   cerebrasApiKey: read("CEREBRAS_API_KEY"),
   cerebrasModel: read("CEREBRAS_MODEL"),
@@ -379,10 +383,11 @@ const AI_DEFAULT_MODEL: Record<string, string> = {
 };
 
 /** Order tried when falling back (a provider is skipped if not configured). */
-const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "claude2", "antigravity", "codex", "ollama"];
+const AI_FALLBACK_ORDER = ["aicredits", "groq", "gemini", "cerebras", "openrouter", "openai", "anthropic", "claude", "claude2", "antigravity", "codex", "ollama"];
 
 /** Human labels for the provider picker. */
 export const AI_PROVIDER_LABELS: Record<string, string> = {
+  aicredits: "Claude Haiku (AI Credits, paid — monthly cap)",
   groq: "Groq (fast, free)",
   gemini: "Google Gemini (free)",
   cerebras: "Cerebras (very fast, free)",
@@ -419,6 +424,12 @@ function buildAiConfig(provider: string, brain?: BrainEndpoint | null): AiConfig
         ? { provider, kind: "openai", apiKey: env.groqApiKey,
             baseUrl: "https://api.groq.com/openai/v1",
             model: env.groqModel || AI_DEFAULT_MODEL.groq }
+        : null;
+    case "aicredits":
+      return env.aicreditsApiKey
+        ? { provider, kind: "openai", apiKey: env.aicreditsApiKey,
+            baseUrl: (env.aicreditsBaseUrl || "https://api.aicredits.in/v1").replace(/\/+$/, ""),
+            model: env.aicreditsModel || "anthropic/claude-haiku-5.5" }
         : null;
     case "cerebras":
       return env.cerebrasApiKey
