@@ -51,7 +51,7 @@ export class WhatsAppWeb {
     this.fetch = fetchImpl; this.link = link; this.launchImpl = launch; this.env = env; this.linkedFile = linkedFile;
     this.ctx = null; this.page = null; this.sendPage = null; this.opening = null;
     this.loggedIn = false; this.needsQr = false; this.sent = []; this.inbox = []; this.lastScan = 0; this.timer = null; this.stopped = false;
-    this.pollMs = env.JARVIS_LOCAL_URL ? 3000 : 12000;
+    this.pollMs = Number(env.WHATSAPP_POLL_MS) || (env.JARVIS_LOCAL_URL ? 8000 : 15000); // each check-in is a database read
   }
 
   start() {
