@@ -38,7 +38,8 @@ export async function setProactive(userId: string, patch: Partial<ProactiveSetti
 /** Checkpoints for the background checks (internal bookkeeping, never a permission change). */
 export async function markRun(userId: string, name: string, at = new Date()) {
   const s = await getProactive(userId);
-  await write(userId, { ...s, lastRuns: { ...s.lastRuns, [name]: at.toISOString() } });
+  const runs = Object.entries({ ...s.lastRuns, [name]: at.toISOString() }).sort((a, b) => b[1].localeCompare(a[1])).slice(0, 80); // old daily checkpoints fall off
+  await write(userId, { ...s, lastRuns: Object.fromEntries(runs) });
 }
 export class ProactiveError extends Error {}
 

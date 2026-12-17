@@ -149,3 +149,41 @@ export function trackedLink(website: string, postId: string): string | null {
   u.searchParams.set("utm_source", "instagram"); u.searchParams.set("utm_medium", "reel"); u.searchParams.set("utm_campaign", postId.slice(-8));
   return u.toString();
 }
+
+// ---- research budget & honesty checks --------------------------------------------------------------------
+/** Hashtag Search allows 30 unique hashtags per rolling 7 days. Which of these can we look up now? Pure. */
+export function hashtagBudget(log: { tag: string; at: string }[], now: Date, want: string[], limit = 30): { allowed: string[]; used: number; left: number } {
+  const week = log.filter((l) => now.getTime() - Date.parse(l.at) < 7 * 86_400_000);
+  const used = new Set(week.map((l) => l.tag.toLowerCase()));
+  const allowed: string[] = [];
+  for (const t of want.map((x) => x.replace(/^#/, "").toLowerCase()).filter(Boolean)) {
+    if (used.has(t) || allowed.includes(t)) { if (!allowed.includes(t)) allowed.push(t); continue; } // re-searching a tag already counted is free
+    if (used.size + allowed.filter((a) => !used.has(a)).length >= limit) break;
+    allowed.push(t);
+  }
+  const fresh = allowed.filter((a) => !used.has(a)).length;
+  return { allowed, used: used.size, left: Math.max(0, limit - used.size - fresh) };
+}
+/** Every number JARVIS says must come from real data (the evidence it was given) or your profile. Pure. */
+export function numbersGrounded(text: string, sources: string[]): { ok: boolean; unknown: string[] } {
+  const norm = (s: string) => s.replace(/(\d),(?=\d)/g, "$1");
+  const allowed = new Set(sources.flatMap((s) => norm(s).match(/\d+(?:\.\d+)?/g) ?? []));
+  const unknown = (norm(text).match(/\d+(?:\.\d+)?/g) ?? []).filter((n) => !allowed.has(n) && !/^(1|2|3)$/.test(n)); // "3 ideas", "1 reel" are fine
+  return { ok: !unknown.length, unknown };
+}
+/** Same idea again within 30 days? (hooks sharing most of their words) Pure. */
+export function isRepeatIdea(hook: string, recent: string[]): boolean {
+  const a = words(hook);
+  if (a.size < 2) return recent.some((r) => r.trim().toLowerCase() === hook.trim().toLowerCase());
+  return recent.some((r) => { const b = words(r); if (b.size < 2) return false; let both = 0; for (const w of a) if (b.has(w)) both++; return both / Math.min(a.size, b.size) >= 0.6; });
+}
+export const ideaFingerprint = (hook: string) => [...words(hook)].sort().join(" ").slice(0, 200);
+/** Hour/minute in a timezone → the Date of that local time today. Pure. */
+export function localTimeToday(now: Date, tz: string, hhmm: string): Date {
+  const [h, m] = hhmm.split(":").map(Number);
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(now);
+  const g = (t: string) => Number(f.find((p) => p.type === t)?.value);
+  const asUtc = Date.UTC(g("year"), g("month") - 1, g("day"), g("hour") % 24, g("minute"));
+  const offset = asUtc - Math.floor(now.getTime() / 60_000) * 60_000;
+  return new Date(Date.UTC(g("year"), g("month") - 1, g("day"), h, m) - offset);
+}

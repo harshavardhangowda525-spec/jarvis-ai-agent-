@@ -64,3 +64,27 @@ describe("Instagram analytics", () => {
     expect(trackedLink("", "x")).toBeNull();
   });
 });
+
+import { hashtagBudget, numbersGrounded, isRepeatIdea, localTimeToday } from "@/lib/instagram/analytics";
+describe("Instagram research guards", () => {
+  it("keeps Hashtag Search within 30 unique tags per rolling 7 days", () => {
+    const now = new Date("2026-12-17T10:00:00Z");
+    const log = Array.from({ length: 29 }, (_, i) => ({ tag: `t${i}`, at: "2026-12-15T10:00:00Z" }));
+    const b = hashtagBudget(log, now, ["#t1", "#new1", "#new2"]);
+    expect(b.allowed).toEqual(["t1", "new1"]); expect(b.left).toBe(0);
+    expect(hashtagBudget([{ tag: "old", at: "2026-12-01T00:00:00Z" }], now, ["a"]).used).toBe(0);
+  });
+  it("never lets JARVIS say a number that isn't in the evidence", () => {
+    expect(numbersGrounded("Before-and-after videos are doing about 4.2 times the normal views", ["multiple 4.2"]).ok).toBe(true);
+    expect(numbersGrounded("It got 50,000 views", ["views 50000"]).ok).toBe(true);
+    expect(numbersGrounded("It got 90,000 views", ["views 50000"])).toEqual({ ok: false, unknown: ["90000"] });
+    expect(numbersGrounded("for ₹10,000", ["₹10,000"]).ok).toBe(true);
+  });
+  it("doesn't repeat an idea within 30 days", () => {
+    expect(isRepeatIdea("Your Instagram page is not a website", ["your instagram page is not a website and it costs you"])).toBe(true);
+    expect(isRepeatIdea("Three signs your café needs online orders", ["Your Instagram page is not a website"])).toBe(false);
+  });
+  it("finds 5:15 PM IST today", () => {
+    expect(localTimeToday(new Date("2026-12-17T06:00:00Z"), "Asia/Kolkata", "17:15").toISOString()).toBe("2026-12-17T11:45:00.000Z");
+  });
+});

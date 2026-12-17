@@ -35,13 +35,17 @@ export interface IgSettings {
   tokenWarnedAt: string | null;
   /** "post this <path>" by voice: the laptop picks it up */
   wantIntake: string[];
+  /** Hashtag Search budget: tags looked up (30 unique per rolling 7 days) */
+  hashtagLog: { tag: string; at: string }[];
+  /** the one outside-the-window interruption a day */
+  urgentDay: string | null;
 }
-const DEFAULTS: IgSettings = { profile: DEFAULT_PROFILE, mode: "autopilot", dryRun: false, stopped: false, rotation: 0, tokenExpiresAt: null, tokenWarnedAt: null, wantIntake: [] };
+const DEFAULTS: IgSettings = { profile: DEFAULT_PROFILE, mode: "autopilot", dryRun: false, stopped: false, rotation: 0, tokenExpiresAt: null, tokenWarnedAt: null, wantIntake: [], hashtagLog: [], urgentDay: null };
 
 export async function getSettings(userId: string): Promise<IgSettings> {
   const row = await db().integration.findUnique({ where: { userId_provider: { userId, provider: SETTINGS } }, select: { metadata: true } });
   const m = (row?.metadata ?? {}) as Partial<IgSettings>;
-  return { ...DEFAULTS, ...m, profile: { ...DEFAULT_PROFILE, ...(m.profile ?? {}) }, wantIntake: Array.isArray(m.wantIntake) ? m.wantIntake : [] };
+  return { ...DEFAULTS, ...m, profile: { ...DEFAULT_PROFILE, ...(m.profile ?? {}) }, wantIntake: Array.isArray(m.wantIntake) ? m.wantIntake : [], hashtagLog: Array.isArray(m.hashtagLog) ? m.hashtagLog : [] };
 }
 export async function saveSettings(userId: string, patch: Partial<IgSettings>): Promise<IgSettings> {
   const next = { ...(await getSettings(userId)), ...patch };
