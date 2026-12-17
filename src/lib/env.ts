@@ -211,7 +211,7 @@ export const env = {
   // A per-user OAuth connection (Integration table) takes precedence when present.
   instagramAccessToken: read("INSTAGRAM_ACCESS_TOKEN"),
   instagramBusinessId: read("INSTAGRAM_BUSINESS_ID"),
-  instagramGraphVersion: read("INSTAGRAM_GRAPH_VERSION") || "v21.0",
+  instagramGraphVersion: read("INSTAGRAM_GRAPH_VERSION") || "v26.0", // v21.0 is removed by Meta on 2027-01-21
   // DARWIN lead-discovery service (optional). EV talks to it for REAL leads; if
   // unset, EV honestly reports lead discovery isn't wired and never fakes leads.
   darwinApiUrl: read("DARWIN_API_URL"),

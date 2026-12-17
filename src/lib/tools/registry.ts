@@ -48,6 +48,7 @@ import { saveContactTool } from "./personal";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
 import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
+import { instagramManagerTool } from "./instagram-manager";
 import { compassSummaryTool, compassCrmTool, compassOpenTool } from "./compass-summary";
 import { portalOverviewTool, portalProjectTool, portalReplyTool } from "./portal";
 import { niosTool } from "./nios";
@@ -122,6 +123,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   whatsappConnectTool as ToolDefinition,
   quotationPrepareTool as ToolDefinition,
   quotationWhatsAppTool as ToolDefinition,
+  instagramManagerTool as ToolDefinition,
   compassSummaryTool as ToolDefinition,
   compassCrmTool as ToolDefinition,
   compassOpenTool as ToolDefinition,

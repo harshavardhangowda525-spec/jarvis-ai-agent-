@@ -11,6 +11,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(websites?|demos?|aston|landing page|site)\b/i, ["aston_demo", "website_project"]],
   [/\b(quot(e|es|ation|ations)|estimates?|proposals?|pdf)\b/i, ["quotation_prepare", "quotation_whatsapp"]],
   [/\b(whats ?app|wa|message (him|her|them|the client))\b/i, ["whatsapp_send", "whatsapp_inbox", "whatsapp_connect", "quotation_whatsapp"]],
+  [/\b(insta(gram)?|ig|reels?|posts?|captions?|kill switch|dry run)\b/i, ["instagram_manager"]],
   [/\b(3d|friday|blender|model of)\b/i, ["friday_model"]],
   [/\b(razorpay|payments?|paid|money|revenue|earn(ed|ings)?|made today|owes?|owed|payment links?|payouts?|pay (the |my )?(vendor|freelancer|supplier)|upi)\b/i, ["razorpay_summary", "razorpay_payment_link", "razorpay_payout_request"]],
   [/\b(yesterday|catch me up|daddy'?s home|i'?m home|welcome home|what happened|report)\b/i, ["welcome_home_report"]],

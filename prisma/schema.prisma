@@ -70,6 +70,7 @@ model User {
   callSettings        CallSettings?
   ownerCalls          OwnerCall[]
   agentCalls          AgentCall[]
+  igPosts             IgPost[]
   desktopTasks        DesktopTask[]
   contacts            Contact[]
   personalCalls       PersonalCall[]
@@ -2100,4 +2101,46 @@ model AgentCall {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt])
+}
+
+/// Instagram Manager: one finished video from intake to live post. The fingerprint (sha256 of the file)
+/// makes the same video impossible to queue twice; containerId/mediaId make a retry never post twice.
+model IgPost {
+  id            String    @id @default(cuid())
+  userId        String
+  fingerprint   String
+  fileName      String
+  localPath     String
+  sizeBytes     Int
+  durationSec   Float?
+  width         Int?
+  height        Int?
+  specs         Json?
+  analysis      Json?
+  captions      Json?
+  caption       String?
+  originalCaption String?
+  altText       String?
+  coverOffsetMs Int?
+  mode          String    @default("autopilot")
+  status        String    @default("inbox")
+  holdReason    String?
+  scheduledFor  DateTime?
+  scheduleNote  String?
+  containerId   String?
+  mediaId       String?
+  permalink     String?
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  leaseUntil    DateTime?
+  lastError     String?
+  dryRun        Boolean   @default(false)
+  postedAt      DateTime?
+  announcedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fingerprint])
+  @@index([userId, status, scheduledFor])
 }

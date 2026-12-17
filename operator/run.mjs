@@ -25,6 +25,7 @@ import { CornerOrb } from "./src/desktop/orb.mjs";
 import { RemoteTicks } from "./src/ticks.mjs";
 import { WhatsAppWeb } from "./src/whatsapp/web.mjs";
 import { CompassOpener } from "./src/crm/compass.mjs";
+import { InstagramInbox } from "./src/instagram/inbox.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -79,6 +80,9 @@ new RemoteTicks().start();
 // WhatsApp from your own number: WhatsApp Web kept open in JARVIS's browser (OPERATOR_WHATSAPP=off turns it off)
 const whatsapp = new WhatsAppWeb();
 whatsapp.start();
+// Instagram Manager: videos dropped in Jarvis\Instagram\Inbox are captioned and posted (official API only)
+const instagram = new InstagramInbox({ orb });
+instagram.start();
 // the Stop button on the "JARVIS is working" label stops whatever JARVIS is doing
 mgr.onUserStop = () => { session.stop(); finder.stop(); desktop.stop(); };
 
@@ -87,6 +91,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, async () => {
     log.info("Shutting down…");
     desktop.stopLoop();
+    instagram.stop();
     await calls.close();
     await whatsapp.stop();
     await mgr.close();

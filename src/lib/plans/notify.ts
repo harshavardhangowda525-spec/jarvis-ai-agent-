@@ -36,7 +36,7 @@ export async function sendWhatsapp(text: string, params: string[], f: typeof fet
   const body = env.whatsappPlanTemplate
     ? { messaging_product: "whatsapp", to, type: "template", template: { name: env.whatsappPlanTemplate, language: { code: env.whatsappTemplateLang }, components: [{ type: "body", parameters: params.map((p) => ({ type: "text", text: p })) }] } }
     : { messaging_product: "whatsapp", to, type: "text", text: { body: text, preview_url: true } };
-  const r = await f(`https://graph.facebook.com/v21.0/${encodeURIComponent(env.whatsappPhoneNumberId)}/messages`, {
+  const r = await f(`https://graph.facebook.com/${env.instagramGraphVersion}/${encodeURIComponent(env.whatsappPhoneNumberId)}/messages`, {
     method: "POST", headers: { Authorization: `Bearer ${env.whatsappAccessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify(body), signal: AbortSignal.timeout(20_000),
   });
