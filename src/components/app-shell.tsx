@@ -27,6 +27,8 @@ const TABS = [
   { href: "/dashboard/conversations", label: "Conversations" },
   { href: "/dashboard/payments", label: "Payments" },
   { href: "/dashboard/intel", label: "Business Intelligence" },
+  { href: "/dashboard/intelligence", label: "Intelligence Centre" },
+  { href: "/dashboard/instagram", label: "Instagram" },
   { href: "/dashboard/nexus", label: "Agent Command Nexus" },
   { href: "/dashboard/activity", label: "Activity Center" },
 ];

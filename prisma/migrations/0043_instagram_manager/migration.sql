@@ -1,0 +1,40 @@
+-- Instagram Manager: the video queue (intake → captions → scheduled → posted)
+CREATE TABLE "IgPost" (
+    "id" TEXT NOT NULL,
+    "userId" TEXT NOT NULL,
+    "fingerprint" TEXT NOT NULL,
+    "fileName" TEXT NOT NULL,
+    "localPath" TEXT NOT NULL,
+    "sizeBytes" INTEGER NOT NULL,
+    "durationSec" DOUBLE PRECISION,
+    "width" INTEGER,
+    "height" INTEGER,
+    "specs" JSONB,
+    "analysis" JSONB,
+    "captions" JSONB,
+    "caption" TEXT,
+    "originalCaption" TEXT,
+    "altText" TEXT,
+    "coverOffsetMs" INTEGER,
+    "mode" TEXT NOT NULL DEFAULT 'autopilot',
+    "status" TEXT NOT NULL DEFAULT 'inbox',
+    "holdReason" TEXT,
+    "scheduledFor" TIMESTAMP(3),
+    "scheduleNote" TEXT,
+    "containerId" TEXT,
+    "mediaId" TEXT,
+    "permalink" TEXT,
+    "attempts" INTEGER NOT NULL DEFAULT 0,
+    "nextAttemptAt" TIMESTAMP(3),
+    "leaseUntil" TIMESTAMP(3),
+    "lastError" TEXT,
+    "dryRun" BOOLEAN NOT NULL DEFAULT false,
+    "postedAt" TIMESTAMP(3),
+    "announcedAt" TIMESTAMP(3),
+    "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    "updatedAt" TIMESTAMP(3) NOT NULL,
+    CONSTRAINT "IgPost_pkey" PRIMARY KEY ("id")
+);
+CREATE UNIQUE INDEX "IgPost_userId_fingerprint_key" ON "IgPost"("userId", "fingerprint");
+CREATE INDEX "IgPost_userId_status_scheduledFor_idx" ON "IgPost"("userId", "status", "scheduledFor");
+ALTER TABLE "IgPost" ADD CONSTRAINT "IgPost_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE;

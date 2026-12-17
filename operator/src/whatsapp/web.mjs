@@ -111,7 +111,7 @@ export class WhatsAppWeb {
     this.fetch = fetchImpl; this.link = link; this.launchImpl = launch; this.env = env; this.linkedFile = linkedFile;
     this.ctx = null; this.page = null; this.sendPage = null; this.opening = null;
     this.loggedIn = false; this.needsQr = false; this.sent = []; this.inbox = []; this.lastScan = 0; this.timer = null; this.stopped = false;
-    this.pollMs = env.JARVIS_LOCAL_URL ? 1000 : 12000; // on the laptop: pick up a message within a second
+    this.pollMs = Number(env.WHATSAPP_POLL_MS) || (env.JARVIS_LOCAL_URL ? 2000 : 15000); // each check-in is a database read: 2 s on the laptop keeps replies quick without keeping the database awake 24/7
   }
 
   start() {

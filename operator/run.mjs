@@ -28,6 +28,8 @@ import { OrbSpeaker } from "./src/spotify/speaker.mjs";
 import { TvBridge } from "./src/tv/tv.mjs";
 import { InstagramDM } from "./src/outreach/instagram.mjs";
 import { CompassOpener } from "./src/crm/compass.mjs";
+import { InstagramInbox } from "./src/instagram/inbox.mjs";
+import { ProactiveVoice } from "./src/proactive/voice.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -92,6 +94,12 @@ tv.start();
 // Instagram DMs from your own account: Instagram in JARVIS's browser (OPERATOR_INSTAGRAM=off turns it off)
 const instagram = new InstagramDM();
 instagram.start();
+// Instagram Manager: videos dropped in Jarvis\Instagram\Inbox are captioned and posted (official API only)
+const igManager = new InstagramInbox({ orb });
+igManager.start();
+// Proactive JARVIS: speaks up by itself when something needs you (JARVIS decides what and when)
+const proactive = new ProactiveVoice({ orb });
+if (process.env.OPERATOR_DESKTOP !== "off") proactive.start();
 // the Stop button on the "JARVIS is working" label stops whatever JARVIS is doing
 mgr.onUserStop = () => { session.stop(); finder.stop(); desktop.stop(); };
 
@@ -100,6 +108,9 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, async () => {
     log.info("Shutting down…");
     desktop.stopLoop();
+    instagram.stop?.();
+    igManager.stop();
+    proactive.stop();
     await calls.close();
     await whatsapp.stop();
     await speaker.stop();

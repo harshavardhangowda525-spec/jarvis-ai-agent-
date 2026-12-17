@@ -11,12 +11,32 @@ import { sendQuotation } from "@/lib/robin/quotes";
  */
 const PROVIDER = "whatsapp_web";
 
+const LOG = "whatsapp_web_log"; // what went out + new chats: written only when something happened
+
+/**
+ * Two rows: the small one the laptop checks every few seconds (queue, device, counters) and the log
+ * (sent / inbox). The laptop's check-in used to read and rewrite everything every 3 s, which used up the
+ * database's monthly transfer — now it touches ~1 KB, and writes only when something changed.
+ */
 async function load(userId: string): Promise<WaState> {
   const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
   return readState(row?.metadata);
 }
+async function loadLog(userId: string): Promise<{ sent: WaSent[]; inbox: WaInbox[] }> {
+  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: LOG } }, select: { metadata: true } });
+  const m = (row?.metadata ?? {}) as { sent?: WaSent[]; inbox?: WaInbox[] };
+  return { sent: Array.isArray(m.sent) ? m.sent : [], inbox: Array.isArray(m.inbox) ? m.inbox : [] };
+}
+async function saveLog(userId: string, l: { sent: WaSent[]; inbox: WaInbox[] }) {
+  const metadata = { sent: l.sent.slice(-20), inbox: l.inbox.slice(-40) } as unknown as object;
+  await getDb().integration.upsert({
+    where: { userId_provider: { userId, provider: LOG } },
+    update: { metadata }, create: { userId, provider: LOG, metadata, status: "connected" },
+  });
+}
 async function save(userId: string, s: WaState) {
-  const metadata = s as unknown as object;
+  // the hot row never carries the log (older versions kept it here — moved out on the first save)
+  const metadata = { ...s, sent: [], inbox: [] } as unknown as object;
   const status = s.device.loggedIn ? "connected" : "disconnected";
   await getDb().integration.upsert({
     where: { userId_provider: { userId, provider: PROVIDER } },
@@ -66,8 +86,9 @@ export async function queueWhatsAppChat(userId: string, m: { chat: string; text:
 }
 
 export async function whatsappStatus(userId: string) {
-  const s = await load(userId);
-  return { online: deviceOnline(s), loggedIn: s.device.loggedIn, needsQr: s.device.needsQr, queued: s.queue.length, sentToday: s.day === dayKey() ? s.count : 0, cap: Number.isFinite(dailyCap()) ? dailyCap() : "unlimited", sent: s.sent.slice(-10).reverse(), inbox: s.inbox.slice(-20).reverse() };
+  const [s, l] = await Promise.all([load(userId), loadLog(userId)]);
+  const sent = [...s.sent, ...l.sent], inbox = [...s.inbox, ...l.inbox];
+  return { online: deviceOnline(s), loggedIn: s.device.loggedIn, needsQr: s.device.needsQr, queued: s.queue.length, sentToday: s.day === dayKey() ? s.count : 0, cap: Number.isFinite(dailyCap()) ? dailyCap() : "unlimited", sent: sent.slice(-10).reverse(), inbox: inbox.slice(-20).reverse() };
 }
 
 /** "Connect WhatsApp": the laptop opens WhatsApp Web so you can scan the QR. */
@@ -85,20 +106,32 @@ export async function deviceCheckIn(userId: string, r: { loggedIn: boolean; need
   if (outreach) for (const m of r.inbox ?? []) await outreach.optOutByReply(userId, m.chat, m.text).catch(() => false);
   const s = await load(userId);
   const today = dayKey();
-  if (s.day !== today) { s.day = today; s.count = 0; }
-  s.device = { loggedIn: r.loggedIn, needsQr: r.needsQr, seen: new Date().toISOString() };
-  for (const x of r.sent ?? []) {
-    // only new messages you started count toward the daily limit; replies don't
-    const reply = !!(x as { chat?: string }).chat || (s.replyIds ?? []).includes(x.id);
-    s.sent.push(x); if (x.ok && !reply) s.count++;
-    // a quotation that really went out on WhatsApp → marked sent in the CRM (stage moves to "quotation sent")
-    if (x.ok && x.file?.kind === "quotation") await sendQuotation(userId, x.file.id, { via: "manual" }, "voice").catch((e) => console.warn("[whatsapp] couldn't mark the quotation sent:", (e as Error).message));
+  let changed = false;
+  if (s.day !== today) { s.day = today; s.count = 0; changed = true; }
+  // "seen" only needs refreshing every 30 s (online = seen in the last minute)
+  if (s.device.loggedIn !== r.loggedIn || s.device.needsQr !== r.needsQr || !s.device.seen || Date.now() - Date.parse(s.device.seen) > 30_000) changed = true;
+  s.device = { loggedIn: r.loggedIn, needsQr: r.needsQr, seen: changed ? new Date().toISOString() : s.device.seen };
+  const legacy = s.sent.length > 0 || s.inbox.length > 0; // an old row still holding the log → move it out
+  if (r.sent?.length || r.inbox?.length || legacy) {
+    const l = await loadLog(userId);
+    l.sent.push(...s.sent); l.inbox = mergeInbox(l.inbox, s.inbox);
+    for (const x of r.sent ?? []) {
+      // only new messages you started count toward the daily limit; replies don't
+      const reply = !!(x as { chat?: string }).chat || (s.replyIds ?? []).includes(x.id);
+      l.sent.push({ ...x, text: String(x.text ?? "").slice(0, 300) }); if (x.ok && !reply) s.count++;
+      // a quotation that really went out on WhatsApp → marked sent in the CRM (stage moves to "quotation sent")
+      if (x.ok && x.file?.kind === "quotation") await sendQuotation(userId, x.file.id, { via: "manual" }, "voice").catch((e) => console.warn("[whatsapp] couldn't mark the quotation sent:", (e as Error).message));
+    }
+    if (r.inbox?.length) l.inbox = mergeInbox(l.inbox, r.inbox);
+    await saveLog(userId, l);
+    s.sent = []; s.inbox = [];
+    changed = true;
   }
-  s.sent = s.sent.slice(-50);
-  if (r.inbox?.length) s.inbox = mergeInbox(s.inbox, r.inbox);
-  const open = s.wantOpen; s.wantOpen = false;
+  const open = s.wantOpen;
+  if (open) { s.wantOpen = false; changed = true; }
   // hand out what's queued only to a logged-in WhatsApp (it stays queued until then)
   const jobs = r.loggedIn ? s.queue.splice(0, 5) : [];
-  await save(userId, s);
+  if (jobs.length) changed = true;
+  if (changed) await save(userId, s);
   return { jobs, open };
 }

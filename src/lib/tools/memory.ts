@@ -15,7 +15,12 @@ const schema = z.object({
     .describe("For 'remember': the fact to store. For 'search': the query."),
   key: z.string().max(80).optional().describe("Optional short label, e.g. 'company'."),
   id: z.string().optional().describe("Memory id to delete (for 'forget'); or give 'content' describing it."),
+  kind: z.enum(["note", "objective", "project", "client_requirement", "decision", "preference", "responsibility", "workflow", "rejected", "deadline", "research"]).optional()
+    .describe("What sort of fact: a business objective, an active project, a client's requirement, a decision, a preference, a pending responsibility, a deadline, a research finding…"),
+  due: z.string().max(40).optional().describe("For deadlines / responsibilities: when it's due (ISO date-time). JARVIS warns you before it."),
+  keepDays: z.number().int().min(1).max(3650).optional().describe("Forget it automatically after this many days (time-bound facts)."),
 });
+const KINDS = ["note", "objective", "project", "client_requirement", "decision", "preference", "responsibility", "workflow", "rejected", "deadline", "research"];
 
 export const memoryTool: ToolDefinition<z.infer<typeof schema>> = {
   name: "memory",
@@ -32,6 +37,9 @@ export const memoryTool: ToolDefinition<z.infer<typeof schema>> = {
       content: { type: "string", description: "Fact to store, or search query." },
       key: { type: "string", description: "Optional short label." },
       id: { type: "string", description: "Memory id (for forget)." },
+      kind: { type: "string", enum: KINDS, description: "Sort of fact (remember), or filter (recall)." },
+      due: { type: "string", description: "Due date-time for deadlines (ISO)." },
+      keepDays: { type: "number", description: "Auto-forget after N days." },
     },
     required: ["action"],
   },
@@ -46,17 +54,21 @@ export const memoryTool: ToolDefinition<z.infer<typeof schema>> = {
           throw new ToolError("I won't store passwords, keys, or other secrets in memory.");
         }
         if (!res.saved) return { data: { stored: false, alreadyKnown: true }, summary: "Already in memory." };
+        if (res.id && (input.kind || input.due || input.keepDays)) {
+          const due = input.due ? new Date(input.due) : null;
+          await db.memory.update({ where: { id: res.id }, data: { kind: input.kind ?? (due ? "deadline" : "note"), dueAt: due && !Number.isNaN(+due) ? due : null, expiresAt: input.keepDays ? new Date(Date.now() + input.keepDays * 86_400_000) : null, confidence: 1, sourceRef: "you said" } }).catch(() => {});
+        }
         if (res.updated) return { data: { id: res.id, stored: true, replaced: res.previous }, summary: `Updated memory (replaced: "${res.previous}").` };
         return { data: { id: res.id, stored: true }, summary: "Saved to memory." };
       }
       case "recall": {
         const mems = await db.memory.findMany({
-          where: { userId: ctx.userId },
+          where: { userId: ctx.userId, ...(input.kind ? { kind: input.kind } : {}), OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
           orderBy: { updatedAt: "desc" },
           take: 50,
         });
         return {
-          data: { memories: mems.map((m) => ({ id: m.id, key: m.key, content: m.content })) },
+          data: { memories: mems.map((m) => ({ id: m.id, key: m.key, content: m.content, kind: m.kind, due: m.dueAt, source: m.sourceRef ?? m.source, confidence: m.confidence, at: m.updatedAt })) },
           summary: `${mems.length} memories.`,
         };
       }

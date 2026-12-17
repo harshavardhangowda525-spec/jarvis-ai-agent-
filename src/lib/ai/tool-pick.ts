@@ -2,7 +2,7 @@
  * For AI plans with a small per-minute allowance (Groq's free tier): send only the tools that fit this
  * message — a core set, plus groups the message (or the recent conversation) is about. Pure (tested).
  */
-const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "quick_open", "open_app", "computer_task", "call_me", "call_business", "call_results", "save_contact", "delegate_task", "task_status"];
+const CORE = ["proactive", "get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "quick_open", "open_app", "computer_task", "call_me", "call_business", "call_results", "save_contact", "delegate_task", "task_status"];
 const GROUPS: [RegExp, string[]][] = [
   [/\b(spotify|music|song|tracks?|playlists?|play|playing|pause|resume|skip|playback|volume)\b/i, ["spotify"]],
   [/\bzepto\b/i, ["zepto", "zepto_order"]],
@@ -23,6 +23,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(founder videos?|reels?|instagram (queue|post|posts|upload)|queued|caption|post(ed|ing)? (it )?(on|to) (insta|instagram))\b/i, ["instagram_queue"]],
   [/\b(near(est|by| me)?|close by|closest|around (me|here)|cafes?|cafés?|restaurants?|coffee shops?|how far|distance|satellite|zoom (in|into)|the (first|second|third|fourth|fifth|last) one|map|globe|walk there|drive there)\b/i, ["geo_nearby", "geo_focus"]],
   [/\b(outreach|dms?|direct messages?|instagram|insta|cold (message|text)|message (the |my |new |all )?leads|send them|approve (the )?(drafts|outreach))\b/i, ["outreach_draft", "outreach_send", "outreach_status", "instagram_connect"]],
+  [/\b(insta(gram)?|ig|reels?|posts?|captions?|kill switch|dry run|trending|bottleneck|ideas?|swipe|break ?down|new lead from)\b/i, ["instagram_manager"]],
   [/\b(3d|friday|blender|model of)\b/i, ["friday_model"]],
   [/\b(razorpay|payments?|paid|money|revenue|earn(ed|ings)?|made today|owes?|owed|payment links?|payouts?|pay (the |my )?(vendor|freelancer|supplier)|upi)\b/i, ["razorpay_summary", "razorpay_payment_link", "razorpay_payout_request"]],
   [/\b(yesterday|catch me up|daddy'?s home|i'?m home|welcome home|what happened|report)\b/i, ["welcome_home_report"]],

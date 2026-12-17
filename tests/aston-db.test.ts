@@ -156,7 +156,7 @@ d("daily marketing plan (integration)", () => {
     expect(log[0]).toMatchObject({ channel: "whatsapp", status: "sent" });
     expect(log[0].detail).toMatch(/Accepted by WhatsApp \(message wamid.TEST\) — delivery not confirmed/);
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://graph.facebook.com/v21.0/123/messages");
+    expect(url).toBe("https://graph.facebook.com/v26.0/123/messages");
     const body = JSON.parse(String((init as RequestInit).body));
     expect(body).toMatchObject({ to: "919845012345", type: "template", template: { name: "daily_plan_ready" } });
     expect(body.template.components[0].parameters[0].text).toBe(plan.niche);
