@@ -12,6 +12,18 @@ export async function completeWithFallback(
   user: string,
   opts: { maxTokens?: number; timeoutMs?: number } = {},
 ): Promise<string> {
+  return (await completeDetailed(configs, system, user, opts)).text;
+}
+
+export interface Completion { text: string; provider: string; model: string; inTok: number | null; outTok: number | null }
+
+/** Like completeWithFallback, plus who answered and the token counts the provider reported (for the AI cost meter). */
+export async function completeDetailed(
+  configs: AiConfig[],
+  system: string,
+  user: string,
+  opts: { maxTokens?: number; timeoutMs?: number } = {},
+): Promise<Completion> {
   let lastErr: unknown = new Error("No AI provider is configured.");
   for (const cfg of configs) {
     const timeout = cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
@@ -21,13 +33,13 @@ export async function completeWithFallback(
           { model: cfg.model, max_tokens: opts.maxTokens ?? 1200, system, messages: [{ role: "user", content: user }] },
           { timeout, maxRetries: 0 },
         );
-        return r.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+        return { text: r.content.map((b) => (b.type === "text" ? b.text : "")).join(""), provider: cfg.provider, model: cfg.model, inTok: r.usage?.input_tokens ?? null, outTok: r.usage?.output_tokens ?? null };
       }
       const r = await getOpenAiClient(cfg).chat.completions.create(
         { model: cfg.model, max_tokens: opts.maxTokens ?? 1200, messages: [{ role: "system", content: system }, { role: "user", content: user }] },
         { timeout, maxRetries: 0 },
       );
-      return r.choices[0]?.message?.content ?? "";
+      return { text: r.choices[0]?.message?.content ?? "", provider: cfg.provider, model: cfg.model, inTok: r.usage?.prompt_tokens ?? null, outTok: r.usage?.completion_tokens ?? null };
     } catch (err) {
       lastErr = err;
       console.error(`[complete] ${cfg.provider} failed:`, (err as Error)?.message);

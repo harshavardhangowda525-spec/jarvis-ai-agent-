@@ -114,3 +114,58 @@ export async function refreshIfNeeded(token: string, expiresAt: Date | null, now
   }
   return {};
 }
+
+// ---- reading (insights, research) ----------------------------------------------------------------------
+/** Current Reels metric names (Graph API v22+). One unsupported name would fail the whole request, so a failure falls back to one-by-one. */
+export const REEL_METRICS = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions", "ig_reels_avg_watch_time", "ig_reels_video_view_total_time", "profile_visits", "follows"] as const;
+export type Metrics = Record<string, number | null>;
+const valueOf = (m: { values?: { value?: unknown }[]; total_value?: { value?: unknown } }) => {
+  const v = m.total_value?.value ?? m.values?.[0]?.value;
+  return typeof v === "number" ? v : null;
+};
+async function insightsOf(f: F, base: string, token: string, metrics: readonly string[], extra: Record<string, string> = {}): Promise<Metrics> {
+  const out: Metrics = Object.fromEntries(metrics.map((m) => [m, null]));
+  const read = async (ms: readonly string[]) => {
+    const j = await call(f, `${base}/insights?${form({ metric: ms.join(","), access_token: token, ...extra })}`);
+    for (const m of (Array.isArray(j.data) ? j.data : []) as { name: string }[]) out[m.name] = valueOf(m as never);
+  };
+  try { await read(metrics); }
+  catch (e) {
+    if (e instanceof GraphError && e.transient) throw e;
+    for (const m of metrics) await read([m]).catch(() => { /* not available for this media / account — stays null, never 0 */ });
+  }
+  return out;
+}
+export const mediaInsights = (c: Creds, mediaId: string, f: F = fetch) => insightsOf(f, `${graphBase(c.accessToken)}/${mediaId}`, c.accessToken, REEL_METRICS);
+/** Account numbers for the last day: reach, profile views, link taps (website clicks). */
+export async function accountInsights(c: Creds, f: F = fetch): Promise<Metrics & { followers: number | null; mediaCount: number | null }> {
+  const base = `${graphBase(c.accessToken)}/${c.businessId}`;
+  const info = await call(f, `${base}?${form({ fields: "followers_count,media_count", access_token: c.accessToken })}`).catch(() => ({} as Record<string, unknown>));
+  const m = await insightsOf(f, base, c.accessToken, ["reach", "profile_views", "website_clicks", "profile_links_taps", "accounts_engaged"], { period: "day", metric_type: "total_value" });
+  return { ...m, followers: typeof info.followers_count === "number" ? info.followers_count : null, mediaCount: typeof info.media_count === "number" ? info.media_count : null };
+}
+
+export interface PublicPost { id: string; caption: string; likes: number | null; comments: number | null; views: number | null; timestamp: string; permalink: string; type: string }
+/** Business Discovery: another professional account's public posts (official API; no scraping). */
+export async function discoverAccount(c: Creds, username: string, f: F = fetch): Promise<{ username: string; followers: number | null; posts: PublicPost[] }> {
+  const u = username.replace(/^@/, "").trim();
+  if (!/^[\w.]{1,30}$/.test(u)) throw new GraphError(`"${username}" isn't an Instagram username`, 400);
+  const fields = `business_discovery.username(${u}){username,followers_count,media.limit(30){id,caption,like_count,comments_count,view_count,timestamp,permalink,media_product_type,media_type}}`;
+  const j = await call(f, `${graphBase(c.accessToken)}/${c.businessId}?${form({ fields, access_token: c.accessToken })}`);
+  const bd = (j.business_discovery ?? {}) as { username?: string; followers_count?: number; media?: { data?: Record<string, unknown>[] } };
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
+  return {
+    username: bd.username ?? u, followers: num(bd.followers_count),
+    posts: (bd.media?.data ?? []).map((p) => ({ id: String(p.id), caption: String(p.caption ?? ""), likes: num(p.like_count), comments: num(p.comments_count), views: num(p.view_count), timestamp: String(p.timestamp ?? ""), permalink: String(p.permalink ?? ""), type: String(p.media_product_type ?? p.media_type ?? "") })),
+  };
+}
+/** Hashtag Search (needs Meta App Review; 30 unique hashtags per rolling 7 days — the caller keeps the budget). */
+export async function hashtagTop(c: Creds, tag: string, f: F = fetch): Promise<PublicPost[]> {
+  const q = tag.replace(/^#/, "").trim().toLowerCase();
+  const s = await call(f, `${graphBase(c.accessToken)}/ig_hashtag_search?${form({ user_id: c.businessId, q, access_token: c.accessToken })}`);
+  const id = (Array.isArray(s.data) ? (s.data[0] as { id?: string }) : undefined)?.id;
+  if (!id) return [];
+  const j = await call(f, `${graphBase(c.accessToken)}/${id}/top_media?${form({ user_id: c.businessId, fields: "id,caption,like_count,comments_count,timestamp,permalink,media_type", limit: "25", access_token: c.accessToken })}`);
+  const num = (v: unknown) => (typeof v === "number" ? v : null);
+  return ((Array.isArray(j.data) ? j.data : []) as Record<string, unknown>[]).map((p) => ({ id: String(p.id), caption: String(p.caption ?? ""), likes: num(p.like_count), comments: num(p.comments_count), views: null, timestamp: String(p.timestamp ?? ""), permalink: String(p.permalink ?? ""), type: String(p.media_type ?? "") }));
+}

@@ -71,6 +71,13 @@ model User {
   ownerCalls          OwnerCall[]
   agentCalls          AgentCall[]
   igPosts             IgPost[]
+  igSnapshots         IgSnapshot[]
+  igLeads             IgLead[]
+  igPatterns          IgPattern[]
+  igIdeas             IgIdea[]
+  igExperiments       IgExperiment[]
+  notices             Notice[]
+  aiUsage             AiUsage[]
   desktopTasks        DesktopTask[]
   contacts            Contact[]
   personalCalls       PersonalCall[]
@@ -164,11 +171,21 @@ model Message {
 }
 
 model Memory {
-  id        String   @id @default(cuid())
-  userId    String
-  key       String? // optional short label, e.g. "company"
-  content   String   @db.Text
-  source    String   @default("user") // user | agent
+  id         String    @id @default(cuid())
+  userId     String
+  key        String? // optional short label, e.g. "company"
+  content    String    @db.Text
+  source     String    @default("user") // user | agent
+  /// note | objective | project | client_requirement | decision | preference | responsibility | workflow | rejected | deadline | research
+  kind       String    @default("note")
+  /// 0–1: how sure JARVIS is (1 = you said it)
+  confidence Float?
+  /// where it came from: "you said", an email id, a URL, a CRM lead…
+  sourceRef  String?
+  /// deadlines / time-bound facts
+  dueAt      DateTime?
+  /// forgotten after this (retention); null = kept until you delete it
+  expiresAt  DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -2143,4 +2160,169 @@ model IgPost {
 
   @@unique([userId, fingerprint])
   @@index([userId, status, scheduledFor])
+}
+
+/// Instagram Manager: a post's numbers at 1h / 6h / 24h / 72h / 7d / 30d (null = not available, never 0)
+model IgSnapshot {
+  id      String   @id @default(cuid())
+  userId  String
+  postId  String
+  mediaId String
+  age     String
+  takenAt DateTime @default(now())
+  metrics Json
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, age])
+  @@index([userId, takenAt])
+}
+
+/// Instagram Manager: a lead and the reel that brought it (or "source unknown")
+model IgLead {
+  id        String   @id @default(cuid())
+  userId    String
+  name      String
+  phone     String?
+  need      String?
+  /// reel | dm | comment | link | unknown
+  source    String   @default("unknown")
+  postId    String?
+  /// why we think it came from that reel
+  evidence  String?
+  /// lead | call_booked | customer | lost
+  stage     String   @default("lead")
+  note      String?  @db.Text
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Instagram Manager: a winning post's pattern (never its content)
+model IgPattern {
+  id            String   @id @default(cuid())
+  userId        String
+  sourceUrl     String
+  /// business_discovery | hashtag | youtube | swipe | news
+  sourceKind    String
+  account       String?
+  hookType      String?
+  hookStructure String?
+  topic         String?
+  format        String?
+  lengthSec     Float?
+  pacing        String?
+  trigger       String?
+  cta           String?
+  why           String?
+  /// Confirmed | Likely | Guess
+  label         String   @default("Guess")
+  /// times the account's own median (age-adjusted), when measured
+  multiple      Float?
+  /// what the source actually returned (caption only, counts…)
+  basis         String?
+  data          Json?
+  postedAt      DateTime?
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sourceUrl])
+  @@index([userId, createdAt])
+}
+
+/// Instagram Manager: a reel idea (never repeated within 30 days)
+model IgIdea {
+  id            String    @id @default(cuid())
+  userId        String
+  day           String
+  hook          String
+  script        String    @db.Text
+  shots         Json
+  onScreen      String?   @db.Text
+  caption       String?   @db.Text
+  cta           String?
+  evidence      Json
+  effort        String?
+  leadPotential String?
+  confidence    String?
+  /// the ≤45 s spoken pitch
+  spoken        String?   @db.Text
+  /// new | saved | skipped | production | posted
+  status        String    @default("new")
+  fingerprint   String
+  spokenAt      DateTime?
+  remindAt      DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, day])
+  @@index([userId, createdAt])
+}
+
+/// Instagram Manager: one experiment at a time
+model IgExperiment {
+  id         String    @id @default(cuid())
+  userId     String
+  bottleneck String
+  hypothesis String    @db.Text
+  change     String    @db.Text
+  measure    String
+  /// running | done | abandoned
+  status     String    @default("running")
+  baseline   Json?
+  result     String?   @db.Text
+  startedAt  DateTime  @default(now())
+  endedAt    DateTime?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+}
+
+/// Proactive JARVIS: something worth telling you (deduplicated by key)
+model Notice {
+  id          String    @id @default(cuid())
+  userId      String
+  key         String
+  /// crm | comms | market | project | meeting | infra | instagram | briefing | approval | milestone
+  kind        String
+  /// 1 (fyi) … 5 (critical)
+  priority    Int       @default(2)
+  title       String
+  body        String    @db.Text
+  /// what JARVIS says out loud (short)
+  spoken      String?   @db.Text
+  data        Json?
+  /// pending | spoken | silent | acknowledged | dismissed | expired
+  status      String    @default("pending")
+  /// don't say it before this (e.g. the 5 PM window)
+  speakAfter  DateTime?
+  /// give up speaking it after this: it becomes a silent notification
+  speakBy     DateTime?
+  deliveredAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
+  @@index([userId, status, priority])
+  @@index([userId, createdAt])
+}
+
+/// What AI calls cost (estimated from text length when the provider doesn't say)
+model AiUsage {
+  id       String @id @default(cuid())
+  userId   String
+  day      String
+  feature  String
+  provider String
+  calls    Int    @default(0)
+  inTok    Int    @default(0)
+  outTok   Int    @default(0)
+  costUsd  Float  @default(0)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, day, feature, provider])
+  @@index([userId, day])
 }

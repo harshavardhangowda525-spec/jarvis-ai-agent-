@@ -8,6 +8,7 @@ import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
 import { extractJson } from "@/lib/aston/build";
 import { resolveIgCreds } from "@/lib/ev/instagram";
+import { bestSlot } from "./analytics";
 import {
   DEFAULT_PROFILE, backoffMs, finalCaption, fmtLocal, holdReasons, isLate, missingSetup, nextStep, parseCaptionOptions, pickPostTime,
   type BusinessProfile, type CaptionOption, type Probe, type SpecResult,
@@ -130,12 +131,15 @@ export async function intake(userId: string, i: IntakeInput): Promise<{ post: Ig
 async function chooseTime(userId: string, s: IgSettings, requested?: Date, now = new Date()) {
   const minAhead = now.getTime() + 10 * 60_000;
   if (requested && !Number.isNaN(+requested)) return { at: new Date(Math.max(+requested, minAhead)), note: "the time you asked for", test: false };
-  const [postedCount, taken] = await Promise.all([
-    db().igPost.count({ where: { userId, status: "posted", dryRun: false } }),
+  const [posted, taken, snaps] = await Promise.all([
+    db().igPost.findMany({ where: { userId, status: "posted", dryRun: false, postedAt: { not: null } }, select: { id: true, postedAt: true } }),
     db().igPost.findMany({ where: { userId, status: { in: ["scheduled", "publishing"] }, scheduledFor: { not: null } }, select: { scheduledFor: true } }),
+    db().igSnapshot.findMany({ where: { userId, age: "24h" }, select: { postId: true, metrics: true } }),
   ]);
-  // learning from results arrives with insights (phase 2); until then: rotating test slots
-  const t = pickPostTime({ now, tz: s.profile.timezone, postedCount, rotation: s.rotation, best: null, taken: taken.map((x) => x.scheduledFor!) });
+  // your own results once there are 15 posts; until then rotating test slots (and it says so)
+  const v24 = new Map(snaps.map((x) => [x.postId, ((x.metrics ?? {}) as { views?: number | null }).views ?? null]));
+  const best = bestSlot(posted.map((p) => ({ postedAt: p.postedAt!, views: v24.get(p.id) ?? null })), s.profile.timezone);
+  const t = pickPostTime({ now, tz: s.profile.timezone, postedCount: posted.length, rotation: s.rotation, best, taken: taken.map((x) => x.scheduledFor!) });
   await saveSettings(userId, { rotation: s.rotation + 1 });
   return t;
 }

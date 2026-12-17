@@ -23,10 +23,12 @@ const fakeDb = {
     findFirst: async ({ where }: Row) => posts.find((p) => match(p, where)) ?? null,
     findUnique: async () => null,
     findMany: async ({ where }: Row) => posts.filter((p) => match(p, where)),
+    create: async () => ({}),
     count: async ({ where }: Row) => posts.filter((p) => match(p, where)).length,
     updateMany: async ({ where, data }: Row) => { const hit = posts.filter((p) => match(p, where)); hit.forEach((p) => Object.assign(p, data, { updatedAt: new Date(Date.now() + Math.random()) })); return { count: hit.length }; },
     update: async ({ where, data }: Row) => { const p = posts.find((x) => x.id === where.id)!; Object.assign(p, data, { updatedAt: new Date(Date.now() + Math.random()) }); return p; },
   },
+  igSnapshot: { findMany: async () => [] },
   integration: {
     findUnique: async ({ where }: Row) => integ.get(where.userId_provider.provider) ?? null,
     upsert: async ({ where, create, update }: Row) => { const k = where.userId_provider.provider; integ.set(k, { ...(integ.get(k) ?? create), ...update }); return integ.get(k); },
