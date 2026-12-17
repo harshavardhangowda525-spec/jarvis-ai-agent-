@@ -135,9 +135,8 @@ public static class JvOrb {
     if (cmd == "play" && p.Length > 2) { Voice.Play(p[1], p[2]); return true; }
     if (cmd == "stopplay") { Voice.Stop(); return true; }
     if (cmd == "rec" && p.Length > 1) { if (p[1] == "start") MicRec.Start(false); else MicRec.Stop(); return true; }
-#if SPEECH
+    if (cmd == "narrate" && p.Length > 2) { Voice.Speak(p[2], p[1]); return true; }
     if (cmd == "speak" && p.Length > 1) { Voice.Speak(string.Join(" ", p, 1, p.Length - 1)); return true; }
-#endif
     return cmd == "listen" || cmd == "mute";
   }
 
@@ -513,45 +512,74 @@ public static class MicRec {
 public static class Voice {
   [DllImport("winmm.dll", CharSet = CharSet.Unicode)] static extern int mciSendString(string cmd, StringBuilder ret, int len, IntPtr cb);
   static readonly object gate = new object();
+  static volatile int generation;
+  public static void Stop() {
+    unchecked { generation++; } // commands are read serially by the helper
+    try { mciSendString("stop jvvoice", null, 0, IntPtr.Zero); } catch (Exception) { }
+  }
+  static void Run(string id, Func<int, bool> output) {
+    int turn = generation;
+    Thread th = new Thread(delegate () {
+      bool ok = false;
+      lock (gate) {
+        if (turn == generation) {
+          JvVad.Talking = true;
+#if SPEECH
+          bool muted = Ears.Muted;
+          Ears.Muted = true;
+#endif
+          try { ok = output(turn); } catch (Exception) { ok = false; }
+          finally {
+            if (ok) Thread.Sleep(200);
+            JvVad.Talking = false;
+#if SPEECH
+            Ears.Muted = muted || JvVad.Muted;
+#endif
+          }
+        }
+      }
+      if (id != null) JvOverlay.Emit("played\t" + id + (turn != generation ? "\tcancelled" : ok ? "" : "\terror"));
+    });
+    th.IsBackground = true; th.Start();
+  }
   public static void Play(string id, string path) {
-    // only JARVIS's own temp voice files
-    string full = Path.GetFullPath(path), tmp = Path.GetFullPath(Path.GetTempPath());
-    if (!full.StartsWith(tmp, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(full).StartsWith("jarvis-orb-")) { JvOverlay.Emit("played\t" + id + "\terror"); return; }
-    Thread th = new Thread(delegate () {
-      lock (gate) {
-        JvVad.Talking = true; // never hear itself
-#if SPEECH
-        Ears.Muted = true;
-#endif
-        try {
-          mciSendString("close jvvoice", null, 0, IntPtr.Zero);
-          int r = mciSendString("open \"" + full + "\" type mpegvideo alias jvvoice", null, 0, IntPtr.Zero);
-          if (r == 0) mciSendString("play jvvoice wait", null, 0, IntPtr.Zero);
-          mciSendString("close jvvoice", null, 0, IntPtr.Zero);
-        } catch (Exception) { }
-        Thread.Sleep(250); JvVad.Talking = false;
-#if SPEECH
-        Ears.Muted = false;
-#endif
-      }
-      JvOverlay.Emit("played\t" + id);
+    Run(id, delegate(int turn) {
+      string full = Path.GetFullPath(path), tmp = Path.GetFullPath(Path.GetTempPath());
+      if (!full.StartsWith(tmp, StringComparison.OrdinalIgnoreCase) || !Path.GetFileName(full).StartsWith("jarvis-orb-") || !File.Exists(full)) return false;
+      string driver = Path.GetExtension(full).ToLowerInvariant() == ".wav" ? "waveaudio" : "mpegvideo";
+      mciSendString("close jvvoice", null, 0, IntPtr.Zero);
+      if (mciSendString("open \"" + full + "\" type " + driver + " alias jvvoice", null, 0, IntPtr.Zero) != 0) return false;
+      try {
+        if (turn != generation || mciSendString("play jvvoice", null, 0, IntPtr.Zero) != 0) return false;
+        JvOverlay.Emit("playing\t" + id);
+        StringBuilder mode = new StringBuilder(64);
+        for (int i = 0; i < 3000 && turn == generation; i++) {
+          Thread.Sleep(40);
+          if (mciSendString("status jvvoice mode", mode, mode.Capacity, IntPtr.Zero) != 0) return false;
+          if (mode.ToString() == "stopped") return true;
+        }
+        return false;
+      } finally { mciSendString("close jvvoice", null, 0, IntPtr.Zero); }
     });
-    th.IsBackground = true; th.Start();
   }
-  public static void Stop() { try { mciSendString("stop jvvoice", null, 0, IntPtr.Zero); } catch (Exception) { } }
-#if SPEECH
-  /** Backup voice: Windows' own speech, when JARVIS's voice couldn't be fetched. */
-  public static void Speak(string text) {
-    Thread th = new Thread(delegate () {
-      lock (gate) {
-        Ears.Muted = true; JvVad.Talking = true;
-        try { using (SpeechSynthesizer s = new SpeechSynthesizer()) { s.Rate = 1; s.SetOutputToDefaultAudioDevice(); s.Speak(text); } } catch (Exception) { }
-        Thread.Sleep(250); Ears.Muted = false; JvVad.Talking = false;
-      }
+  // Windows SAPI is independent of the optional System.Speech recognition assembly.
+  public static void Speak(string text, string id = null) {
+    Run(id, delegate(int turn) {
+      Type type = Type.GetTypeFromProgID("SAPI.SpVoice");
+      if (type == null || turn != generation) return false;
+      object voice = Activator.CreateInstance(type);
+      try {
+        var invoke = System.Reflection.BindingFlags.InvokeMethod;
+        type.InvokeMember("Speak", invoke, null, voice, new object[] { text, 17 }); // asynchronous, plain text
+        if (id != null) JvOverlay.Emit("playing\t" + id);
+        for (int i = 0; i < 2400 && turn == generation; i++) {
+          if ((bool)type.InvokeMember("WaitUntilDone", invoke, null, voice, new object[] { 50 })) return true;
+        }
+        type.InvokeMember("Speak", invoke, null, voice, new object[] { "", 3 }); // purge
+        return false;
+      } finally { Marshal.FinalReleaseComObject(voice); }
     });
-    th.IsBackground = true; th.Start();
   }
-#endif
 }
 
 #if SPEECH

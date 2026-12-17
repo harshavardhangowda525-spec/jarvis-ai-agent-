@@ -89,6 +89,8 @@ export interface DisplayIntegration {
 /** Providers exposed in the UI. OAuth ones connect via a flow; key ones are
  *  connected simply by having their API key set in the environment. */
 export const DISPLAY_INTEGRATIONS: DisplayIntegration[] = [
+  { id: "spotify", label: "Spotify", kind: "oauth" },
+  { id: "swiggy", label: "Swiggy", kind: "oauth" },
   { id: "google", label: "Google Workspace", kind: "oauth" },
   { id: "github", label: "GitHub", kind: "oauth" },
   { id: "slack", label: "Slack", kind: "oauth" },
@@ -111,6 +113,8 @@ export function getProvider(id: string): OAuthProvider | undefined {
 }
 
 export function isProviderConfigured(id: string): boolean {
+  if (id === "swiggy") return true;
+  if (id === "spotify") return !!(read("SPOTIFY_CLIENT_ID") && read("SPOTIFY_CLIENT_SECRET") && read("SPOTIFY_REDIRECT_URI") === spotifyRedirect);
   const p = OAUTH_PROVIDERS[id];
   return !!p && p.clientId.length > 0 && p.clientSecret.length > 0;
 }
@@ -124,6 +128,7 @@ export function isProviderConfigured(id: string): boolean {
 export function missingCredentials(id: string): { missing: string[]; sensitive: string[]; lookalikes: string[]; server: string } {
   const server = process.env.VERCEL ? `Vercel (${process.env.VERCEL_ENV || "unknown"} deployment)` : "this PC";
   const p = OAUTH_PROVIDERS[id];
+  if (id === "spotify") return {missing:["SPOTIFY_CLIENT_ID","SPOTIFY_CLIENT_SECRET","SPOTIFY_REDIRECT_URI"].filter(n=>!read(n) || (n==="SPOTIFY_REDIRECT_URI" && read(n)!==spotifyRedirect)),sensitive:[],lookalikes:[],server};
   if (!p) return { missing: [], sensitive: [], lookalikes: [], server };
   const U = id.toUpperCase();
   const names = [`${U}_CLIENT_ID`, `${U}_CLIENT_SECRET`];
@@ -156,6 +161,9 @@ export function requestOrigin(req: Request): string {
 }
 
 /** The redirect URI for a provider — register exactly this with the provider. */
+export const spotifyRedirect = "http://127.0.0.1:3000/api/auth/spotify/callback";
 export function callbackUrl(id: string, origin: string = env.appUrl): string {
+  if (id==="spotify") return spotifyRedirect;
+  if (id==="swiggy") return "http://localhost:3000/api/swiggy";
   return `${origin}/api/integrations/${id}/callback`;
 }

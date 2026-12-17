@@ -4,6 +4,8 @@
  */
 const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "computer_task", "call_me", "call_business", "call_results", "save_contact", "delegate_task", "task_status"];
 const GROUPS: [RegExp, string[]][] = [
+  [/\b(spotify|music|song|tracks?|playlists?|play|playing|pause|resume|skip|playback|volume)\b/i, ["spotify"]],
+  [/\b(swiggy|instamart|dineout|scenes|food|groceries|grocery|order|cart|delivery|book a table|restaurants?|menu)\b/i, ["swiggy"]],
   [/\b(leads?|crm|prospects?|google maps|gyms?|salons?|caf[eé]s?|clinics?|restaurants?|call (my |the |today'?s )?(leads|clients|list)|calling hours|follow.?ups?)\b/i, ["crm_find_leads", "crm_leads", "crm_update", "crm_add", "crm_plan_calls"]],
   [/\b(portal|projects?|clients?|invoices?|owes?|owed|payments?|milestones?|proposals?|client messages?)\b/i, ["portal_overview", "portal_project", "portal_reply"]],
   [/\b(stocks?|shares?|markets?|nifty|sensex|trading|trades?|charts?|crypto|bitcoin|mike)\b/i, ["mike_market_summary", "mike_chart", "trading_review"]],
