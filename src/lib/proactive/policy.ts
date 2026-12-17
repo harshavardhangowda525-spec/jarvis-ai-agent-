@@ -36,6 +36,8 @@ export interface ProactiveSettings {
   /** checkpoints: when each background check last ran */
   lastRuns: Record<string, string>;
   interruptions: { day: string; count: number };
+  /** your monthly sales target (₹), for "sales vs target" — null until you set it */
+  monthlySalesTarget: number | null;
 }
 export const DEFAULT_SETTINGS: ProactiveSettings = {
   paused: false,
@@ -52,6 +54,7 @@ export const DEFAULT_SETTINGS: ProactiveSettings = {
   retentionDays: 90,
   lastRuns: {},
   interruptions: { day: "", count: 0 },
+  monthlySalesTarget: null,
 };
 
 /** Settings read from storage: anything missing or malformed falls back to the safe default. Pure. */
@@ -76,6 +79,7 @@ export function normalizeSettings(raw: unknown): ProactiveSettings {
     retentionDays: num(r.retentionDays, 90, 7, 3650),
     lastRuns: r.lastRuns && typeof r.lastRuns === "object" ? r.lastRuns : {},
     interruptions: r.interruptions && typeof r.interruptions === "object" ? { day: String(r.interruptions.day ?? ""), count: Number(r.interruptions.count) || 0 } : { day: "", count: 0 },
+    monthlySalesTarget: Number(r.monthlySalesTarget) > 0 ? Number(r.monthlySalesTarget) : null,
   };
 }
 

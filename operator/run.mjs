@@ -26,6 +26,7 @@ import { RemoteTicks } from "./src/ticks.mjs";
 import { WhatsAppWeb } from "./src/whatsapp/web.mjs";
 import { CompassOpener } from "./src/crm/compass.mjs";
 import { InstagramInbox } from "./src/instagram/inbox.mjs";
+import { ProactiveVoice } from "./src/proactive/voice.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -83,6 +84,9 @@ whatsapp.start();
 // Instagram Manager: videos dropped in Jarvis\Instagram\Inbox are captioned and posted (official API only)
 const instagram = new InstagramInbox({ orb });
 instagram.start();
+// Proactive JARVIS: speaks up by itself when something needs you (JARVIS decides what and when)
+const proactive = new ProactiveVoice({ orb });
+if (process.env.OPERATOR_DESKTOP !== "off") proactive.start();
 // the Stop button on the "JARVIS is working" label stops whatever JARVIS is doing
 mgr.onUserStop = () => { session.stop(); finder.stop(); desktop.stop(); };
 
@@ -92,6 +96,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
     log.info("Shutting down…");
     desktop.stopLoop();
     instagram.stop();
+    proactive.stop();
     await calls.close();
     await whatsapp.stop();
     await mgr.close();

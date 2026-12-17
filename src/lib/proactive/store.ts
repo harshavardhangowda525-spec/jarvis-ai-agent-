@@ -26,7 +26,7 @@ async function write(userId: string, s: ProactiveSettings) {
  * Change settings. by "user" = you on the dashboard (anything); by "jarvis" = a voice/chat tool, which may
  * only make things safer (it can never raise its own permissions or budget).
  */
-export async function setProactive(userId: string, patch: Partial<ProactiveSettings>, by: "user" | "jarvis"): Promise<ProactiveSettings> {
+export async function setProactive(userId: string, patch: Omit<Partial<ProactiveSettings>, "levels"> & { levels?: Partial<ProactiveSettings["levels"]> }, by: "user" | "jarvis"): Promise<ProactiveSettings> {
   const cur = await getProactive(userId);
   const next = normalizeSettings({ ...cur, ...patch, levels: { ...cur.levels, ...(patch.levels ?? {}) } });
   if (by === "jarvis") { const ok = onlySafer(cur, next); if (!ok.ok) throw new ProactiveError(ok.why); }

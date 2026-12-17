@@ -671,6 +671,18 @@ if (await waitFor(`${local}/login`, 120)) {
       if (j?.data?.error) say(`  [calls] Couldn't call you: ${j.data.error}`);
     } catch { /* offline — next round */ } finally { alTicking = false; }
   };
+  // Proactive JARVIS: the background intelligence cycle (CRM, messages, meetings, builds, market, Instagram,
+  // briefings) — every 5 minutes; each check keeps its own pace and checkpoint
+  let pvTicking = false;
+  const proactiveTick = async () => {
+    if (pvTicking) return;
+    pvTicking = true;
+    try {
+      const r = await fetch(`${local}/api/cron/proactive`, { headers: { Authorization: `Bearer ${cronSecret}` }, signal: AbortSignal.timeout(280_000) });
+      const j = await r.json().catch(() => ({}));
+      for (const e of j?.data?.errors ?? []) say(`  [proactive] ${e}`);
+    } catch { /* offline — next round */ } finally { pvTicking = false; }
+  };
   // JARVIS phone calls, iPhone mode: email the spare iPhone what's due (its Shortcut calls you) — every minute
   let phTicking = false;
   const phoneTick = async () => {
@@ -745,6 +757,7 @@ if (await waitFor(`${local}/login`, 120)) {
   setTimeout(autopilotTick, 75_000);
   setInterval(autopilotTick, 120_000);
   setTimeout(callAlertTick, 75_000); setInterval(callAlertTick, 180_000);
+  setTimeout(proactiveTick, 90_000); setInterval(proactiveTick, 300_000);
   // JARVIS phoning you is off by default — the phone check only runs with JARVIS_CALLS=on
   if (/^(1|on|true|yes)$/i.test(String(appEnv.JARVIS_CALLS ?? ""))) { setTimeout(phoneTick, 50_000); setInterval(phoneTick, 60_000); }
   setTimeout(crmTick, 55_000);

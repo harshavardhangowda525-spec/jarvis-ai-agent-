@@ -2,7 +2,7 @@
  * For AI plans with a small per-minute allowance (Groq's free tier): send only the tools that fit this
  * message — a core set, plus groups the message (or the recent conversation) is about. Pure (tested).
  */
-const CORE = ["get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "computer_task", "call_me", "call_business", "call_results", "save_contact", "delegate_task", "task_status"];
+const CORE = ["proactive", "get_time", "calculator", "memory", "tasks", "notes", "navigate", "open_link", "computer_task", "call_me", "call_business", "call_results", "save_contact", "delegate_task", "task_status"];
 const GROUPS: [RegExp, string[]][] = [
   [/\b(spotify|music|song|tracks?|playlists?|play|playing|pause|resume|skip|playback|volume)\b/i, ["spotify"]],
   [/\b(swiggy|instamart|dineout|scenes|food|groceries|grocery|order|cart|delivery|book a table|restaurants?|menu)\b/i, ["swiggy"]],
@@ -13,7 +13,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(websites?|demos?|aston|landing page|site)\b/i, ["aston_demo", "website_project"]],
   [/\b(quot(e|es|ation|ations)|estimates?|proposals?|pdf)\b/i, ["quotation_prepare", "quotation_whatsapp"]],
   [/\b(whats ?app|wa|message (him|her|them|the client))\b/i, ["whatsapp_send", "whatsapp_inbox", "whatsapp_connect", "quotation_whatsapp"]],
-  [/\b(insta(gram)?|ig|reels?|posts?|captions?|kill switch|dry run)\b/i, ["instagram_manager"]],
+  [/\b(insta(gram)?|ig|reels?|posts?|captions?|kill switch|dry run|trending|bottleneck|ideas?|swipe|break ?down|new lead from)\b/i, ["instagram_manager"]],
   [/\b(3d|friday|blender|model of)\b/i, ["friday_model"]],
   [/\b(razorpay|payments?|paid|money|revenue|earn(ed|ings)?|made today|owes?|owed|payment links?|payouts?|pay (the |my )?(vendor|freelancer|supplier)|upi)\b/i, ["razorpay_summary", "razorpay_payment_link", "razorpay_payout_request"]],
   [/\b(yesterday|catch me up|daddy'?s home|i'?m home|welcome home|what happened|report)\b/i, ["welcome_home_report"]],
