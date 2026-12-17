@@ -108,3 +108,19 @@ Then restart `start-jarvis.cmd`.
 | `IG_FOLDER` | `%USERPROFILE%\Jarvis\Instagram` | Where the Inbox and Ready folders live |
 | `OPERATOR_INSTAGRAM=off` | | Turns the laptop watcher off |
 | `FFMPEG` / `FFPROBE` | | Paths to ffmpeg and ffprobe, if they aren't on PATH |
+
+## Dashboard pages
+
+- **/dashboard/instagram** — growth (7/30/90 days), lead funnel, the one bottleneck + "Start this experiment", reel grid (click for the growth curve and every metric), trend radar with sources, idea studio ("Hear it" plays the briefing), content pipeline, best-time heatmap, experiments and leads. "Ask Jarvis why" answers only from these numbers. Missing data shows "—" / "not available", never 0.
+- Drag a finished video onto the page (or paste / "Add video") — it lands in `Jarvis\Instagram\Inbox` on the laptop. Uploads work on the laptop runtime only (`npm run local`), not on Vercel.
+- **/dashboard/intelligence** — proactive JARVIS: prepared actions (approve / reject), updates, live activity, schedule with last runs, AI spend, autonomy levels, quiet hours, focus mode, budgets, briefing times, sales target and the PAUSE EVERYTHING button.
+
+## Swipe file
+
+Drop a reel you like into `Jarvis\Instagram\Swipe` (optionally with a same-name `.txt` note). JARVIS transcribes it and saves the pattern (hook, structure, why it works) to the trend radar. It is never reposted.
+
+## Research keys (optional)
+
+- `YOUTUBE_API_KEY` — YouTube Shorts research.
+- `IG_HASHTAG_SEARCH=on` — only after Meta approves Hashtag Search in App Review (30 unique hashtags per 7 days).
+- Competitor accounts and hashtags: set them on the Instagram page's setup form.

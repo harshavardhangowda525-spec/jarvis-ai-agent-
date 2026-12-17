@@ -69,7 +69,7 @@ export class InstagramInbox {
   constructor({ orb = null, env = process.env, fetchImpl = fetch, link = readLink, home = os.homedir() } = {}) {
     this.orb = orb; this.env = env; this.fetch = fetchImpl; this.link = () => igLink(link, env);
     this.root = env.IG_FOLDER || path.join(home, "Jarvis", "Instagram");
-    this.inbox = path.join(this.root, "Inbox"); this.ready = path.join(this.root, "Ready");
+    this.inbox = path.join(this.root, "Inbox"); this.ready = path.join(this.root, "Ready"); this.swipe = path.join(this.root, "Swipe");
     this.seenFile = path.join(this.root, ".seen.json");
     this.sizes = new Map(); this.done = new Set(); this.busy = false; this.timers = [];
     try { this.seen = new Set(JSON.parse(fs.readFileSync(this.seenFile, "utf8"))); } catch { this.seen = new Set(); }
@@ -94,7 +94,7 @@ export class InstagramInbox {
     this.busy = true;
     try {
       const at = Date.now();
-      const files = fs.readdirSync(this.inbox).filter((f) => VIDEO.test(f));
+      const files = fs.readdirSync(this.inbox).filter((f) => VIDEO.test(f)); // ".part" uploads are skipped until complete
       for (const f of files) {
         const full = path.join(this.inbox, f);
         let st; try { st = fs.statSync(full); } catch { continue; }
@@ -106,6 +106,7 @@ export class InstagramInbox {
         this.sizes.delete(full);
         await this.take(full).then(() => this.done.add(key)).catch((e) => log.warn(`Instagram: ${f} — ${e.message}`));
       }
+      await this.scanSwipe().catch(() => {});
       for (const p of await this.api("/api/instagram", { action: "requests" }).then((d) => d.paths).catch(() => [])) {
         if (fs.existsSync(p)) await this.take(p).catch((e) => this.speak([{ text: `Boss, I couldn't take ${path.basename(p)}: ${e.message}` }]));
         else await this.speak([{ text: `Boss, I can't find ${p} on this laptop.` }]);
@@ -135,6 +136,21 @@ export class InstagramInbox {
     await this.speak(r.say);
   }
 
+  /** Your swipe file: a reel you liked, dropped in Instagram\\Swipe (with an optional same-name .txt note) → JARVIS breaks down its pattern. */
+  async scanSwipe() {
+    if (!fs.existsSync(this.swipe)) return;
+    for (const f of fs.readdirSync(this.swipe).filter((x) => VIDEO.test(x))) {
+      const full = path.join(this.swipe, f), st = fs.statSync(full), key = `swipe|${full}|${st.size}|${st.mtimeMs}`;
+      if (this.done.has(key) || Date.now() - st.mtimeMs < 10_000) continue;
+      this.done.add(key);
+      const notePath = path.join(this.swipe, `${path.parse(f).name}.txt`);
+      const note = fs.existsSync(notePath) ? fs.readFileSync(notePath, "utf8").slice(0, 1000) : undefined;
+      const transcript = await this.transcribe(full, tools(this.env).ffmpeg).catch(() => "");
+      const r = await this.api("/api/instagram", { action: "swipe", fileName: f, note, transcript });
+      await this.speak([{ text: `Boss, I broke down ${f}: ${r.pattern?.hookType ?? "its"} hook${r.pattern?.hookStructure ? `, "${r.pattern.hookStructure}"` : ""}. It's in your pattern library.` }]);
+    }
+  }
+
   /** The first 4 minutes of speech, as text (JARVIS's own speech-to-text). */
   async transcribe(full, ffmpeg) {
     const wav = path.join(os.tmpdir(), `jarvis-ig-${process.pid}-${Date.now()}.wav`);
@@ -159,7 +175,7 @@ export class InstagramInbox {
   start() {
     if (this.env.OPERATOR_INSTAGRAM === "off") return false;
     if (!this.link()) { log.info("Instagram Manager: needs JARVIS running on this laptop (npm run local) — off."); return false; }
-    fs.mkdirSync(this.inbox, { recursive: true });
+    fs.mkdirSync(this.inbox, { recursive: true }); fs.mkdirSync(this.swipe, { recursive: true });
     log.info(`Instagram Manager: drop finished videos in ${this.inbox}`);
     this.timers.push(setInterval(() => this.scan().catch(() => {}), 15_000), setInterval(() => this.tick(), 60_000));
     setTimeout(() => this.tick(), 30_000);
