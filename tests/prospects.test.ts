@@ -1,3 +1,4 @@
+import { queue } from "./manual-fixture";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { getDb, isDbConfigured } from "@/lib/db";
 import {
@@ -89,7 +90,7 @@ d("JARVIS CRM: the Google Maps finder and the pipeline (integration)", () => {
 
   it("queues, hands the search to the laptop, keeps only no/broken websites, dedupes by phone and place, and reports honestly", async () => {
     const token = await S.pairFinder(userId);
-    const q = await S.queueSearch(userId, { category: "gyms", area: "Indiranagar", limit: 3, trigger: "jarvis" });
+    const q = await queue(userId, { category: "gyms", area: "Indiranagar", limit: 3, trigger: "you" });
     expect(q.paired).toBe(true);
     const n = await S.device(token, { action: "next", device: "LAPTOP (win32)" });
     if (!n.authorized) throw new Error("not authorized");
@@ -132,7 +133,7 @@ d("JARVIS CRM: the Google Maps finder and the pipeline (integration)", () => {
 
   it("you can stop a running search; a CAPTCHA stop is reported as blocked", async () => {
     const token = await S.pairFinder(userId);
-    const { search } = await S.queueSearch(userId, { category: "cafés", area: "HSR Layout", limit: 5, trigger: "you" });
+    const { search } = await queue(userId, { category: "cafés", area: "HSR Layout", limit: 5, trigger: "you" });
     await S.device(token, { action: "next" });
     await S.stopSearch(userId, search.id);
     const r = await S.device(token, { action: "listing", searchId: search.id, listing: listing("Brew Bros", { phone: "+91 98450 55555" }) }, { checkSite: site({}) });
@@ -140,20 +141,20 @@ d("JARVIS CRM: the Google Maps finder and the pipeline (integration)", () => {
     await S.device(token, { action: "status", searchId: search.id, status: "done" });
     expect((await getDb().mapsSearch.findUniqueOrThrow({ where: { id: search.id } })).status).toBe("stopped");
 
-    const b = await S.queueSearch(userId, { category: "salons", area: "Koramangala", limit: 2, trigger: "you" });
+    const b = await queue(userId, { category: "salons", area: "Koramangala", limit: 2, trigger: "you" });
     await S.device(token, { action: "next" });
     await S.device(token, { action: "status", searchId: b.search.id, status: "blocked", error: "Google showed a CAPTCHA" });
     const ev = await getDb().prospectEvent.findFirst({ where: { userId, kind: "search" }, orderBy: { createdAt: "desc" } });
     expect(ev!.text).toMatch(/Stopped: Google showed a CAPTCHA/);
   });
 
-  it("the daily cap of 30 holds", async () => {
-    await getDb().mapsFinder.update({ where: { userId }, data: { dailyLimit: 5 } });
-    await expect(S.queueSearch(userId, { category: "gyms", area: "Whitefield", trigger: "you" })).resolves.toMatchObject({ search: { limit: 1 } }); // 4 already added today
+  it("the daily cap holds after cancellation", async () => {
+    await getDb().mapsFinder.update({ where: { userId }, data: { dailyLimit: 4 } });
+    await expect(queue(userId, { category: "gyms", area: "Whitefield", trigger: "you" })).resolves.toMatchObject({ search: { limit: 1 } }); // 3 already added today
     await S.device((await S.pairFinder(userId)), { action: "next" }).catch(() => {});
     await getDb().prospect.create({ data: { userId, businessName: "Cap Filler", source: "google_maps", leadScore: 0 } });
-    await expect(S.queueSearch(userId, { category: "gyms", area: "Whitefield", trigger: "you" })).rejects.toThrow(/Today's 5 new leads are already in/);
-    await expect(S.saveSchedule(userId, { dailyLimit: 31 })).rejects.toThrow(/1–30/);
+    await expect(queue(userId, { category: "gyms", area: "Whitefield", trigger: "you" })).rejects.toThrow(/Today's 4 new leads are already in/);
+    await expect(S.saveSchedule(userId, { dailyLimit: S.MAX_DAILY + 1 })).rejects.toThrow(/Daily leads/);
   });
 
   it("pipeline rules: Lost needs a reason; 3× not reachable → Lost; won clears the next action", async () => {
@@ -172,13 +173,13 @@ d("JARVIS CRM: the Google Maps finder and the pipeline (integration)", () => {
     expect((await getDb().prospectEvent.findMany({ where: { prospectId: p.id } })).map((e) => e.by)).toEqual(expect.arrayContaining(["you", "jarvis"]));
   });
 
-  it("the schedule queues the day's search once and rotates; a quiet operator's search is closed honestly", async () => {
-    await S.saveSchedule(userId, { scheduleOn: true, scheduleDays: [0, 1, 2, 3, 4, 5, 6], scheduleTime: "00:00", dailyLimit: 30, categories: ["dentists"], areas: ["Jayanagar", "BTM"] });
-    await getDb().mapsSearch.updateMany({ where: { userId, status: { in: ["queued", "running"] } }, data: { status: "done" } });
-    const t1 = await S.tick();
-    expect(t1.results.find((r) => r.userId === userId)).toEqual({ userId, queued: "dentists in Jayanagar" });
-    const t2 = await S.tick();
-    expect(t2.results.find((r) => r.userId === userId)).toBeUndefined(); // once a day
+  it("a legacy schedule cannot queue work, but stale operator cleanup still runs", async () => {
+    await expect(S.saveSchedule(userId, { scheduleOn: true })).rejects.toThrow(/disabled/);
+    await getDb().mapsFinder.update({ where: { userId }, data: { scheduleOn: true, dailyLimit: 30, categories: ["dentists"], areas: ["Jayanagar"] } });
+    await getDb().mapsSearch.updateMany({ where: { userId }, data: { status: "done" } });
+    expect((await S.tick()).results).toEqual([]);
+    expect(await getDb().mapsSearch.count({ where: { userId, status: "queued" } })).toBe(0);
+    await queue(userId, { category: "dentists", area: "Jayanagar", trigger: "you" });
     const token = await S.pairFinder(userId);
     const n = await S.device(token, { action: "next" });
     const id = (n as unknown as { search: { id: string } }).search.id;
@@ -196,7 +197,7 @@ d("JARVIS CRM: the live window next to Google Maps (integration)", () => {
     const S = await import("@/lib/prospects/service");
     expect((await S.device("jmf_wrong", { action: "live" })).authorized).toBe(false);
     const token = await S.pairFinder(userId);
-    await S.queueSearch(userId, { category: "bakeries", area: "Jayanagar", limit: 2, trigger: "you" });
+    await queue(userId, { category: "bakeries", area: "Jayanagar", limit: 2, trigger: "you" });
     const n = await S.device(token, { action: "next" }) as unknown as { search: { id: string } };
     const added = await S.device(token, { action: "listing", searchId: n.search.id, listing: { name: "Bliss bakehouse", category: "Bakery", phone: "+91 86603 26600", rating: 4.7, reviews: 45, mapsUrl: "https://www.google.com/maps/place/Bliss/data=!4m7!3m6!1s0x3bae1:0x99!8m2" } }, { checkSite: async () => ({}) });
     expect(added).toMatchObject({ added: true, score: 65, signal: "No website" });

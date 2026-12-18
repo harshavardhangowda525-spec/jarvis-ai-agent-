@@ -81,7 +81,7 @@ export class MapsFinder {
   async run(link, s) {
     this.stopFlag = false;
     const label = this.mgr.label;
-    const status = (st, text, error) => this.call(link, { action: "status", searchId: s.id, status: st, text, error }).catch(() => ({}));
+    const status = (st, text, error) => this.call(link, { action: "status", searchId: s.id, status: st, text, error }).catch(() => ({ stop: true }));
     log.info(`[maps] Searching Google Maps: ${s.query} (up to ${s.limit} new leads)`);
     let page;
     try {
@@ -91,13 +91,14 @@ export class MapsFinder {
       await label.on(`Searching Google Maps: ${s.query}`);
       // Google Maps on the left half, JARVIS's live CRM on the right half
       if (process.env.OPERATOR_SIDE_BY_SIDE !== "off") await this.sideBySide(page, link).catch((e) => log.warn(`[maps] couldn't place the windows side by side: ${e.message}`));
+      if ((await status("running", "Opening Google Maps…")).stop) return;
       await page.goto(`https://www.google.com/maps/search/${encodeURIComponent(s.query)}?hl=en`, { waitUntil: "domcontentloaded", timeout: 45_000 });
       await this.consent(page);
       if (await this.blocked(page)) return await this.block(page, s, status);
 
       // 1. the result list: scroll it until there are enough places (or it ends)
       const want = Math.min(120, s.limit * 4);
-      const feed = await this.collect(page, want);
+      const feed = await this.collect(page, want, status);
       if (await this.blocked(page)) return await this.block(page, s, status);
       if (!feed.length) { await status("done", "Google Maps found nothing for that search."); return; }
       const known = new Set((await this.call(link, { action: "known", searchId: s.id, placeIds: feed.map((f) => f.placeId).filter(Boolean) })).known ?? []);
@@ -108,6 +109,7 @@ export class MapsFinder {
       let i = 0;
       for (const f of todo) {
         if (this.stopFlag || this.mgr.stopped) { await status("stopped", "Stopped."); return; }
+        if ((await status("running", `Reading listing ${i + 1} of ${todo.length}`)).stop) return;
         i++;
         await label.on(`Google Maps (${i}/${todo.length}): ${f.name}`);
         await page.goto(f.href.includes("?") ? `${f.href}&hl=en` : `${f.href}?hl=en`, { waitUntil: "domcontentloaded", timeout: 45_000 });
@@ -184,7 +186,7 @@ export class MapsFinder {
     await status("blocked", "Stopped: Google asked for a CAPTCHA.", `Google showed a CAPTCHA / "unusual traffic" page. JARVIS stopped and didn't touch it. Screenshot on the laptop: ${file}. Try again later.`);
   }
 
-  async collect(page, want) {
+  async collect(page, want, status) {
     await page.waitForSelector('div[role="feed"], [role="main"] h1', { timeout: 25_000 }).catch(() => {});
     // a single exact match opens the place directly
     if (!(await page.$('div[role="feed"]'))) {
@@ -193,6 +195,7 @@ export class MapsFinder {
     }
     let items = [], same = 0;
     for (let round = 0; round < 40 && items.length < want; round++) {
+      if (this.stopFlag || this.mgr.stopped || (await status("running", "Reading Maps results…")).stop) return [];
       const before = items.length;
       items = await page.evaluate(readFeed);
       const end = await page.evaluate(() => /reached the end of the list/i.test(document.querySelector('div[role="feed"]')?.innerText || ""));

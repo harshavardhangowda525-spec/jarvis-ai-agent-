@@ -1,3 +1,4 @@
+import { grantFor } from "./manual-fixture";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 vi.hoisted(() => {
   process.env.GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "test-key-requests-go-through-injected-deps";
@@ -71,8 +72,8 @@ d("DARWIN email goal (integration)", () => {
     google: true, search: true,
   });
   const finish = async (id: string, dp: DarwinDeps) => {
-    let r = await R.advanceRun(id, { deps: dp, budgetMs: 60_000 });
-    for (let i = 0; i < 6 && r.status === "running"; i++) r = await R.advanceRun(id, { deps: dp, budgetMs: 60_000 });
+    let r = await R.advanceRun(id, { grant: await grantFor(userId, "daily", id), deps: dp, budgetMs: 60_000 });
+    for (let i = 0; i < 6 && r.status === "running"; i++) r = await R.advanceRun(id, { grant: await grantFor(userId, "daily", id), deps: dp, budgetMs: 60_000 });
     return r;
   };
 
@@ -118,7 +119,7 @@ d("DARWIN email goal (integration)", () => {
     pages.gyms = [[feature(20, "Mailable20 Fitness Studio"), feature(21, "Mailable21 Fitness Studio")]];
     const run = await R.ensureRun(userId, morning);
     await getDb().darwinDailyRun.update({ where: { id: run.id }, data: { startedAt: morning } });
-    const r = await R.advanceRun(run.id, { deps: deps(() => evening), budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: deps(() => evening), budgetMs: 60_000 });
     expect(r.status).toBe("partial");
     expect(r.reasons.join(" ")).toMatch(/Found \d of 3 no-website businesses with a public email address/);
   }, 60_000);
@@ -154,6 +155,8 @@ d("DARWIN email goal (integration)", () => {
     };
     // other emailable leads from earlier days would also be in the queue; clear them for a clean count
     await getDb().darwinLead.updateMany({ where: { userId }, data: { stage: "contacted" } });
+    const manual = await R.ensureRun(userId, clock());
+    await finish(manual.id, deps(clock));
     let r;
     for (let i = 0; i < 8; i++) {
       r = await R.runDarwinDaily({ userIds: [userId], deps: deps(clock), budgetMs: 200_000, emailDeps });

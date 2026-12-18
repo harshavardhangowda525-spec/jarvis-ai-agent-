@@ -1,5 +1,6 @@
 import "server-only";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { env } from "./env";
 import { access, exchange, saveGrant } from "./integrations/grants";
 
 /**
@@ -19,7 +20,7 @@ const SCOPES = ["tools:read", "tools:write", "dev.ucp.shopping.cart:manage", "de
 type Tool = { name: string; description?: string; inputSchema?: unknown };
 type Pending = { verifier: string; client: string; uid: string; expires: number };
 type Review = { name: string; args: Record<string, unknown>; summary: string; nonce: string; expires: number };
-const g = globalThis as typeof globalThis & { jarvisZepto?: { states: Map<string, Pending>; tools: Map<string, { fp: string; list: Promise<Tool[]>; session?: string }>; reviews: Map<string, Review> } };
+const g = globalThis as typeof globalThis & { jarvisZepto?: { states: Map<string, Pending>; tools: Map<string, { fp: string; list: Promise<Tool[]>; session?: string; device?: string; deviceHeader?: string }>; reviews: Map<string, Review> } };
 const store = (g.jarvisZepto ??= { states: new Map(), tools: new Map(), reviews: new Map() });
 const random = () => randomBytes(32).toString("base64url");
 
@@ -68,6 +69,7 @@ export async function connectZepto(uid: string, code: string | null, state: stri
   const grant = await exchange("zepto", { grant_type: "authorization_code", client_id: p.client, code, code_verifier: p.verifier, redirect_uri: zeptoCallback, resource: RESOURCE });
   await saveGrant(uid, "zepto", grant, p.client);
   store.tools.delete(uid);
+  store.reviews.delete(uid);
   return null;
 }
 
@@ -81,25 +83,70 @@ export function readRpc(body: string, contentType: string | null): { id?: unknow
   try { return JSON.parse(body); } catch { return null; }
 }
 
+const DEVICE_ERROR = "Zepto could not verify this device. Open Zepto on your phone, check the signed-in account, then reconnect it in JARVIS Settings → Integrations. Never share an OTP or device ID in chat.";
+
+// A private, stable identifier for this JARVIS client installation and user.
+// Only use it for client identifiers, never as a Zepto-issued verification token.
+function clientDevice(uid: string) {
+  if (!env.authSecret) return undefined;
+  const bytes = createHmac("sha256", env.authSecret).update("jarvis/zepto/client/v1/" + uid).digest();
+  bytes[6] = (bytes[6] & 15) | 0x80;
+  bytes[8] = (bytes[8] & 63) | 0x80;
+  const h = bytes.subarray(0, 16).toString("hex");
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-");
+}
+const deviceProblem = (value: unknown) => /device[_ -]?id|device identifier/i.test(JSON.stringify(value) ?? "");
+function deviceValue(value: unknown) {
+  return typeof value === "string" && /^[a-zA-Z0-9._:=-]{1,256}$/.test(value) ? value : undefined;
+}
+
+// Only accept IDs from Zepto's authenticated response envelope. Never copy
+// arbitrary product descriptions, user-supplied IDs or a different user's ID.
+function responseDevice(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return;
+  const o = value as Record<string, unknown>;
+  return deviceValue(o.deviceId ?? o.device_id) ?? responseDevice(o.data) ?? responseDevice(o.result);
+}
+
 async function client(uid: string) {
   let token = await access(uid, "zepto");
   const fp = createHash("sha256").update(token).digest("hex");
   let entry = store.tools.get(uid);
   const version = "2025-06-18";
+  const installation = clientDevice(uid);
   const rpc = async (method: string, params: object, retry = true): Promise<unknown> => {
     const id = method.startsWith("notifications/") ? undefined : random();
     const r = await fetch(ZEPTO_MCP, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(25_000),
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`,
+        ...(entry?.deviceHeader && entry.device ? { [entry.deviceHeader]: entry.device } : installation ? { "X-Device-Id": installation } : {}),
         ...(method === "initialize" ? {} : { "MCP-Protocol-Version": version }), ...(entry?.session ? { "Mcp-Session-Id": entry.session } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", ...(id ? { id } : {}), method, params }) });
+    if (entry && r.ok) {
+      for (const h of ["x-device-id", "device-id", "deviceid"]) {
+        const value = deviceValue(r.headers.get(h));
+        if (value) { entry.device = value; entry.deviceHeader = h; break; }
+      }
+    }
     const session = r.headers.get("mcp-session-id");
     if (session && entry) entry.session = session;
-    if (r.status === 401 && retry && method !== "tools/call") { token = await access(uid, "zepto", token); return rpc(method, params, false); }
-    if (r.status === 401) throw new Error("Reconnect Zepto");
-    if (r.status === 404 && entry?.session && method !== "tools/call") { entry.session = undefined; return rpc(method, params, false); }
+    if (r.status === 401 && deviceProblem(await r.clone().text())) throw new Error(DEVICE_ERROR);
+    if (r.status === 401) {
+      if (store.tools.get(uid) === entry) store.tools.delete(uid);
+      if (!retry) throw new Error("Reconnect Zepto");
+      token = await access(uid, "zepto", token);
+      // A cart write or checkout must never be automatically replayed.
+      if (method === "tools/call") throw new Error("Zepto sign-in refreshed. Check the cart and order history before trying again.");
+      return rpc(method, params, false);
+    }
+    if (r.status === 404 && entry?.session) {
+      store.tools.delete(uid);
+      throw new Error("Zepto session expired. Open the cart and review it again.");
+    }
+    if (!r.ok && [400, 403, 422].includes(r.status) && deviceProblem(await r.text())) throw new Error(DEVICE_ERROR);
     if (!r.ok && r.status !== 202) throw new Error(`Zepto HTTP ${r.status}`);
     if (!id) return null;
     const j = readRpc(await r.text(), r.headers.get("content-type"));
+    if (j?.error && deviceProblem(j.error)) throw new Error(DEVICE_ERROR);
     if (!j || j.error || !j.result) throw new Error("Zepto protocol error");
     return j.result;
   };
@@ -107,7 +154,8 @@ async function client(uid: string) {
     entry = { fp, list: Promise.resolve([]) };
     store.tools.set(uid, entry);
     entry.list = (async () => {
-      await rpc("initialize", { protocolVersion: version, capabilities: {}, clientInfo: { name: "jarvis", version: "1.0" } });
+      const init = await rpc("initialize", { protocolVersion: version, capabilities: {}, clientInfo: { name: "jarvis", version: "1.0" } });
+      entry!.device ??= responseDevice(init);
       await rpc("notifications/initialized", {});
       const list: Tool[] = [];
       let cursor: string | undefined;
@@ -116,16 +164,52 @@ async function client(uid: string) {
         list.push(...page.tools); cursor = page.nextCursor;
       } while (cursor && list.length < 200);
       return list;
-    })().catch((e) => { store.tools.delete(uid); throw e; });
+    })().catch((e) => { if (store.tools.get(uid) === entry) store.tools.delete(uid); throw e; });
   }
-  const tools = entry.list;
-  const call = async (name: string, args: object) => {
-    if (!(await tools).some((t: Tool) => t.name === name)) throw new Error(`Zepto has no tool called ${name}`);
+  const tools: Promise<Tool[]> = entry.list;
+  const invoke = async (name: string, args: object) => {
     const res = (await rpc("tools/call", { name, arguments: args })) as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { text?: string }[] };
     const text = (res.content ?? []).map((c) => c.text ?? "").join("\n");
-    if (res.isError) throw new Error(text.slice(0, 300) || "Zepto tool failed");
-    if (res.structuredContent && Object.keys(res.structuredContent).length) return res.structuredContent;
-    try { return JSON.parse(text); } catch { return text; }
+    if (res.isError) throw new Error(deviceProblem(res) ? DEVICE_ERROR : text.slice(0, 300) || "Zepto tool failed");
+    let result: unknown = res.structuredContent;
+    if (!res.structuredContent || !Object.keys(res.structuredContent).length) {
+      try { result = JSON.parse(text); } catch { result = text; }
+    }
+    if (name === "get_device_id" && deviceValue(result)) {
+      entry!.device = deviceValue(result);
+      return { available: true };
+    }
+    if (typeof result === "string" && deviceProblem(result)) throw new Error(DEVICE_ERROR);
+    if (result && typeof result === "object") {
+      const obj = result as Record<string, unknown>;
+      if (deviceProblem(obj.error ?? obj.message)) throw new Error(DEVICE_ERROR);
+      entry!.device = responseDevice(obj) ?? entry!.device;
+      // Keep the device identifier out of tool history, model prompts and review summaries.
+      return JSON.parse(JSON.stringify(obj, (key, v) => /^device_?id$/i.test(key) ? undefined : v));
+    }
+    return result;
+  };
+  const call = async (name: string, args: object) => {
+    const list = await tools;
+    const tool = list.find((t: Tool) => t.name === name);
+    if (!tool) throw new Error(`Zepto has no tool called ${name}`);
+    const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] } | undefined;
+    const field = Object.keys(schema?.properties ?? {}).find(k => /^device_?id$/i.test(k));
+    const safe = Object.fromEntries(Object.entries(args).filter(([k]) => !/^device_?id$/i.test(k)));
+    if (field) {
+      const specField = schema?.properties?.[field] as { description?: string; format?: string } | undefined;
+      const description = specField?.description ?? "";
+      const clientId = !/verified|registered|issued|attest|physical|hardware|from zepto/i.test(description) &&
+        (specField?.format === "uuid" || /client.generated|installation|generate.*uuid/i.test(description)) ? installation : undefined;
+      if (!entry!.device && schema?.required?.includes(field)) {
+        const lookup = list.find(t => t.name === "get_device_id");
+        const spec = lookup?.inputSchema as { required?: string[] } | undefined;
+        if (lookup && !spec?.required?.length) await invoke(lookup.name, {});
+        if (!entry!.device && !clientId) throw new Error(DEVICE_ERROR);
+      }
+      if (entry!.device || clientId) safe[field] = entry!.device ?? clientId;
+    }
+    return invoke(name, safe);
   };
   return { tools, call };
 }
@@ -136,7 +220,7 @@ export async function runZepto(uid: string, name?: string, args: Record<string, 
   if (!name) return (await c.tools).map((t: Tool) => ({ name: t.name, description: (t.description ?? "").slice(0, 300), inputSchema: t.inputSchema, spendsMoney: spendsMoney(t.name) }));
   // the cash-on-delivery preview (the bill, nothing placed) is fine; anything that places or pays is not
   if (spendsMoney(name) && !isPreview(name, args)) throw new Error("ORDER_STEP");
-  return c.call(name, args);
+  return c.call(name, name === COD_TOOL ? { ...codArgs(args), confirmOrder: false } : args);
 }
 
 /** Step 1 of an order: remember exactly what would be placed (cash on delivery), for your yes. */
@@ -156,7 +240,10 @@ export async function placeZepto(uid: string, nonce: string) {
   if (!r || r.nonce !== nonce || r.expires < Date.now()) throw new Error("Review expired");
   store.reviews.delete(uid);
   if (r.name !== COD_TOOL || r.args.useZeptoCash !== false || r.args.confirmOrder !== true) throw new Error("CASH_ONLY");
-  return (await client(uid)).call(r.name, r.args);
+  const placed = await (await client(uid)).call(r.name, r.args);
+  if (!orderIdOf(placed) || placed?.error || placed?.success === false)
+    throw new Error("Zepto did not return a confirmed order. Check your order history before trying again.");
+  return placed;
 }
 
 /* ── "Your Zepto order is 2 minutes away" — JARVIS phones you ───────────────────────────────────────────── */

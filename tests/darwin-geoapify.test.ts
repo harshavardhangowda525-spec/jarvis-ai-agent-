@@ -1,10 +1,11 @@
+import { discover } from "./manual-fixture";
 import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from "vitest";
 
 // The key must exist before env.ts is read.
 vi.hoisted(() => { process.env.GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "test-geoapify-key"; });
 
 import { categoryPlan, mapFeature, matchesPlan, discoveryFingerprint, mapLinks, haversineM, GeoapifyError, listedPhones } from "@/lib/darwin/geoapify";
-import { findNewLeads, radiusSchedule, passesFilter, resultMessage, MAX_REQUESTS, MAX_REQUESTS_RARE } from "@/lib/darwin/discovery";
+import { radiusSchedule, passesFilter, resultMessage, MAX_REQUESTS, MAX_REQUESTS_RARE } from "@/lib/darwin/discovery";
 import { getDb, isDbConfigured } from "@/lib/db";
 
 const CENTER = { lat: 12.9716, lon: 77.5946, label: "Bengaluru, Karnataka, India" };
@@ -196,7 +197,7 @@ d("findNewLeads (integration)", () => {
     await clean();
     const places = world(400);
     fakeGeoapify(places);
-    const r1 = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "all" });
+    const r1 = await discover({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "all" });
     expect(r1.newCount).toBe(20);
     expect(r1.stoppedReason).toBe("limit");
     expect(r1.message).toBe("Found 20 new leads.");
@@ -208,7 +209,7 @@ d("findNewLeads (integration)", () => {
     // every lead maps to a real fake place
     for (const l of r1.leads) { const p = places.find((x) => x.name === l.businessName); expect(p).toBeDefined(); expect(l.latitude).toBeCloseTo(p!.lat, 9); }
 
-    const r2 = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "all" });
+    const r2 = await discover({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "all" });
     expect(r2.newCount).toBe(20);
     const overlap = r2.leads.filter((l) => ids1.includes(l.businessName));
     expect(overlap).toHaveLength(0);
@@ -218,7 +219,7 @@ d("findNewLeads (integration)", () => {
   it("history survives: a different search over the same area skips known leads", async () => {
     // same area, different filter → new cursor, starts at offset 0 → meets known leads
     fakeGeoapify(world(400));
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 10, filter: "phone" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 10, filter: "phone" });
     expect(r.skippedDuplicates).toBeGreaterThan(0);
     expect(r.message).toMatch(/previously discovered lead/);
     expect(r.leads.every((l) => !!l.phone)).toBe(true);
@@ -229,7 +230,7 @@ d("findNewLeads (integration)", () => {
   it("no_website filter only returns leads with no website listed", async () => {
     await clean();
     fakeGeoapify(world(400));
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 15, filter: "no_website" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 15, filter: "no_website" });
     expect(r.newCount).toBe(15);
     expect(r.leads.every((l) => l.website === null && l.websiteStatus === "no_website_listed")).toBe(true);
   });
@@ -237,14 +238,14 @@ d("findNewLeads (integration)", () => {
   it("widens the radius and reports exhaustion honestly", async () => {
     await clean();
     const g = fakeGeoapify(world(30, 35)); // tiny world, all within the widest circle
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 50, filter: "all" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 50, filter: "all" });
     expect(r.newCount).toBe(30);
     expect(r.exhausted).toBe(true);
     expect(r.stoppedReason).toBe("exhausted");
     expect(r.message).toBe("Found 30 new leads. No additional unseen qualifying businesses were returned.");
     expect(g.placeCalls()).toBeLessThanOrEqual(MAX_REQUESTS);
 
-    const again = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "all" });
+    const again = await discover({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "all" });
     expect(again.newCount).toBe(0);
     expect(again.message).toBe("No new qualifying leads found for this search.");
   });
@@ -254,7 +255,7 @@ d("findNewLeads (integration)", () => {
     // Every place has a website → a no_website search can never qualify anything.
     const places = world(1000).map((p) => ({ ...p, website: "https://x.example.com" }));
     const g = fakeGeoapify(places);
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "no_website" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "no_website" });
     expect(r.newCount).toBe(0);
     expect(g.placeCalls()).toBe(MAX_REQUESTS);
     expect(r.stoppedReason).toBe("request_cap");
@@ -265,7 +266,7 @@ d("findNewLeads (integration)", () => {
     await clean();
     const places = world(400);
     fakeGeoapify(places);
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 25, filter: "no_website_phone" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 25, filter: "no_website_phone" });
     expect(r.newCount).toBe(25);
     for (const l of r.leads) {
       expect(l.website).toBeNull();
@@ -279,7 +280,7 @@ d("findNewLeads (integration)", () => {
     await clean();
     const places = world(1500).map((p) => ({ ...p, phone: undefined })); // nobody lists a phone
     const g = fakeGeoapify(places);
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "no_website_phone" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 20, filter: "no_website_phone" });
     expect(r.newCount).toBe(0);
     expect(g.placeCalls()).toBe(MAX_REQUESTS_RARE);
     expect(r.stoppedReason).toBe("request_cap");
@@ -289,7 +290,7 @@ d("findNewLeads (integration)", () => {
   it("stops on a rate limit and keeps what it found", async () => {
     await clean();
     fakeGeoapify(world(400), { rateLimitAfter: 1 });
-    const r = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 50, filter: "phone" });
+    const r = await discover({ userId, category: "gyms", location: "Bangalore", limit: 50, filter: "phone" });
     expect(r.stoppedReason).toBe("rate_limit");
     expect(r.newCount).toBeGreaterThan(0);
     expect(r.message).toMatch(/rate limit/i);
@@ -299,10 +300,10 @@ d("findNewLeads (integration)", () => {
   it("keeps the extras in a backlog and serves them next time", async () => {
     await clean();
     const g = fakeGeoapify(world(400));
-    const r1 = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 5, filter: "all" });
+    const r1 = await discover({ userId, category: "gyms", location: "Bangalore", limit: 5, filter: "all" });
     expect(r1.newCount).toBe(5);
     const before = g.placeCalls();
-    const r2 = await findNewLeads({ userId, category: "gyms", location: "Bangalore", limit: 5, filter: "all" });
+    const r2 = await discover({ userId, category: "gyms", location: "Bangalore", limit: 5, filter: "all" });
     expect(r2.newCount).toBe(5);
     expect(g.placeCalls()).toBe(before); // served from the saved backlog, no new request
     expect(r2.leads.some((l) => r1.leads.some((o) => o.businessName === l.businessName))).toBe(false);
@@ -310,14 +311,14 @@ d("findNewLeads (integration)", () => {
 
   it("fails clearly when the location can't be found", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ results: [] }), { status: 200 })));
-    await expect(findNewLeads({ userId, category: "gyms", location: "Nowhereville 000", limit: 5, filter: "all" }))
+    await expect(discover({ userId, category: "gyms", location: "Nowhereville 000", limit: 5, filter: "all" }))
       .rejects.toBeInstanceOf(GeoapifyError);
   });
 
   it("only looks for cafes, restaurants and gyms — anything else is refused before any search", async () => {
     const fetchSpy = vi.fn(async () => new Response("{}", { status: 200 }));
     vi.stubGlobal("fetch", fetchSpy);
-    await expect(findNewLeads({ userId, category: "dentists", location: "Bangalore", limit: 5, filter: "all" }))
+    await expect(discover({ userId, category: "dentists", location: "Bangalore", limit: 5, filter: "all" }))
       .rejects.toMatchObject({ kind: "bad_request", message: expect.stringMatching(/only looks for cafes, restaurants and gyms/) });
     expect(fetchSpy).not.toHaveBeenCalled();
   });

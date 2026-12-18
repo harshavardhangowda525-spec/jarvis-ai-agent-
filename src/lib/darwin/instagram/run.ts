@@ -1,3 +1,4 @@
+import { consume, type Grant } from "@/lib/prospects/manual";
 import "server-only";
 import { createHash } from "node:crypto";
 import type { DarwinDailyRun, DarwinIgRun, Prisma } from "@prisma/client";
@@ -136,7 +137,11 @@ async function knowledge(userId: string) {
 }
 
 /** Advance today's task within the time budget (one caller at a time). */
-export async function advanceIgRun(runId: string, opts: { budgetMs?: number; deps?: IgDeps } = {}): Promise<DarwinIgRun> {
+export async function advanceIgRun(runId: string, opts: { grant?: Grant; signal?: AbortSignal; budgetMs?: number; deps?: IgDeps } = {}): Promise<DarwinIgRun> {
+  if (!opts.grant) throw new Error("Manual lead search required.");
+  const owner = await getDb().darwinIgRun.findUniqueOrThrow({ where: { id: runId }, select: { userId: true } });
+  const request = consume(opts.grant, owner.userId, "instagram", runId);
+  const signal = opts.signal ? AbortSignal.any([request, opts.signal]) : request;
   const deps = opts.deps ?? defaultIgDeps();
   const budget = opts.budgetMs ?? 120_000;
   const db = getDb();
@@ -191,7 +196,9 @@ export async function advanceIgRun(runId: string, opts: { budgetMs?: number; dep
         update: { status, reasons: reasons.slice(0, 8), checkedAt: deps.now() },
       }).catch(() => {});
 
+    signal.throwIfAborted();
     while (c.saved < run.target && deps.now().getTime() - t0 < budget - 8_000) {
+      signal.throwIfAborted();
       if (comboIndex >= combos.length) { stop = "scope"; break; }
       const combo = combos[comboIndex];
       if (exhausted.has(combo.key)) { comboIndex++; continue; }
@@ -203,6 +210,7 @@ export async function advanceIgRun(runId: string, opts: { budgetMs?: number; dep
       if (!cur) {
         let center = cfg.allBangalore ? areaCenter(combo.loc) : null;
         if (!center) {
+          signal.throwIfAborted();
           try { center = await deps.geocode(combo.loc); api.geoapify++; }
           catch (e) {
             if (e instanceof GeoapifyError && ["rate_limit", "auth", "network"].includes(e.kind)) { stop = "geo"; say(e.message, "warn"); break; }
@@ -214,6 +222,7 @@ export async function advanceIgRun(runId: string, opts: { budgetMs?: number; dep
       if (cur.exhausted) { exhausted.add(combo.key); comboIndex++; continue; }
       const center: GeoCenter = { lat: cur.centerLat!, lon: cur.centerLon!, label: cur.placeLabel ?? combo.loc };
       let features: unknown[];
+      signal.throwIfAborted();
       try { features = await deps.page({ center, radiusM: cur.baseRadiusM, category: combo.cat, offset: cur.offset }); api.geoapify++; }
       catch (e) {
         if (e instanceof GeoapifyError && ["rate_limit", "auth", "network"].includes(e.kind)) { stop = "geo"; say(e.message, "warn"); break; }
@@ -245,14 +254,20 @@ export async function advanceIgRun(runId: string, opts: { budgetMs?: number; dep
           // a listing whose "website" is its Instagram page has an Instagram, not a website
           const listedIg = l.instagram ?? (l.website && /instagram\.com/i.test(l.website) ? l.website : null);
           const website = l.website && isSocialUrl(l.website) ? null : l.website;
+          signal.throwIfAborted();
           const ans = await pool.search(`"${l.name}" ${locality} instagram`);
           if (!ans.ok) return { l, fp, outage: ans.outage.message };
           const results: IgResult[] = ans.results;
           const handles = [...new Set([igHandle(listedIg), ...results.map((r) => igHandle(r.url))].filter(Boolean) as string[])].slice(0, 2);
           const profiles: Record<string, IgProfile | null> = {};
-          for (const h of handles) profiles[h] = await deps.profile(h).catch(() => null);
+          signal.throwIfAborted();
+          for (const h of handles) {
+            signal.throwIfAborted();
+            profiles[h] = await deps.profile(h).catch(() => null);
+          }
           const ig = verifyInstagram({ name: l.name, locality: `${locality} ${l.address ?? ""}`, phone: l.phone, listingInstagram: listedIg, results, profiles });
           if (ig.status !== "verified") return { l, fp, ig };
+          signal.throwIfAborted();
           const g = await deps.gather({ name: l.name, address: l.address, lat: l.lat, lon: l.lon, website, phone: l.phone, email: l.email, locality }, { google: false, search: true, searcher: pool });
           if (g.outage?.length) return { l, fp, outage: g.outage.map((o) => o.message).join("; ") };
           return { l, fp, ig, g, verdict: classifyWebsite(g.signals, { strict: true }) };
@@ -280,6 +295,7 @@ export async function advanceIgRun(runId: string, opts: { budgetMs?: number; dep
           const ph = verifyPhone(phone);
           const s = scoreIgLead({ followers: ig.followers, posts: ig.posts, phoneOk: ph.ok, mobile: ph.mobile, category: l.category, fromListing: ig.evidence.some((e) => /map listing/.test(e)), byHandle: handleNamesBusiness(ig.handle!, l.name), rating: g?.google?.rating ?? null, reviews: g?.google?.reviews ?? null });
           try {
+            signal.throwIfAborted();
             await db.darwinIgLead.create({
               data: {
                 userId: run.userId, runId: run.id, fingerprint: fp, placeId: l.placeId, businessName: l.name, category: l.category, location: l.address, latitude: l.lat, longitude: l.lon,

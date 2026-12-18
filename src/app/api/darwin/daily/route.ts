@@ -1,8 +1,8 @@
+import { manualPost } from "@/lib/prospects/manual";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
-import { env } from "@/lib/env";
-import { advanceRun, adoptEmailGoal, darwinDailyView, dailyDue, ensureRun, saveConfig, searchNow, todayRun, syncRunToSheet } from "@/lib/darwin/daily/run";
+import { advanceRun, adoptEmailGoal, darwinDailyView, ensureRun, saveConfig, searchNow, todayRun, syncRunToSheet } from "@/lib/darwin/daily/run";
 import { syncFromDarwin } from "@/lib/robin/darwin-sync";
 import { getDb } from "@/lib/db";
 
@@ -10,17 +10,10 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
-/**
- * DARWIN's daily search. GET = today's progress / report (starts today's run
- * once it's due). POST: tick (continue the search), start (start now even before
- * the scheduled time), now (search right now — start, or another batch after
- * today's finished), settings (locations, categories, target…), ack (JARVIS
- * has told you the report).
- */
+/** Reports and polling never grant permission to run discovery. */
 export async function GET() {
   try {
     const user = await requireUser();
-    if (env.darwinDaily && dailyDue() && !(await todayRun(user.id))) await ensureRun(user.id);
     return ok(await darwinDailyView(user.id));
   } catch (err) {
     return handleError(err);
@@ -62,24 +55,19 @@ export async function POST(req: Request) {
       const run = await todayRun(user.id);
       if (run && (run.status === "needs_setup" || (run.status === "running" && run.verified === 0 && run.candidates === 0))) {
         await getDb().darwinDailyRun.delete({ where: { id: run.id } });
-        if (dailyDue()) await ensureRun(user.id);
       } else if (run) await adoptEmailGoal(run); // a new email goal applies to today straight away
     } else if (body.action === "start") {
       let run = await todayRun(user.id);
       if (!run) run = await ensureRun(user.id);
       else if (run.status === "needs_setup") { await getDb().darwinDailyRun.delete({ where: { id: run.id } }); run = await ensureRun(user.id); }
-      if (run.status === "running") await advanceRun(run.id, { budgetMs: 250_000 });
+      if (run.status === "running") await advanceRun(run.id, { grant: await manualPost(req, user.id, "daily", run.id), budgetMs: 250_000 });
       await syncRunToSheet(run.id);
     } else if (body.action === "now") {
       // "search for leads now": start, or search again for another batch, straight away
       const { run } = await searchNow(user.id);
-      if (run.status === "running") await advanceRun(run.id, { budgetMs: 250_000 });
+      if (run.status === "running") await advanceRun(run.id, { grant: await manualPost(req, user.id, "daily", run.id), budgetMs: 250_000 });
       await syncRunToSheet(run.id);
       await syncFromDarwin(user.id).catch(() => {});
-    } else if (body.action === "tick") {
-      const run = await todayRun(user.id);
-      if (run?.status === "running") await advanceRun(run.id, { budgetMs: 250_000 });
-      if (run) await syncRunToSheet(run.id);
     } else if (body.action === "ack") {
       await getDb().darwinDailyRun.updateMany({ where: { userId: user.id, reportedAt: null, status: { in: ["completed", "partial"] } }, data: { reportedAt: new Date() } });
     }

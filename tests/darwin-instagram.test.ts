@@ -1,3 +1,4 @@
+import { grantFor } from "./manual-fixture";
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 vi.hoisted(() => { process.env.GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "test-key-requests-go-through-injected-deps"; process.env.DARWIN_INSTAGRAM_TARGET = "20"; });
 import { getDb, isDbConfigured } from "@/lib/db";
@@ -145,8 +146,8 @@ d('"Instagram + No Website Leads" — after the main search, kept apart from it'
     await getDb().darwinLead.create({ data: { userId, businessName: "Brew Spot 0 Cafe", fingerprint: "fp-main-0", sourceRef: "pid-ig-0", source: "geoapify", stage: "new", phone: "+91 98450 20000" } });
     const run = await IG.ensureIgRun(p, clock);
     expect(run?.status).toBe("running");
-    let r = await IG.advanceIgRun(run!.id, { deps: deps(), budgetMs: 60_000 });
-    for (let i = 0; i < 5 && r.status === "running"; i++) r = await IG.advanceIgRun(run!.id, { deps: deps(), budgetMs: 60_000 });
+    let r = await IG.advanceIgRun(run!.id, { grant: await grantFor(userId, "instagram", run!.id), deps: deps(), budgetMs: 60_000 });
+    for (let i = 0; i < 5 && r.status === "running"; i++) r = await IG.advanceIgRun(run!.id, { grant: await grantFor(userId, "instagram", run!.id), deps: deps(), budgetMs: 60_000 });
 
     expect(r.status).toBe("completed");
     const leads = await getDb().darwinIgLead.findMany({ where: { userId }, orderBy: { businessName: "asc" } });
@@ -178,14 +179,15 @@ d('"Instagram + No Website Leads" — after the main search, kept apart from it'
 
   it("the next day, nothing already looked at is checked again", async () => {
     const IG = await import("@/lib/darwin/instagram/run");
-    let r = await IG.advanceIgRun((await IG.ensureIgRun(await primary("completed"), clock))!.id, { deps: deps(), budgetMs: 60_000 });
+    const initial = (await IG.ensureIgRun(await primary("completed"), clock))!.id;
+    let r = await IG.advanceIgRun(initial, { grant: await grantFor(userId, "instagram", initial), deps: deps(), budgetMs: 60_000 });
     expect(r.saved).toBe(5); // no main lead this time: 0 counts too
     await getDb().darwinSearchCursor.deleteMany({ where: { userId } }); // the area is read again from the start
     const day2 = new Date("2026-10-08T08:00:00Z");
     const p2 = await getDb().darwinDailyRun.create({ data: { userId, date: "2026-10-08", target: 5, status: "completed", verified: 5, config: { locations: ["Indiranagar"], allBangalore: false } } });
     const run2 = await IG.ensureIgRun(p2, day2);
     searches.length = 0;
-    r = await IG.advanceIgRun(run2!.id, { deps: { ...deps(), now: () => day2 }, budgetMs: 60_000 });
+    r = await IG.advanceIgRun(run2!.id, { grant: await grantFor(userId, "instagram", run2!.id), deps: { ...deps(), now: () => day2 }, budgetMs: 60_000 });
     expect(r.found).toBe(0);
     expect(searches).toEqual([]);
   });
@@ -193,7 +195,7 @@ d('"Instagram + No Website Leads" — after the main search, kept apart from it'
   it("with no web search at all it says what to set up instead of guessing", async () => {
     const IG = await import("@/lib/darwin/instagram/run");
     const run = await IG.ensureIgRun(await primary("completed"), clock);
-    const r = await IG.advanceIgRun(run!.id, { deps: { ...deps(), searchProviders: [] }, budgetMs: 60_000 });
+    const r = await IG.advanceIgRun(run!.id, { grant: await grantFor(userId, "instagram", run!.id), deps: { ...deps(), searchProviders: [] }, budgetMs: 60_000 });
     expect(r.status).toBe("needs_setup");
     expect(r.lastError).toMatch(/SearXNG \(npm run searxng\)/);
     expect(await getDb().darwinIgLead.count({ where: { userId } })).toBe(0);

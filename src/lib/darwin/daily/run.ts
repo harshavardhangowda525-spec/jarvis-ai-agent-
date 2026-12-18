@@ -1,3 +1,4 @@
+import { consume, type Grant } from "@/lib/prospects/manual";
 import "server-only";
 import { syncLeadsToSheet, leadSheet } from "@/lib/darwin/daily/sheet";
 import { syncFromDarwin } from "@/lib/robin/darwin-sync";
@@ -427,7 +428,11 @@ export async function resumeForNewSearch(run: DarwinDailyRun, now = new Date(), 
  * Advance a run within the time budget. Safe to call from anywhere at any time:
  * only one caller works at once (lease); the rest just read.
  */
-export async function advanceRun(runId: string, opts: { budgetMs?: number; deps?: DarwinDeps; stats?: { worked?: boolean } } = {}): Promise<DarwinDailyRun> {
+export async function advanceRun(runId: string, opts: { grant?: Grant; signal?: AbortSignal; budgetMs?: number; deps?: DarwinDeps; stats?: { worked?: boolean } } = {}): Promise<DarwinDailyRun> {
+  if (!opts.grant) throw new Error("Manual lead search required.");
+  const owner = await getDb().darwinDailyRun.findUniqueOrThrow({ where: { id: runId }, select: { userId: true } });
+  const request = consume(opts.grant, owner.userId, "daily", runId);
+  const signal = opts.signal ? AbortSignal.any([request, opts.signal]) : request;
   const deps = opts.deps ?? defaultDeps();
   const budget = opts.budgetMs ?? 240_000;
   const db = getDb();
@@ -502,7 +507,9 @@ export async function advanceRun(runId: string, opts: { budgetMs?: number; deps?
     const leadsOpen = () => leadsCount() < cfg.target && !(hasDeadline && pastDeadline(tick));
     /** Still looking for businesses with an email (in time to email them all by 6 PM)? */
     const emailOpen = () => emailTarget > 0 && emailLeads < emailTarget && !(hasEmailDeadline && pastEmailSearch(tick, emailTarget));
+    signal.throwIfAborted();
     while ((readClock(), leadsOpen() || emailOpen()) && tick.getTime() - t0 < budget - 8_000) {
+      signal.throwIfAborted();
       if (comboIndex >= combos.length) { stopReason = "scope"; break; }
       const combo = combos[comboIndex];
       if (exhausted.has(combo.key)) { comboIndex++; continue; }
@@ -517,7 +524,7 @@ export async function advanceRun(runId: string, opts: { budgetMs?: number; deps?
         let center: GeoCenter;
         const known = cfg.allBangalore ? areaCenter(combo.loc) : null; // Bangalore areas have fixed centres
         if (known) center = known;
-        else try { center = await deps.geocode(combo.loc); api.geoapify++; }
+        else try { signal.throwIfAborted(); center = await deps.geocode(combo.loc); api.geoapify++; }
         catch (e) {
           if (e instanceof GeoapifyError && e.kind === "rate_limit") { stopReason = "rate_limit"; say(`Geoapify rate limit — pausing until the next run. (${e.message})`, "warn"); break; }
           if (e instanceof GeoapifyError && (e.kind === "auth" || e.kind === "network")) { stopReason = e.kind === "auth" ? "geo_auth" : "geo_down"; geoProblem = e.message; say(e.message, "warn"); break; }
@@ -547,6 +554,7 @@ export async function advanceRun(runId: string, opts: { budgetMs?: number; deps?
         await db.darwinSearchCursor.update({ where: { id: cur.id }, data: { backlog: [] } });
       } else {
         let features: unknown[];
+        signal.throwIfAborted();
         try { features = await deps.page({ center, radiusM: radii[cur.radiusStep], category: combo.cat, offset: cur.offset }); api.geoapify++; }
         catch (e) {
           if (e instanceof GeoapifyError && e.kind === "rate_limit") { stopReason = "rate_limit"; say(`Geoapify rate limit — pausing until the next run.`, "warn"); break; }
@@ -612,6 +620,7 @@ export async function advanceRun(runId: string, opts: { budgetMs?: number; deps?
         if ((googleUp && !useGoogle) || (searchUp && !useSearch)) { stopReason = "paid_cap"; break; }
         const batch = fresh.slice(i, i + BATCH);
         const results = await Promise.all(batch.map(async ({ l, fp }) => {
+          signal.throwIfAborted();
           try { return { l, fp, g: await deps.gather({ name: l.name, address: l.address, lat: l.lat, lon: l.lon, website: l.website, phone: l.phone, email: l.email, locality: center.label.split(",").slice(0, 2).join(",") }, { google: useGoogle, search: useSearch, foursquare: !!deps.foursquare, wantEmail: emailOpen(), searcher: pool }) }; }
           catch (e) { return { l, fp, err: (e as Error).message }; }
         }));
@@ -672,6 +681,7 @@ export async function advanceRun(runId: string, opts: { budgetMs?: number; deps?
           });
           const links = mapLinks(r.l.lat, r.l.lon);
           const today = run.date;
+          signal.throwIfAborted();
           await db.darwinLead.create({
             data: {
               userId: run.userId, businessName: r.l.name, category: r.l.category, location: r.l.address,
@@ -990,25 +1000,9 @@ export async function runDarwinDaily(opts: { budgetMs?: number; deps?: DarwinDep
   for (const userId of users) {
     const userStart = clock().getTime();
     await closeStaleRuns(userId, now);
-    let run = await todayRun(userId, now);
-    // set up since the run was created (locations saved, Geoapify key added) → start it properly
-    if (run?.status === "needs_setup" && canRun(await loadConfig(userId))) {
-      await getDb().darwinDailyRun.delete({ where: { id: run.id } }).catch(() => {});
-      run = null;
-    }
-    if (!run && dailyDue(now, opts.earlyMin ?? 0)) run = await ensureRun(userId, now);
-    if (run) run = await adoptEmailGoal(run, now);
-    if (run && deps.search) run = await resumeForNewSearch(run, now, deps.searchProviders);
+    // Preserve synchronization and mail for existing records only.
+    const run = await todayRun(userId, now);
     const ucfg = await loadConfig(userId);
-    if (run?.status === "running") {
-      const stats: { worked?: boolean } = {};
-      const before = progressOf(run);
-      // with automatic email on, part of each tick is kept for sending — so the day's emails
-      // go out while the search is still running (and all of them by the email deadline)
-      run = await advanceRun(run.id, { budgetMs: ucfg.autoEmail ? Math.max(30_000, Math.floor(per * 0.6)) : per, deps, stats });
-      // come back only when this call really moved the search on (never spin on a stuck one)
-      if (run.status === "running" && stats.worked && progressOf(run) !== before) more = true;
-    }
     // today's new leads → the user's Google Sheet (when Google is connected)
     if (run?.verified) await syncRunToSheet(run.id);
     // …and to RUBIN, who takes them from here (when its auto-import is on)
@@ -1019,26 +1013,10 @@ export async function runDarwinDaily(opts: { budgetMs?: number; deps?: DarwinDep
       mail = await sendAutoEmails(userId, { until: userStart + per - 5_000, deps: opts.emailDeps });
       if (mail.sent > 0 && mail.waiting > 0 && !mail.stopped) more = true;
     }
-    // last, with whatever time is left: the separate "Instagram + No Website Leads" task —
-    // only once today's main search is COMPLETE (it never delays or replaces it)
-    let igSaved: number | undefined;
-    if (env.darwinIg && run) {
-      const IG = await import("@/lib/darwin/instagram/run");
-      await IG.closeStaleIgRuns(userId, now);
-      let ig = await IG.ensureIgRun(run, now);
-      const left = userStart + per - clock().getTime() - 5_000;
-      if (ig?.status === "running" && left > 20_000) {
-        const before = `${ig.found}/${ig.saved}/${ig.comboIndex}`;
-        ig = await IG.advanceIgRun(ig.id, { budgetMs: left, deps: opts.igDeps });
-        if (ig.status === "running" && `${ig.found}/${ig.saved}/${ig.comboIndex}` !== before) more = true;
-      }
-      igSaved = ig?.saved;
-    }
     if (!run && !mail?.sent) continue;
     results.push({
       userId, status: run?.status ?? "not_started", verified: run?.verified ?? 0,
       ...(mail ? { emailed: mail.sent, emailWaiting: mail.waiting, emailNote: mail.stopped } : {}),
-      ...(igSaved != null ? { instagramLeads: igSaved } : {}),
     });
   }
   return { date: dailyNow(now).date, results, more };

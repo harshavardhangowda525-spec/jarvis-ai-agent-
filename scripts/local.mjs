@@ -570,11 +570,14 @@ if (await waitFor(`${local}/login`, 120)) {
   const eff = (pick) => { const l = eff1(pick); if (!codexUrl || l.includes("codex") || l.includes("auto") || !l.length) return l; const g = l.indexOf("antigravity"), c = l.indexOf("claude"); const at = g >= 0 ? g + 1 : c >= 0 ? c + 1 : 1; return [...l.slice(0, at), "codex", ...l.slice(at)]; };
   if (codexUrl) say("    Codex on this PC (your ChatGPT plan): answers when Claude and Google both can't.");
   if (googleUrl) say("    Google on this PC (your Antigravity plan): answers whenever Claude can't (limit reached or busy), before the free brains.");
-  say(`    Brains: JARVIS ${withModel(eff(jarvisPick), model)} · EV ${only(eff(pickOf(appEnv.EV_PROVIDER, "groq,gemini")))} · DARWIN ${only(eff(pickOf(appEnv.DARWIN_PROVIDER, "groq,gemini")))} · ULTRON ${withModel(ultronPick, ultronModel)}`);
+  const credits = (process.env.JARVIS_PROVIDER || appEnv.JARVIS_PROVIDER || "").trim().toLowerCase() === "aicredits";
+  say(`    Brains: JARVIS ${credits ? "AI Credits" : withModel(eff(jarvisPick), model)} · EV ${only(eff(pickOf(appEnv.EV_PROVIDER, "groq,gemini")))} · DARWIN ${only(eff(pickOf(appEnv.DARWIN_PROVIDER, "groq,gemini")))} · ULTRON ${withModel(ultronPick, ultronModel)}`);
   if (claudeAsked && !claudeUrl) say("    ! You asked for Claude (CLAUDE_FOR_ALL_AGENTS / claude in a *_PROVIDER), but the Claude bridge isn't running — see the [claude] lines above. The agents are using their other brains.");
   const geminiKey = [edithEnv.GEMINI_API_KEY, appEnv.GEMINI_API_KEY].find((v) => v && !isPlaceholder(v));
   if (aiKeys.borrowed.length) say(`    Using ${aiKeys.borrowed.join(", ")} from edith/.env for JARVIS, EV and DARWIN (it isn't in .env.local).`);
-  if (!Object.keys(aiKeys.values).some((k) => k.endsWith("_API_KEY"))) say("    ! No AI key found (GROQ_API_KEY / GEMINI_API_KEY) in .env.local or edith/.env — JARVIS, EV and DARWIN can't answer until you add one.\n      Free keys: console.groq.com/keys and aistudio.google.com/apikey — put them in .env.local, then run this again.");
+  if (credits) {
+    if (isPlaceholder(process.env.AI_CREDITS_API_KEY || appEnv.AI_CREDITS_API_KEY)) say("    ! Set AI_CREDITS_API_KEY to use AI Credits.");
+  } else if (!Object.keys(aiKeys.values).some((k) => k.endsWith("_API_KEY"))) say("    ! No AI key found (GROQ_API_KEY / GEMINI_API_KEY) in .env.local or edith/.env — JARVIS, EV and DARWIN can't answer until you add one.\n      Free keys: console.groq.com/keys and aistudio.google.com/apikey — put them in .env.local, then run this again.");
   else if (!groqKey && !geminiKey) say("    ! GROQ_API_KEY and GEMINI_API_KEY are both empty — JARVIS, EV and DARWIN are set to use those two.");
   else if (!groqKey) say("    ! GROQ_API_KEY is empty — JARVIS, EV and DARWIN will use Gemini only.");
   else if (!geminiKey) say("    (No GEMINI_API_KEY — JARVIS, EV and DARWIN have no backup when Groq is busy. Free at aistudio.google.com/apikey.)");

@@ -1,6 +1,6 @@
 import "server-only";
 import type { AiConfig } from "@/lib/env";
-import { getAnthropicClient, getOpenAiClient } from "./client";
+import { creditsError, getAnthropicClient, getOpenAiClient } from "./client";
 
 /**
  * One plain (non-streamed) completion, trying each provider in order until one
@@ -10,7 +10,7 @@ export async function completeWithFallback(
   configs: AiConfig[],
   system: string,
   user: string,
-  opts: { maxTokens?: number; timeoutMs?: number } = {},
+  opts: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; json?: boolean } = {},
 ): Promise<string> {
   return (await completeDetailed(configs, system, user, opts)).text;
 }
@@ -22,25 +22,28 @@ export async function completeDetailed(
   configs: AiConfig[],
   system: string,
   user: string,
-  opts: { maxTokens?: number; timeoutMs?: number } = {},
+  opts: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; json?: boolean } = {},
 ): Promise<Completion> {
   let lastErr: unknown = new Error("No AI provider is configured.");
   for (const cfg of configs) {
-    const timeout = cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
+    const timeout = cfg.provider === "aicredits" ? opts.timeoutMs ?? cfg.timeoutMs ?? 45_000 : cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
     try {
       if (cfg.kind === "anthropic") {
         const r = await getAnthropicClient(cfg).messages.create(
           { model: cfg.model, max_tokens: opts.maxTokens ?? 1200, system, messages: [{ role: "user", content: user }] },
-          { timeout, maxRetries: 0 },
+          { timeout, maxRetries: 0, signal: opts.signal },
         );
         return { text: r.content.map((b) => (b.type === "text" ? b.text : "")).join(""), provider: cfg.provider, model: cfg.model, inTok: r.usage?.input_tokens ?? null, outTok: r.usage?.output_tokens ?? null };
       }
       const r = await getOpenAiClient(cfg).chat.completions.create(
-        { model: cfg.model, max_tokens: opts.maxTokens ?? 1200, messages: [{ role: "system", content: system }, { role: "user", content: user }] },
-        { timeout, maxRetries: 0 },
+        { model: cfg.model, max_tokens: opts.maxTokens ?? 1200,
+          ...(opts.json && cfg.provider === "aicredits" ? { response_format: { type: "json_object" as const } } : {}),
+          messages: [{ role: "system", content: system }, { role: "user", content: user }] },
+        { timeout, maxRetries: 0, signal: opts.signal },
       );
       return { text: r.choices[0]?.message?.content ?? "", provider: cfg.provider, model: cfg.model, inTok: r.usage?.prompt_tokens ?? null, outTok: r.usage?.completion_tokens ?? null };
     } catch (err) {
+      if (cfg.provider === "aicredits") throw creditsError(err, opts.signal);
       lastErr = err;
       console.error(`[complete] ${cfg.provider} failed:`, (err as Error)?.message);
     }
@@ -62,13 +65,15 @@ export async function streamWithFallback(
 ): Promise<{ text: string; provider: string }> {
   let lastErr: unknown = new Error("No AI provider is configured.");
   for (const cfg of configs) {
-    const timeout = cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
+    const timeout = cfg.provider === "aicredits" ? opts.timeoutMs ?? cfg.timeoutMs ?? 45_000 : cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
+    const deadline = cfg.provider === "aicredits" ? AbortSignal.timeout(timeout) : undefined;
+    const signal = deadline && opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline ?? opts.signal;
     let text = "";
     try {
       if (cfg.kind === "anthropic") {
         const s = getAnthropicClient(cfg).messages.stream(
           { model: cfg.model, max_tokens: opts.maxTokens ?? 4000, system, messages: [{ role: "user", content: user }] },
-          { timeout, maxRetries: 0, signal: opts.signal },
+          { timeout, maxRetries: 0, signal },
         );
         for await (const ev of s) {
           if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") { text += ev.delta.text; onDelta(ev.delta.text); }
@@ -76,7 +81,7 @@ export async function streamWithFallback(
       } else {
         const s = await getOpenAiClient(cfg).chat.completions.create(
           { model: cfg.model, max_tokens: opts.maxTokens ?? 4000, stream: true, messages: [{ role: "system", content: system }, { role: "user", content: user }] },
-          { timeout, maxRetries: 0, signal: opts.signal },
+          { timeout, maxRetries: 0, signal },
         );
         for await (const c of s) {
           const err = (c as unknown as { error?: { message?: string } }).error;
@@ -87,9 +92,11 @@ export async function streamWithFallback(
           if (d) { text += d; onDelta(d); }
         }
       }
+      signal?.throwIfAborted();
       if (!text.trim()) throw new Error(`${cfg.provider} returned an empty answer.`);
       return { text, provider: cfg.provider };
     } catch (err) {
+      if (cfg.provider === "aicredits") throw creditsError(deadline?.aborted ? deadline.reason : err, opts.signal);
       lastErr = err;
       console.error(`[stream] ${cfg.provider} failed:`, (err as Error)?.message);
       if (text || opts.signal?.aborted) throw err; // mid-answer: don't start over somewhere else

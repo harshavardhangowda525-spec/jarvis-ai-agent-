@@ -1,3 +1,4 @@
+import { grantFor } from "./manual-fixture";
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
 // requests go through the injected deps below; the email goal is off for these
 vi.hoisted(() => { process.env.GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "test-key-requests-go-through-injected-deps"; process.env.DARWIN_EMAIL_TARGET = "0"; });
@@ -73,8 +74,8 @@ d("DARWIN keeps going through service outages", () => {
     ...o,
   });
   const finish = async (id: string, dp: DarwinDeps) => {
-    let r = await R.advanceRun(id, { deps: dp, budgetMs: 60_000 });
-    for (let i = 0; i < 6 && r.status === "running"; i++) r = await R.advanceRun(id, { deps: dp, budgetMs: 60_000 });
+    let r = await R.advanceRun(id, { grant: await grantFor(userId, "daily", id), deps: dp, budgetMs: 60_000 });
+    for (let i = 0; i < 6 && r.status === "running"; i++) r = await R.advanceRun(id, { grant: await grantFor(userId, "daily", id), deps: dp, budgetMs: 60_000 });
     return r;
   };
   const fresh = async () => {
@@ -118,7 +119,7 @@ d("DARWIN keeps going through service outages", () => {
   it("a brief outage (rate limit / down) just pauses until the next tick", async () => {
     outage = { service: "search", kind: "rate", message: "The web search (Tavily) rate limit was reached" };
     const run = await R.ensureRun(userId, clock);
-    const r = await R.advanceRun(run.id, { deps: deps(), budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: deps(), budgetMs: 60_000 });
     expect(r.status).toBe("running");
     expect(r.lastError).toMatch(/paused/);
     expect(await getDb().darwinCandidate.count({ where: { userId } })).toBe(0);

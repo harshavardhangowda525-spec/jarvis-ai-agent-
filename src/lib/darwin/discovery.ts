@@ -1,4 +1,5 @@
 import "server-only";
+import { consume, type Grant } from "@/lib/prospects/manual";
 import { createHash } from "node:crypto";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
@@ -72,7 +73,8 @@ const byPriority = (a: GeoLead, b: GeoLead) =>
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 
-export async function findNewLeads(p: FindParams): Promise<FindLeadsResult> {
+export async function findNewLeads(p: FindParams, grant?: Grant): Promise<FindLeadsResult> {
+  const signal = consume(grant, p.userId, "discovery", p);
   const t0 = Date.now();
   const key = env.geoapifyApiKey;
   if (!key) throw new GeoapifyError("Geoapify API key is not configured — add GEOAPIFY_API_KEY to .env.local (on this PC; restart npm run local) or to the Vercel environment variables (online), then try again.", "no_key");
@@ -95,6 +97,7 @@ export async function findNewLeads(p: FindParams): Promise<FindLeadsResult> {
   if (cursor?.centerLat != null && cursor.centerLon != null) {
     center = { lat: cursor.centerLat, lon: cursor.centerLon, label: cursor.placeLabel ?? p.location };
   } else {
+    signal.throwIfAborted();
     center = await geocode(p.location, key);
     geocodeRequests = 1;
   }
@@ -154,6 +157,7 @@ export async function findNewLeads(p: FindParams): Promise<FindLeadsResult> {
   let rateLimitMessage = "";
 
   while (picked.length < limit && !exhausted) {
+    signal.throwIfAborted();
     if (requests >= maxRequests) { stoppedReason = "request_cap"; break; }
     let features: any[];
     try {
@@ -201,6 +205,7 @@ export async function findNewLeads(p: FindParams): Promise<FindLeadsResult> {
 
   // ---- persist: new leads, cursor, "seen again" timestamps -----------------
   const now = new Date();
+  signal.throwIfAborted();
   const created = picked.length
     ? await db.$transaction(picked.map((l) => {
       const links = mapLinks(l.lat, l.lon);

@@ -1,11 +1,13 @@
 import "server-only";
+import { consume, type Grant } from "./manual";
+const MANUAL = ["manual:v1", "manual:v1:no-site"];
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db";
 import { isPrivateIp, resolveHost } from "@/lib/darwin/daily/checks";
 import {
   STATUSES, LOST_REASONS, isClosed, phoneKey, websiteKind, judgeSite, keepWebsite, leadScore, signalsFor,
-  defaultNextAction, splitAddress, placeIdOf, cleanMapsUrl, localParts, scheduleDue, rotation,
+  defaultNextAction, splitAddress, placeIdOf, cleanMapsUrl, localParts,
   type Status, type WebsiteStatus,
 } from "./rules";
 
@@ -16,7 +18,7 @@ import {
  * logged as an event with who made it.
  */
 const db = () => getDb();
-export class CrmError extends Error {}
+export class CrmError extends Error { name = "CrmError"; }
 
 export const MAX_DAILY = Math.max(1, Math.min(200, Number(process.env.LEADS_MAX_DAILY) || 60)); // up to 60 fresh leads a night (LEADS_MAX_DAILY)
 export const STALE_MS = 5 * 60_000;
@@ -192,7 +194,7 @@ export async function finderStatus(userId: string, now = new Date()) {
   return {
     paired: !!f?.tokenHash, device: f?.device ?? null, lastSeenAt: f?.lastSeenAt ?? null,
     online: !!f?.lastSeenAt && now.getTime() - f.lastSeenAt.getTime() < 90_000,
-    scheduleOn: f?.scheduleOn ?? false, scheduleDays: f?.scheduleDays ?? [1, 2, 3, 4, 5, 6], scheduleTime: f?.scheduleTime ?? "10:30",
+    scheduleOn: false, scheduleDays: f?.scheduleDays ?? [1, 2, 3, 4, 5, 6], scheduleTime: f?.scheduleTime ?? "10:30",
     dailyLimit: f?.dailyLimit ?? MAX_DAILY, categories: f?.categories ?? [], areas: f?.areas ?? [], city: f?.city ?? "Bengaluru",
   };
 }
@@ -209,11 +211,12 @@ export async function unpairFinder(userId: string) {
 
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 export async function saveSchedule(userId: string, s: { scheduleOn?: boolean; scheduleDays?: number[]; scheduleTime?: string; dailyLimit?: number; categories?: string[]; areas?: string[]; city?: string }) {
+  if (s.scheduleOn) throw new CrmError("Scheduled discovery is disabled. Request each search manually.");
   if (s.scheduleTime && !HHMM.test(s.scheduleTime)) throw new CrmError("Time must be HH:MM, e.g. 10:30.");
   if (s.dailyLimit != null && (s.dailyLimit < 1 || s.dailyLimit > MAX_DAILY)) throw new CrmError(`Daily leads must be 1–${MAX_DAILY}.`);
   const clean = (a?: string[]) => a?.map((x) => x.trim()).filter(Boolean).slice(0, 30);
   const data = {
-    ...(s.scheduleOn != null ? { scheduleOn: s.scheduleOn } : {}),
+    scheduleOn: false,
     ...(s.scheduleDays ? { scheduleDays: [...new Set(s.scheduleDays.filter((d) => d >= 0 && d <= 6))].sort() } : {}),
     ...(s.scheduleTime ? { scheduleTime: s.scheduleTime } : {}),
     ...(s.dailyLimit != null ? { dailyLimit: s.dailyLimit } : {}),
@@ -231,23 +234,30 @@ async function addedTodayCount(userId: string, now: Date, tz: string) {
   return db().prospect.count({ where: { userId, source: "google_maps", createdAt: { gte: start } } });
 }
 
-export async function queueSearch(userId: string, i: { category: string; area: string; city?: string; limit?: number; trigger: "you" | "jarvis" | "schedule" }) {
+export async function remainingToday(userId: string) {
+  return (await finderStatus(userId)).dailyLimit - await addedTodayCount(userId, new Date(), validTz(await tzOf(userId)));
+}
+
+export async function queueSearch(userId: string, i: { category: string; area: string; city?: string; limit?: number; trigger: "you" | "jarvis" | "schedule"; noWebsite?: boolean }, grant?: Grant) {
+  const signal = consume(grant, userId, "maps", i);
+  if (i.trigger !== "you") throw new CrmError("Only manual searches are allowed.");
   const category = i.category?.trim(), area = i.area?.trim();
   if (!category || !area) throw new CrmError("Say what to search for and where, e.g. gyms in Indiranagar.");
   const f = await finderStatus(userId);
-  const open = await db().mapsSearch.count({ where: { userId, status: { in: ["queued", "running"] } } });
+  const open = await db().mapsSearch.count({ where: { userId, trigger: { in: MANUAL }, status: { in: ["queued", "running"] } } });
   if (open >= 5) throw new CrmError("5 searches are already waiting — let those finish first.");
   const left = f.dailyLimit - (await addedTodayCount(userId, new Date(), validTz(await tzOf(userId))));
-  if (left <= 0) throw new CrmError(`Today's ${f.dailyLimit} new leads are already in the CRM. JARVIS searches again tomorrow.`);
-  const s = await db().mapsSearch.create({ data: { userId, category: category.slice(0, 80), area: area.slice(0, 80), city: (i.city?.trim() || f.city).slice(0, 60), limit: Math.max(1, Math.min(i.limit ?? 20, left)), trigger: i.trigger } });
+  if (left <= 0) throw new CrmError(`Today's ${f.dailyLimit} new leads are already in the CRM.`);
+  signal.throwIfAborted();
+  const s = await db().mapsSearch.create({ data: { userId, category: category.slice(0, 80), area: area.slice(0, 80), city: (i.city?.trim() || f.city).slice(0, 60), limit: Math.max(1, Math.min(i.limit ?? 20, left)), trigger: MANUAL[i.noWebsite ? 1 : 0] } });
+  if (signal.aborted) { await stopSearch(userId, s.id); signal.throwIfAborted(); }
   return { search: s, finderOnline: f.online, paired: f.paired };
 }
 
 export async function stopSearch(userId: string, id: string) {
   const s = await db().mapsSearch.findFirst({ where: { id, userId } });
   if (!s) throw new CrmError("That search isn't there.");
-  if (s.status === "queued") await db().mapsSearch.update({ where: { id }, data: { status: "stopped", finishedAt: new Date(), currentText: "Stopped before it started." } });
-  else if (s.status === "running") await db().mapsSearch.update({ where: { id }, data: { status: "stopping", currentText: "Stopping…" } });
+  if (s.status === "queued" || s.status === "running") await db().mapsSearch.updateMany({ where: { id, userId, status: { in: ["queued", "running"] } }, data: { status: "stopped", finishedAt: new Date(), currentText: "Stopped." } });
 }
 
 /** Fetch a business's homepage safely (public IPs only, redirects re-checked). */
@@ -320,12 +330,13 @@ export async function device(token: string | null, body: { action: string; devic
   }
 
   if (body.action === "next") {
-    const running = await db().mapsSearch.findFirst({ where: { userId, status: { in: ["running", "stopping"] } } });
+    const running = await db().mapsSearch.findFirst({ where: { userId, trigger: { in: MANUAL }, status: { in: ["running", "stopping"] } } });
     if (running) {
+      if (running.heartbeatAt && now.getTime() - running.heartbeatAt.getTime() < STALE_MS) return { authorized: true, search: null };
       // the operator restarted mid-search: finish it honestly and move on
       await db().mapsSearch.update({ where: { id: running.id }, data: { status: running.status === "stopping" ? "stopped" : "failed", finishedAt: now, error: running.status === "stopping" ? null : "The operator restarted in the middle of this search." } });
     }
-    const s = await db().mapsSearch.findFirst({ where: { userId, status: "queued" }, orderBy: { createdAt: "asc" } });
+    const s = await db().mapsSearch.findFirst({ where: { userId, status: "queued", trigger: { in: MANUAL } }, orderBy: { createdAt: "asc" } });
     if (!s) return { authorized: true, search: null };
     const left = f.dailyLimit - (await addedTodayCount(userId, now, tz));
     if (left <= 0) {
@@ -333,13 +344,16 @@ export async function device(token: string | null, body: { action: string; devic
       return { authorized: true, search: null };
     }
     const limit = Math.min(s.limit, left);
-    await db().mapsSearch.update({ where: { id: s.id }, data: { status: "running", startedAt: now, heartbeatAt: now, limit, currentText: "Opening Google Maps…" } });
-    return { authorized: true, search: { id: s.id, query: `${s.category} in ${s.area}, ${s.city}`, category: s.category, area: s.area, city: s.city, limit } };
+    const claim = await db().mapsSearch.updateMany({ where: { id: s.id, userId, status: "queued", trigger: s.trigger }, data: { status: "running", startedAt: now, heartbeatAt: now, limit, currentText: "Opening Google Maps…" } });
+    if (!claim.count) return { authorized: true, search: null };
+    return { authorized: true, search: { id: s.id, query: `${s.category} in ${s.area}${s.area === s.city ? "" : ", " + s.city}`, category: s.category, area: s.area, city: s.city, limit } };
   }
 
   const s = body.searchId ? await db().mapsSearch.findFirst({ where: { id: body.searchId, userId } }) : null;
   if (!s) return { authorized: true, stop: true, error: "unknown search" };
-  const stop = s.status === "stopping" || s.status === "stopped";
+  if (!MANUAL.includes(s.trigger) || s.status !== "running") return { authorized: true, stop: true };
+  const stop = s.added >= s.limit;
+  if (stop && body.action !== "status") return { authorized: true, stop: true, done: true };
 
   if (body.action === "known") {
     const ids = (body.placeIds ?? []).filter(Boolean).slice(0, 200);
@@ -349,16 +363,19 @@ export async function device(token: string | null, body: { action: string; devic
   }
 
   if (body.action === "listing" && body.listing) {
+    if (s.trigger === MANUAL[1] && websiteKind(body.listing.website) === "site")
+      return { authorized: true, stop: false, added: false, kept: false, reason: "has a website" };
     const r = await ingest(userId, s, body.listing, now, opts.checkSite ?? fetchSite);
     const fresh = await db().mapsSearch.findUniqueOrThrow({ where: { id: s.id } });
     const left = f.dailyLimit - (await addedTodayCount(userId, now, tz));
-    return { authorized: true, stop: stop || fresh.status === "stopping", ...r, done: fresh.added >= fresh.limit || left <= 0 };
+    return { authorized: true, stop: stop || fresh.status !== "running", ...r, done: fresh.added >= fresh.limit || left <= 0 };
   }
 
   if (body.action === "status") {
     const final = ["done", "blocked", "failed", "stopped"].includes(body.status ?? "");
-    const status = final ? (stop && body.status === "done" ? "stopped" : body.status!) : s.status === "stopping" ? "stopping" : "running";
-    await db().mapsSearch.update({ where: { id: s.id }, data: { status, heartbeatAt: now, ...(body.text ? { currentText: body.text.slice(0, 300) } : {}), ...(body.error ? { error: body.error.slice(0, 500) } : {}), ...(final ? { finishedAt: now } : {}) } });
+    const status = final ? body.status! : "running";
+    const changed = await db().mapsSearch.updateMany({ where: { id: s.id, userId, status: "running" }, data: { status, heartbeatAt: now, ...(body.text ? { currentText: body.text.slice(0, 300) } : {}), ...(body.error ? { error: body.error.slice(0, 500) } : {}), ...(final ? { finishedAt: now } : {}) } });
+    if (!changed.count) return { authorized: true, stop: true };
     if (final) {
       const d = await db().mapsSearch.findUniqueOrThrow({ where: { id: s.id } });
       await event(userId, null, "search", searchSummary(d), "jarvis", { searchId: d.id });
@@ -374,7 +391,7 @@ export function searchSummary(d: { category: string; area: string; status: strin
     : d.status === "failed" ? `${head} It stopped early: ${d.error ?? "unknown error"}` : d.status === "stopped" ? `${head} You stopped it.` : head;
 }
 
-export async function ingest(userId: string, s: { id: string; category: string; area: string; city: string }, l: Listing, now: Date, checkSite: (url: string) => Promise<{ status?: number; error?: string; html?: string }>) {
+export async function ingest(userId: string, s: { id: string; category: string; area: string; city: string; limit: number }, l: Listing, now: Date, checkSite: (url: string) => Promise<{ status?: number; error?: string; html?: string }>) {
   const bump = (d: Prisma.MapsSearchUpdateInput) => db().mapsSearch.update({ where: { id: s.id }, data: { heartbeatAt: now, ...d } });
   const name = l.name?.trim();
   if (!name) { await bump({ visited: { increment: 1 } }); return { kept: false, added: false, reason: "no name" }; }
@@ -398,15 +415,24 @@ export async function ingest(userId: string, s: { id: string; category: string; 
   const where = splitAddress(l.address, s.area, s.city);
   const sc = { websiteStatus, rating: l.rating, reviews: l.reviews, phone: l.phone, instagram: l.instagram, category: l.category ?? s.category, hours: l.hours };
   try {
-    const p = await db().prospect.create({
-      data: {
-        userId, businessName: name.slice(0, 200), category: l.category ?? s.category, phone: l.phone ?? null, phoneKey: key,
-        address: where.address, area: where.area, city: where.city, mapsUrl: cleanMapsUrl(l.mapsUrl), placeId,
-        rating: l.rating ?? null, reviews: l.reviews ?? null, websiteStatus, website: l.website ?? null,
-        instagram: l.instagram ?? null, facebook: l.facebook ?? null, hours: l.hours ?? null,
-        signals: signalsFor(sc), leadScore: leadScore(sc), source: "google_maps", searchId: s.id, ...defaultNextAction("new", now),
-      },
+    // Reserve and insert atomically, including a final cancellation check after website I/O.
+    const p = await db().$transaction(async (tx) => {
+      const slot = await tx.mapsSearch.updateMany({
+        where: { id: s.id, userId, status: "running", limit: s.limit, added: { lt: s.limit }, trigger: { in: [...MANUAL, "manual:places"] } },
+        data: { added: { increment: 1 } },
+      });
+      if (!slot.count) return null;
+      return tx.prospect.create({
+        data: {
+          userId, businessName: name.slice(0, 200), category: l.category ?? s.category, phone: l.phone ?? null, phoneKey: key,
+          address: where.address, area: where.area, city: where.city, mapsUrl: cleanMapsUrl(l.mapsUrl), placeId,
+          rating: l.rating ?? null, reviews: l.reviews ?? null, websiteStatus, website: l.website ?? null,
+          instagram: l.instagram ?? null, facebook: l.facebook ?? null, hours: l.hours ?? null,
+          signals: signalsFor(sc), leadScore: leadScore(sc), source: "google_maps", searchId: s.id, ...defaultNextAction("new", now),
+        },
+      });
     });
+    if (!p) return { kept: false, added: false, reason: "Search stopped or complete" };
     await event(userId, p.id, "created", `Found on Google Maps (${s.category} in ${s.area}) — ${signalsFor(sc)[0] ?? "lead"}, score ${p.leadScore}.`);
     // Infinity Compass is the user's CRM: every lead found goes there too (a duplicate there is simply skipped)
     void (async () => {
@@ -417,7 +443,7 @@ export async function ingest(userId: string, s: { id: string; category: string; 
         .filter(([, v]) => v != null && v !== ""));
       await compassCall("POST", "leads", { name: name.slice(0, 200), stage: 0, value: 0, info });
     })().catch((e) => { if (!/duplicate/i.test(String((e as Error).message))) console.warn(`[leads] couldn't add ${name} to Compass:`, (e as Error).message); });
-    await bump({ visited: { increment: 1 }, kept: { increment: 1 }, added: { increment: 1 }, currentText: `Added ${name} to the CRM.` });
+    await bump({ visited: { increment: 1 }, kept: { increment: 1 }, currentText: `Added ${name} to the CRM.` });
     return { kept: true, added: true, prospectId: p.id, score: p.leadScore, signal: signalsFor(sc)[0] ?? null };
   } catch (e) {
     if ((e as { code?: string }).code === "P2002") { await bump({ visited: { increment: 1 }, kept: { increment: 1 }, duplicates: { increment: 1 } }); return { kept: true, added: false, reason: "already in the CRM" }; }
@@ -425,47 +451,12 @@ export async function ingest(userId: string, s: { id: string; category: string; 
   }
 }
 
-/** Every minute: queue the daily searches that are due, and close searches whose operator went quiet. */
+/** Every minute: close searches whose operator went quiet. */
 export async function tick(now = new Date()) {
   const results: { userId: string; queued?: string; error?: string }[] = [];
   const stale = await db().mapsSearch.findMany({ where: { status: { in: ["running", "stopping"] }, heartbeatAt: { lt: new Date(now.getTime() - STALE_MS) } } });
   for (const s of stale) {
     await db().mapsSearch.update({ where: { id: s.id }, data: { status: s.status === "stopping" ? "stopped" : "failed", finishedAt: now, error: s.status === "stopping" ? null : "The operator on your laptop stopped answering (closed, asleep or offline)." } });
-  }
-  const finders = await db().mapsFinder.findMany({ where: { scheduleOn: true } });
-  for (const f of finders) {
-    const tz = validTz(await tzOf(f.userId));
-    // tonight's search already started: keep searching (next business type × area) until the night's number is reached
-    if (!scheduleDue(f, now, tz)) {
-      const { date } = localParts(now, tz);
-      if (f.lastScheduled !== date || !f.categories.length || !f.areas.length) continue;
-      const open = await db().mapsSearch.count({ where: { userId: f.userId, status: { in: ["queued", "running", "stopping"] } } });
-      if (open) continue;
-      const added = await addedTodayCount(f.userId, now, tz);
-      const tonight = await db().mapsSearch.count({ where: { userId: f.userId, trigger: "schedule", createdAt: { gte: startOfLocalDay(now, tz).start } } });
-      // stop when the number is reached, or every combination has been tried twice tonight (nothing new left to find)
-      if (added >= f.dailyLimit || tonight >= Math.max(3, f.categories.length * f.areas.length * 2)) continue;
-      const pick = rotation(f.categories, f.areas, f.rotateIndex);
-      await db().mapsFinder.update({ where: { id: f.id }, data: { rotateIndex: f.rotateIndex + 1 } });
-      try {
-        await queueSearch(f.userId, { ...pick, city: f.city, limit: f.dailyLimit - added, trigger: "schedule" });
-        results.push({ userId: f.userId, queued: `${pick.category} in ${pick.area} (${added}/${f.dailyLimit} so far)` });
-      } catch (e) { results.push({ userId: f.userId, error: (e as Error).message }); }
-      continue;
-    }
-    const { date } = localParts(now, tz);
-    // several different searches a night (business type × area), so 60 fresh leads are actually there to find
-    const combos = Math.max(1, f.categories.length * f.areas.length);
-    const n = Math.min(3, combos);
-    await db().mapsFinder.update({ where: { id: f.id }, data: { lastScheduled: date, rotateIndex: f.rotateIndex + n } });
-    for (let k = 0; k < n; k++) {
-      const pick = rotation(f.categories, f.areas, f.rotateIndex + k);
-      try {
-        const r = await queueSearch(f.userId, { ...pick, city: f.city, limit: Math.ceil(f.dailyLimit / n), trigger: "schedule" });
-        results.push({ userId: f.userId, queued: `${pick.category} in ${pick.area}` });
-        if (!r.finderOnline && k === 0) await event(f.userId, null, "search", `Tonight's lead search is queued (${pick.category} in ${pick.area} and more), but the JARVIS Operator on your laptop isn't running — it starts when the operator does.`);
-      } catch (e) { results.push({ userId: f.userId, error: (e as Error).message }); break; }
-    }
   }
   return { results, closed: stale.length };
 }

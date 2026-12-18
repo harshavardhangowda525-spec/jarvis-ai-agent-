@@ -1,3 +1,4 @@
+import { manualPost } from "@/lib/prospects/manual";
 import { z } from "zod";
 import type { Prisma } from "@prisma/client";
 import { requireUser } from "@/lib/auth/session";
@@ -67,7 +68,7 @@ export async function POST(req: Request) {
       return fail(`This starts once today's main search is complete${primary ? ` (${primary.verified}/${primary.target} so far)` : " (it hasn't started yet)"} — it never runs ahead of it.`, 409);
     }
     let run = await ensureIgRun(primary);
-    if (run?.status === "running") run = await advanceIgRun(run.id, { budgetMs: 45_000 });
+    if (run?.status === "running") run = await advanceIgRun(run.id, { grant: await manualPost(req, user.id, "instagram", run.id), budgetMs: 45_000 });
     return ok({ status: run?.status ?? null, summary: run ? igSummary(run) : null, lastError: run?.lastError ?? null });
   } catch (err) {
     return handleError(err);

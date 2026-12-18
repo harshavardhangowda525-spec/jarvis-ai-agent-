@@ -2,6 +2,7 @@ import { z } from "zod";
 import { callerUser } from "@/lib/calls/device-auth";
 import { getDb } from "@/lib/db";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
+import { manualTurn } from "@/lib/prospects/command";
 import { runAgent } from "@/lib/ai/agent";
 import { recordActivity } from "@/lib/activity/record";
 import { isTrivialCommand } from "@/lib/activity/tool-events";
@@ -44,11 +45,12 @@ export async function POST(req: Request) {
     let navigate: string | null = null;
     let openUrl: string | null = null;
     try {
-      for await (const ev of runAgent({
+      for await (const ev of manualTurn(req, user.id, text, req.signal, runAgent({
+          signal: req.signal,
         userId: user.id, timezone: profile?.timezone ?? "UTC", assistantName: profile?.assistantName ?? "JARVIS",
         displayName: profile?.displayName ?? null, history, historyTotal: rows.length, message: text + heard, startedAt: Date.now(),
         preferredProvider: (profile as { aiProvider?: string | null } | null)?.aiProvider ?? null,
-      })) {
+      }))) {
         if (ev.type === "done") reply = ev.text;
         // a page to show (calendar, map, studio, recall…): the orb opens it on the laptop
         if (ev.type === "navigate" && typeof ev.path === "string" && ev.path.startsWith("/dashboard")) navigate = ev.path;

@@ -233,8 +233,6 @@ export async function opsTick(userId: string, now = new Date()) {
       say: `${r.sent.length ? `I sent ${r.sent.length} update${r.sent.length === 1 ? "" : "s"} and check-ins.` : ""}${r.callThem.length ? ` ${r.callThem.slice(0, 3).join(", ")} ${r.callThem.length === 1 ? "has" : "have"} no WhatsApp — want me to call?` : ""}`.trim(),
       items: [...r.sent.slice(0, 6), ...r.callThem.slice(0, 3).map((c) => `Call: ${c} (no WhatsApp)`)] });
   }
-  // overnight (01:00–09:00): fresh leads from Google Places into Compass, a few searches each time
-  await import("@/lib/prospects/places").then((m) => m.placesTick(userId, now)).catch((e) => console.warn("[leads] places:", (e as Error).message));
   if (due.evening) { st.state.evening = n.date; st.cards.push(await dayReplies(userId, n.date)); }
   if (due.health || due.brief || due.report || due.hourly || due.evening) await save(userId, st);
   return { cards: st.cards, asks: st.asks.filter((a) => a.status === "pending") };

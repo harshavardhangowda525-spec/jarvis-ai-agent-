@@ -1,3 +1,4 @@
+import { manualPost } from "@/lib/prospects/manual";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
@@ -31,7 +32,8 @@ export async function POST(req: NextRequest) {
     if (!rl.allowed) return fail(`Too many searches — try again in ${rl.retryAfter}s.`, 429);
     const body = schema.parse(await req.json());
     try {
-      const found = await findNewLeads({ userId: user.id, ...body });
+      const scope = { userId: user.id, ...body };
+      const found = await findNewLeads(scope, await manualPost(req, user.id, "discovery", scope));
       // the new leads go straight on to RUBIN (when its auto-import is on)
       await syncFromDarwin(user.id).catch(() => {});
       return ok(found);

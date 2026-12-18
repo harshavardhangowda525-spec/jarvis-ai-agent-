@@ -1,3 +1,4 @@
+import { grantFor } from "./manual-fixture";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 // these tests pin down the leads goal; the email goal has its own suite (darwin-email-goal)
 vi.hoisted(() => { process.env.GEOAPIFY_API_KEY = process.env.GEOAPIFY_API_KEY || "test-key-requests-go-through-injected-deps"; process.env.DARWIN_EMAIL_TARGET = "0"; });
@@ -129,8 +130,8 @@ d("DARWIN daily run (integration)", () => {
 
   /** Advance until the day's search is finished (it may widen itself a couple of times first). */
   const finish = async (id: string, dp: DarwinDeps = deps(), budgetMs = 60_000) => {
-    let r = await R.advanceRun(id, { deps: dp, budgetMs });
-    for (let i = 0; i < 6 && r.status === "running"; i++) r = await R.advanceRun(id, { deps: dp, budgetMs });
+    let r = await R.advanceRun(id, { grant: await grantFor(userId, "daily", id), deps: dp, budgetMs });
+    for (let i = 0; i < 6 && r.status === "running"; i++) r = await R.advanceRun(id, { grant: await grantFor(userId, "daily", id), deps: dp, budgetMs });
     return r;
   };
   beforeAll(async () => {
@@ -155,7 +156,7 @@ d("DARWIN daily run (integration)", () => {
   it("finds exactly the target of verified no-website leads, rejecting the rest", async () => {
     const run = await R.ensureRun(userId, clock);
     expect(run.status).toBe("running");
-    const done = await R.advanceRun(run.id, { deps: deps(), budgetMs: 60_000 });
+    const done = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: deps(), budgetMs: 60_000 });
     expect(done.status).toBe("completed");
     expect(done.verified).toBe(5);
     expect(done.websiteRejected).toBe(3);
@@ -229,32 +230,15 @@ d("DARWIN daily run (integration)", () => {
     expect(v.history.find((h) => h.date === "2026-09-28")).toMatchObject({ verified: 5, target: 5 });
   });
 
-  it("keeps going call after call by itself until today's leads are all found", async () => {
-    let t = new Date("2026-10-02T02:00:00Z").getTime(); // 07:30 IST
-    pages.gyms = [[50, 51, 52, 53, 54, 55, 56, 57].map((i) => feature(i, "gyms"))];
-    pages.cafes = [[]];
-    await R.saveConfig(userId, { target: 6 });
-    // time moves on as it works, so one call can't do the whole day
-    const ticking = (): DarwinDeps => ({ ...deps(), now: () => new Date((t += 4_000)) });
-    const seen: boolean[] = [];
-    let r;
-    for (let i = 0; i < 20; i++) {
-      r = await R.runDarwinDaily({ userIds: [userId], deps: ticking(), budgetMs: 30_000 });
-      seen.push(r.more);
-      if (!r.more) break;
-    }
-    expect(seen.length).toBeGreaterThan(1);           // it needed more than one call…
-    expect(seen.slice(0, -1).every(Boolean)).toBe(true); // …said "more" each time it wasn't done…
-    expect(r!.results[0]).toMatchObject({ status: "completed", verified: 6 }); // …and finished without DARWIN open
-  });
-
-  it("a call that can't move the search on doesn't ask to be called again (no spinning)", async () => {
-    let t = new Date("2026-10-06T02:00:00Z").getTime();
-    pages.gyms = [[70, 71, 72].map((i) => feature(i, "gyms"))];
-    const stuck = (): DarwinDeps => ({ ...deps(), now: () => new Date((t += 60_000)) }); // no time to do anything
-    const r = await R.runDarwinDaily({ userIds: [userId], deps: stuck(), budgetMs: 30_000 });
-    expect(r.results[0].status).toBe("running");
-    expect(r.more).toBe(false);
+  it("the scheduler neither starts nor advances a search even when due", async () => {
+    const at = new Date("2026-10-02T02:00:00Z");
+    const options = { userIds: [userId], deps: { ...deps(), now: () => at } };
+    expect((await R.runDarwinDaily(options)).more).toBe(false);
+    expect(await R.todayRun(userId, at)).toBeNull();
+    const run = await R.ensureRun(userId, at);
+    await expect(R.advanceRun(run.id, { deps: options.deps })).rejects.toThrow(/Manual/);
+    await R.runDarwinDaily(options);
+    expect(await R.todayRun(userId, at)).toMatchObject({ verified: 0, candidates: 0 });
   });
 
   it("the scheduler may start up to its early window before the start time", async () => {
@@ -264,14 +248,14 @@ d("DARWIN daily run (integration)", () => {
     expect(R.dailyDue(new Date("2026-10-03T23:15:00Z"), 60)).toBe(false); // 04:45 — still too early
   });
 
-  it("a day that was waiting for settings starts once they're there", async () => {
+  it("a day waiting for settings stays idle after setup until manually started", async () => {
     const at = new Date("2026-10-05T02:00:00Z");
     const date = R.dailyNow(at).date;
     await getDb().darwinDailyRun.create({ data: { userId, date, target: 4, status: "needs_setup", config: {}, log: [] } });
     const r = await R.runDarwinDaily({ userIds: [userId], deps: { ...deps(), now: () => at }, budgetMs: 10_000 });
-    expect(r.results[0].status).not.toBe("needs_setup");
+    expect(r.results[0].status).toBe("needs_setup");
     const run = await R.todayRun(userId, at);
-    expect(run?.status).not.toBe("needs_setup");
+    expect(run?.status).toBe("needs_setup");
   });
 
   it("when the area runs out before the target, the search widens itself — more kinds of business, then further out", async () => {
@@ -281,13 +265,13 @@ d("DARWIN daily run (integration)", () => {
     pages.cafes = [[80, 81, 82].map((i) => feature(i, "cafes", { name: `Brew${i} Coffee House` }))];
     const run = await R.ensureRun(userId, at);
     await getDb().darwinDailyRun.update({ where: { id: run.id }, data: { startedAt: at } });
-    let r = await R.advanceRun(run.id, { deps: { ...deps(), now: () => at }, budgetMs: 60_000 });
+    let r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), now: () => at }, budgetMs: 60_000 });
     expect(r.status).toBe("running"); // not "partial" — it widened instead
     expect((r.config as { widened?: number; categories: string[] }).widened).toBe(1);
     // only the kinds DARWIN is allowed to look for — never pharmacies, salons…
     expect((r.config as { categories: string[] }).categories).toEqual(["gyms", "cafes", "restaurants"]);
     expect(JSON.stringify(r.log)).toMatch(/widening it: added \d+ more kinds of business/);
-    r = await R.advanceRun(run.id, { deps: { ...deps(), now: () => at }, budgetMs: 60_000 });
+    r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), now: () => at }, budgetMs: 60_000 });
     expect(r).toMatchObject({ status: "completed", verified: 3 });
   }, 60_000);
 
@@ -305,7 +289,7 @@ d("DARWIN daily run (integration)", () => {
     const run = await R.ensureRun(userId, at);
     await getDb().darwinDailyRun.update({ where: { id: run.id }, data: { startedAt: at, comboIndex: 1, config: { ...(run.config as object), categories: ["salons", "gyms"] } } });
     pages.gyms = [[90].map((i) => feature(i, "gyms", { name: `Iron${i} Fitness` }))];
-    const r = await R.advanceRun(run.id, { deps: { ...deps(), now: () => at }, budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), now: () => at }, budgetMs: 60_000 });
     expect((r.config as { categories: string[] }).categories).not.toContain("salons");
     expect(JSON.stringify(r.log)).toMatch(/Only searching cafes, restaurants and gyms now/);
     expect(r).toMatchObject({ status: "completed", verified: 1 });
@@ -330,7 +314,7 @@ d("DARWIN daily run (integration)", () => {
     pages.gyms = [[90, 91].map((i) => feature(i, "gyms", { name: `Late${i} Fitness Studio` }))];
     const run = await R.ensureRun(userId, morning);
     await getDb().darwinDailyRun.update({ where: { id: run.id }, data: { startedAt: morning } });
-    const r = await R.advanceRun(run.id, { deps: { ...deps(), now: () => afternoon }, budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), now: () => afternoon }, budgetMs: 60_000 });
     expect(r.status).toBe("partial");
     expect(r.reasons[0]).toMatch(/Reached the 2:00 PM deadline before finding 40/);
     expect(R.pastDeadline(afternoon)).toBe(true);
@@ -359,7 +343,7 @@ d("DARWIN daily run (integration)", () => {
     pages.gyms = [[noPhone(100), noPhone(101), feature(102, "gyms", { name: `Callable102 Fitness Studio` }), feature(103, "gyms", { name: `Callable103 Fitness Studio` })]];
     const run = await R.ensureRun(userId, at);
     const g0 = calls.gather;
-    const r = await R.advanceRun(run.id, { deps: { ...deps(), google: false, search: false, foursquare: false, now: () => at }, budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), google: false, search: false, foursquare: false, now: () => at }, budgetMs: 60_000 });
     expect(r).toMatchObject({ status: "completed", verified: 2, missingPhone: 2 });
     expect(calls.gather - g0).toBe(2); // only the two with phones were verified
     const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run.id } } });
@@ -382,7 +366,7 @@ d("DARWIN daily run (integration)", () => {
         return { ...g, google: null, signals: { ...g.signals, google: null }, phoneFound: { phone: "+91 98450 77777", source: "justdial.com" } };
       },
     };
-    const r = await R.advanceRun(run.id, { deps: found, budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: found, budgetMs: 60_000 });
     expect(r).toMatchObject({ status: "completed", verified: 1, missingPhone: 0 });
     const lead = await getDb().darwinLead.findFirst({ where: { userId, businessName: "Hidden110 Fitness Studio" } });
     expect(lead?.phone).toBe("+91 98450 77777");
@@ -395,7 +379,7 @@ d("DARWIN daily run (integration)", () => {
     pages.gyms = [[95, 96].map((i) => feature(i, "gyms", { name: `Evening${i} Fitness Studio` }))];
     const run = await R.ensureRun(userId, afternoon);
     await getDb().darwinDailyRun.update({ where: { id: run.id }, data: { startedAt: afternoon } });
-    const r = await R.advanceRun(run.id, { deps: { ...deps(), now: () => afternoon }, budgetMs: 60_000 });
+    const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), now: () => afternoon }, budgetMs: 60_000 });
     expect(r).toMatchObject({ status: "completed", verified: 2 });
   }, 60_000);
   it("every area of Bangalore: fixed centres, a few areas a day, the next day carries on, it keeps going past 2 PM, and the day's end closes it", async () => {
@@ -425,7 +409,7 @@ d("DARWIN daily run (integration)", () => {
     expect((run1.config as { locations: string[] }).locations[0]).toBe(`${BANGALORE_AREAS[0].name}, Bengaluru`);
     expect(JSON.stringify(run1.log)).toMatch(new RegExp(`across all of Bangalore \\(${N} areas`));
     await getDb().darwinDailyRun.update({ where: { id: run1.id }, data: { startedAt: day1 } });
-    const r1 = await R.advanceRun(run1.id, { deps: cityDeps(day1), budgetMs: 60_000 });
+    const r1 = await R.advanceRun(run1.id, { grant: await grantFor(userId, "daily", run1.id), deps: cityDeps(day1), budgetMs: 60_000 });
     expect(r1).toMatchObject({ status: "completed", verified: 3 });
     expect((r1.config as { areasSearched: number }).areasSearched).toBe(3);
     expect(geocoded).toBe(0);
@@ -435,7 +419,7 @@ d("DARWIN daily run (integration)", () => {
     expect((run2.config as { areaOffset: number; locations: string[] }).areaOffset).toBe(3);
     expect((run2.config as { locations: string[] }).locations[0]).toBe(`${BANGALORE_AREAS[3].name}, Bengaluru`);
     await getDb().darwinDailyRun.update({ where: { id: run2.id }, data: { startedAt: day2 } });
-    const r2 = await R.advanceRun(run2.id, { deps: cityDeps(day2pm), budgetMs: 60_000 });
+    const r2 = await R.advanceRun(run2.id, { grant: await grantFor(userId, "daily", run2.id), deps: cityDeps(day2pm), budgetMs: 60_000 });
     expect(r2).toMatchObject({ status: "completed", verified: 3 }); // not cut off at 2 PM
     const leads2 = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run2.id } }, select: { businessName: true } });
     expect(leads2.map((l) => l.businessName).sort()).toEqual(["Area3 Power Fitness", "Area4 Power Fitness", "Area5 Power Fitness"]);
@@ -444,7 +428,7 @@ d("DARWIN daily run (integration)", () => {
     const day3 = new Date("2026-10-26T02:00:00Z"), day3pm = new Date("2026-10-26T08:45:00Z");
     const run3 = await R.ensureRun(userId, day3);
     await getDb().darwinDailyRun.update({ where: { id: run3.id }, data: { startedAt: day3 } });
-    const r3 = await R.advanceRun(run3.id, { deps: cityDeps(day3pm), budgetMs: 60_000 });
+    const r3 = await R.advanceRun(run3.id, { grant: await grantFor(userId, "daily", run3.id), deps: cityDeps(day3pm), budgetMs: 60_000 });
     expect(r3.status).toBe("running");
     expect(JSON.stringify(r3.log)).toMatch(/still searching more of Bangalore until the target is reached/);
     // the next day closes it with what it found
@@ -459,7 +443,7 @@ d("DARWIN daily run (integration)", () => {
     const day5 = new Date("2026-10-28T03:00:00Z"), day5later = new Date("2026-10-28T11:00:00Z");
     const a = await R.searchNow(userId, day5);
     expect(a.started).toBe("new");
-    const ra = await R.advanceRun(a.run.id, { deps: cityDeps(day5), budgetMs: 60_000 });
+    const ra = await R.advanceRun(a.run.id, { grant: await grantFor(userId, "daily", a.run.id), deps: cityDeps(day5), budgetMs: 60_000 });
     expect(ra).toMatchObject({ status: "completed", verified: 3 });
     const firstArea = (ra.config as { locations: string[] }).locations[0];
     // …and after it's finished, searches again for another full batch from the next areas
@@ -468,7 +452,7 @@ d("DARWIN daily run (integration)", () => {
     expect(b.run).toMatchObject({ id: a.run.id, status: "running", target: 6, completedAt: null });
     expect((b.run.config as { locations: string[] }).locations[0]).not.toBe(firstArea);
     expect(JSON.stringify(b.run.log)).toMatch(/Searching again now — 3 more verified no-website leads \(3 found earlier today\)/);
-    const rb = await R.advanceRun(b.run.id, { deps: cityDeps(day5later), budgetMs: 60_000 });
+    const rb = await R.advanceRun(b.run.id, { grant: await grantFor(userId, "daily", b.run.id), deps: cityDeps(day5later), budgetMs: 60_000 });
     expect(rb).toMatchObject({ status: "completed", verified: 6 });
     // while one is running, asking again just lets it carry on
     expect((await R.searchNow(userId, day5later)).started).toBe("again");
@@ -485,7 +469,7 @@ describe("DARWIN daily: voice + safety", () => {
     for (const t of ["DARWIN report", "Show me the daily report", "how many leads did DARWIN find today?", "today's leads", "DARWIN's daily progress"]) expect(darwinDailyRequest(t), t).toBe(true);
     for (const t of ["find 20 gyms in Bengaluru", "open DARWIN", "report a bug"]) expect(darwinDailyRequest(t), t).toBe(false);
     expect(darwinProgressLine({ run: { status: "running", verified: 12, target: 50, lastError: null }, startLabel: "6:00 AM", due: true }, null)).toBe("DARWIN's daily search is still running — 12 of 50 new no-website leads verified so far.");
-    expect(darwinProgressLine({ run: null, startLabel: "6:00 AM", due: false }, null)).toMatch(/starts today's lead search at 6:00 AM/);
+    expect(darwinProgressLine({ run: null, startLabel: "6:00 AM", due: false }, null)).toMatch(/No lead search today/);
   });
   it("a guessed domain only counts with the full name plus locality or phone", () => {
     expect(strictNameMatch("Royal Bakery — fresh bread in Indiranagar, Bengaluru", "Royal Bakery", { locality: "Indiranagar, Bengaluru" })).toBe(true);

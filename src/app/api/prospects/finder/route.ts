@@ -1,3 +1,4 @@
+import { manualPost } from "@/lib/prospects/manual";
 import fs from "node:fs";
 import path from "node:path";
 import { z } from "zod";
@@ -42,7 +43,8 @@ export async function POST(req: Request) {
     }
     if (a.action === "unpair") { await unpairFinder(user.id); return ok({ status: await finderStatus(user.id) }); }
     if (a.action === "stop") { await stopSearch(user.id, a.id); return ok({ stopped: true }); }
-    const r = await queueSearch(user.id, { ...a, trigger: "you" });
+    const scope = { ...a, trigger: "you" as const };
+    const r = await queueSearch(user.id, scope, await manualPost(req, user.id, "maps", scope));
     return ok(r, { status: 201 });
   } catch (e) { return e instanceof CrmError ? fail(e.message) : handleError(e); }
 }

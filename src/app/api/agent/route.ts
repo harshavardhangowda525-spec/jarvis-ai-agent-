@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireUser } from "@/lib/auth/session";
 import { getDb } from "@/lib/db";
 import { capabilities, env } from "@/lib/env";
+import { manualTurn } from "@/lib/prospects/command";
 import { runAgent, type AgentEvent } from "@/lib/ai/agent";
 import { getLiveBrain } from "@/lib/ai/brain";
 import { loadMemories } from "@/lib/ai/user-memory";
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
 
     // A PC brain (OLLAMA_API_KEY set) can be the only brain — no cloud key needed.
     if (!capabilities.ai && !env.ollamaApiKey) {
-      return fail("The AI model is not configured. Set AI_API_KEY.", 503);
+      return fail(env.jarvisProvider === "aicredits" || env.aiProvider === "aicredits" ? "Check AI_CREDITS_API_KEY and AI_CREDITS_BASE_URL." : "The AI model is not configured. Set AI_API_KEY.", 503);
     }
 
     const { conversationId, message, agent, runOn } = agentRequestSchema.parse(await req.json());
@@ -77,14 +78,16 @@ export async function POST(req: NextRequest) {
     const isNewConvo = !conversationId;
 
     // Stop (the browser cancels the stream): end the agent's turn and keep what it had said
+    const stop = new AbortController();
+    const signal = AbortSignal.any([req.signal, stop.signal]);
     let cancelled = false;
     let partial = "";
     const stream = new ReadableStream<Uint8Array>({
-      cancel() { cancelled = true; },
+      cancel() { cancelled = true; stop.abort(); },
       async start(controller) {
         const send = (event: AgentEvent | { type: "meta"; conversationId: string }) => {
           if (cancelled) return;
-          try { controller.enqueue(encoder.encode(JSON.stringify(event) + "\n")); } catch { cancelled = true; }
+          try { controller.enqueue(encoder.encode(JSON.stringify(event) + "\n")); } catch { cancelled = true; stop.abort(); }
         };
 
         send({ type: "meta", conversationId: convoId });
@@ -94,7 +97,8 @@ export async function POST(req: NextRequest) {
         const toolSummaries: { name: string; status: string; summary: string }[] = [];
 
         try {
-          for await (const event of runAgent({
+          for await (const event of manualTurn(req, user.id, agent && agent !== "jarvis" ? "" : message, signal, runAgent({
+            signal,
             userId: user.id,
             timezone: profile?.timezone ?? "UTC",
             assistantName: profile?.assistantName ?? "JARVIS",
@@ -106,7 +110,7 @@ export async function POST(req: NextRequest) {
             prefetch,
             preferredProvider: (profile as { aiProvider?: string | null } | null)?.aiProvider ?? null,
             agent: agent === "ev" ? "ev" : agent === "darwin" ? "darwin" : agent === "mike" ? "mike" : agent === "robin" ? "robin" : agent === "aston" ? "aston" : agent === "friday" ? "friday" : undefined,
-          })) {
+          }))) {
             if (cancelled) break;
             if (event.type === "text") partial += event.delta;
             if (event.type === "done") finalText = event.text;

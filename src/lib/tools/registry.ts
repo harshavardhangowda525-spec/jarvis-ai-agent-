@@ -48,14 +48,13 @@ import { evAnalyticsTool } from "./ev/analytics";
 import { evOutreachTool } from "./ev/outreach";
 import { evImageTool } from "./ev/image";
 import { evVideoTool } from "./ev/video";
-import { darwinSearchTool } from "./darwin/search";
 import { darwinLeadsTool } from "./darwin/leads";
 import { darwinStageTool, darwinQualifyTool, darwinNoteTool } from "./darwin/crm";
 import { darwinFollowUpTool } from "./darwin/followup";
 import { darwinOutreachTool } from "./darwin/outreach";
 import { darwinMessageTool } from "./darwin/message";
 import { darwinMapTool } from "./darwin/map";
-import { crmFindLeadsTool, crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool, crmNightlyTool } from "./crm";
+import { crmLeadsTool, crmUpdateTool, crmAddTool, computerTaskTool } from "./crm";
 import { saveContactTool } from "./personal";
 import { spotifyTool } from "./spotify";
 import { swiggyTool } from "./swiggy";
@@ -63,7 +62,6 @@ import { swiggyOrderTool } from "./swiggy-order";
 import { zeptoTool, zeptoOrderTool } from "./zepto";
 import { companyInfoTool } from "./company-info";
 import { payeeAddTool, payTool } from "./payments";
-import { leadsNowTool } from "./leads-now";
 import { callMeTool as sarvamCallMeTool, callBusinessTool, callResultsTool } from "./agent-calls";
 import { whatsappSendTool, whatsappInboxTool, whatsappConnectTool } from "./whatsapp-web";
 import { outreachDraftTool, outreachSendTool, outreachStatusTool, instagramConnectTool } from "./outreach";
@@ -132,7 +130,6 @@ const ALL_TOOLS: ToolDefinition[] = [
   evOutreachTool as ToolDefinition,
   evImageTool as ToolDefinition,
   evVideoTool as ToolDefinition,
-  darwinSearchTool as ToolDefinition,
   darwinLeadsTool as ToolDefinition,
   darwinStageTool as ToolDefinition,
   darwinQualifyTool as ToolDefinition,
@@ -141,8 +138,6 @@ const ALL_TOOLS: ToolDefinition[] = [
   darwinOutreachTool as ToolDefinition,
   darwinMessageTool as ToolDefinition,
   darwinMapTool as ToolDefinition,
-  crmFindLeadsTool as ToolDefinition,
-  crmNightlyTool as ToolDefinition,
   crmLeadsTool as ToolDefinition,
   crmUpdateTool as ToolDefinition,
   crmAddTool as ToolDefinition,
@@ -157,7 +152,6 @@ const ALL_TOOLS: ToolDefinition[] = [
   companyInfoTool as ToolDefinition,
   payeeAddTool as ToolDefinition,
   payTool as ToolDefinition,
-  leadsNowTool as ToolDefinition,
   callResultsTool as ToolDefinition,
   whatsappSendTool as ToolDefinition,
   whatsappInboxTool as ToolDefinition,

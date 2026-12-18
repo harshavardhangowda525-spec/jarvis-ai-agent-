@@ -13,5 +13,5 @@ export async function GET(req: Request) {
 
 /** Generate leads: a real DARWIN search, saved straight into the CRM, with the run report. */
 export async function POST(req: Request) {
-  return robinApi(req, "crm-generate", async (user) => ok(await crmGenerate(user.id, await req.json())), 10);
+  return robinApi(req, "crm-generate", async (user) => ok(await crmGenerate(user.id, await req.json(), req)), 10);
 }

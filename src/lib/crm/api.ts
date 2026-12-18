@@ -1,3 +1,4 @@
+import { manualPost } from "@/lib/prospects/manual";
 import "server-only";
 import { z } from "zod";
 import { RobinError } from "@/lib/robin/crm";
@@ -101,13 +102,15 @@ export async function crmGenerateOptions() {
  * CRM, with the run's own report. Provider failures come back as the real
  * provider state, never as an empty "success".
  */
-export async function crmGenerate(userId: string, body: unknown) {
+export async function crmGenerate(userId: string, body: unknown, req?: Request) {
+  if (!req) throw new Error("Use the signed-in JARVIS CRM to start a search.");
   const b = genSchema.parse(body);
   const { findNewLeads } = await import("@/lib/darwin/discovery");
   const { GeoapifyError } = await import("@/lib/darwin/geoapify");
   const { syncFromDarwin } = await import("@/lib/robin/darwin-sync");
   try {
-    const r = await findNewLeads({ userId, category: b.category, location: b.location, limit: b.count, filter: b.filter });
+    const scope = { userId, category: b.category, location: b.location, limit: b.count, filter: b.filter };
+    const r = await findNewLeads(scope, await manualPost(req, userId, "discovery", scope));
     const sync = r.leads.length ? await syncFromDarwin(userId, { ids: r.leads.map((l) => l.id), source: "darwin" }) : { imported: 0, duplicates: 0 };
     return {
       ok: true as const,

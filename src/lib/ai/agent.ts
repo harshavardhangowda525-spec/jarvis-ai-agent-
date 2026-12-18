@@ -5,7 +5,7 @@ import { recordActivity } from "@/lib/activity/record";
 import { describeToolEvent } from "@/lib/activity/tool-events";
 import type Anthropic from "@anthropic-ai/sdk";
 import type OpenAI from "openai";
-import { getAiConfigs, getAnthropicClient, getOpenAiClient, AiNotConfiguredError } from "./client";
+import { creditsError, getAiConfigs, getAnthropicClient, getOpenAiClient, AiNotConfiguredError } from "./client";
 import { getLiveBrain } from "./brain";
 import { trimHistoryForLocal } from "./history";
 import { explicitMemory, loadMemories, memoryPromptBlock, saveMemory, type MemoryRow } from "./user-memory";
@@ -81,6 +81,7 @@ export type AgentEvent =
   | { type: "error"; message: string };
 
 export interface AgentInput {
+  signal?: AbortSignal;
   userId: string;
   timezone: string;
   assistantName: string;
@@ -187,7 +188,7 @@ export async function* runAgent(
     for (const l of leads) byStage[l.stage] = (byStage[l.stage] ?? 0) + 1;
     const crmSummary = leads.length
       ? `CRM: ${leads.length} real leads (${Object.entries(byStage).map(([s, n]) => `${n} ${s}`).join(", ")}). ${dueFollowUps} follow-up(s) due now.`
-      : "CRM is empty — no leads discovered yet. Use darwin_search to find real businesses.";
+      : "CRM is empty — no leads discovered yet. New searches require a direct user request.";
     system = buildDarwinSystemPrompt({
       userDisplayName: input.displayName,
       timezone: input.timezone,
@@ -292,6 +293,10 @@ export async function* runAgent(
   // Gemini models run out of the day's free quota or get overloaded one by one: line up its other models too
   const withBackups = configs.flatMap((c) => c.provider !== "gemini" ? [c] : [...new Set([c.model, ...geminiTextBackups()])].map((model) => ({ ...c, model })));
   const available = withBackups.filter((c) => (parkedUntil.get(parkKey(c)) ?? 0) <= now);
+  if (!available.length && configs[0]?.provider === "aicredits") {
+    yield { type: "error", message: "AI Credits is cooling down after a failed request. Try again later." };
+    return;
+  }
   const chain = available.length ? available : withBackups;
   let setupMs = -1;
   let firstWordAt: number | null = null;
@@ -356,6 +361,12 @@ export async function* runAgent(
       yield timing(cfg);
       return;
     } catch (err) {
+      if (cfg.provider === "aicredits") {
+        const park = parkFor(err, cfg.provider);
+        if (park) parkedUntil.set(parkKey(cfg), Date.now() + park);
+        yield { type: "error", message: creditsError(err, input.signal).message };
+        return;
+      }
       // one short line (the next provider usually answers); no stack trace / headers dump
       const why = String((err as { status?: number })?.status ?? "") + " " + String((err as Error)?.message ?? err).replace(/\s+/g, " ").slice(0, 160);
       if (tight && !shrink && !committed && (err as { status?: number })?.status === 413) {
@@ -463,6 +474,12 @@ export function agentConfigs(
   // Groq, then Codex; never Gemini. BRAIN_ORDER=off goes back to each agent's own list.
   // ASTON (building websites/apps): Codex first (ASTON_BRAIN_ORDER, default codex,claude,groq)
   const fixed = agent === "aston" ? astonOrder() ?? brainOrder() : brainOrder();
+  // Explicit AI Credits selection must also bypass the default PC bridge order.
+  if ((agent === "jarvis" && preferred === "aicredits") || own[0] === "aicredits" ||
+      fixed?.[0] === "aicredits" || (agent === "jarvis" && !preferred && env.aiProvider === "aicredits")) {
+    try { return { configs: getAiConfigs("aicredits") }; }
+    catch { return { configs: [], missing: "Check AI_CREDITS_API_KEY and the HTTPS AI_CREDITS_BASE_URL." }; }
+  }
   const picks = fixed ?? withCodex(withGoogle(withClaude(own, { all: env.claudeForAllAgents, fallback: env.claudeFallback }), !!(env.googleBridgeUrl && env.googleBridgeKey)), !!(env.codexBridgeUrl && env.codexBridgeKey));
   if (picks.includes("auto")) {
     try { return { configs: getAiConfigs((agent === "jarvis" && preferred) || undefined, brain) }; }
@@ -470,6 +487,7 @@ export function agentConfigs(
   }
   const configs: AiConfig[] = [];
   for (const p of picks) {
+    if (p === "aicredits") continue;
     // no provider configured at all → the plain "add a key" message below, not a crash
     let all: AiConfig[] = [];
     try { all = getAiConfigs(p, brain); } catch (e) { if (!(e instanceof AiNotConfiguredError)) throw e; }
@@ -783,6 +801,10 @@ async function* openaiLoop(
     const toolCalls: { id: string; name: string; args: string; extra?: unknown }[] = [];
 
     const ac = new AbortController();
+    const credits = s.provider === "aicredits";
+    const signal = credits ? AbortSignal.any([ac.signal, ...(input.signal ? [input.signal] : [])]) : ac.signal;
+    if (credits) signal.throwIfAborted();
+    const deadline = credits ? setTimeout(() => ac.abort(), 45_000) : undefined;
     let timedOut = false;
     // first step: a quick first word (or the next brain answers); after tools ran, reading their results takes longer
     const limit = step === 0 ? s.firstTokenMs : (s.laterTokenMs ?? s.firstTokenMs);
@@ -798,9 +820,11 @@ async function* openaiLoop(
         messages,
         stream: true,
         ...(s.reasoningEffort ? { reasoning_effort: s.reasoningEffort as "low" } : {}),
-      }, { signal: ac.signal });
+      }, { signal });
 
       for await (const chunk of stream) {
+        if (credits && chunk.usage && Number.isSafeInteger(chunk.usage.total_tokens))
+          console.info("[aicredits] tokens", chunk.usage.total_tokens);
         const delta = chunk.choices[0]?.delta;
         if (!delta) continue;
         if (delta.content || delta.tool_calls) gotFirstToken();
@@ -823,11 +847,13 @@ async function* openaiLoop(
       }
       // An aborted SDK stream just ends quietly — make the timeout an error so
       // runAgent falls back to the next provider.
+      if (credits && signal.aborted) throw new DOMException("Aborted", "TimeoutError");
       if (timedOut) throw new FirstTokenTimeout(limit!);
     } catch (err) {
       // The provider refused the model's tool call (e.g. a wrong argument type).
       // Nothing was shown yet, so ask once more with a reminder instead of failing.
-      if (!timedOut && !toolRetry && !content && isToolCallRejection(err)) {
+      if (credits && ac.signal.aborted) throw new DOMException("Deadline", "TimeoutError");
+      if (!credits && !timedOut && !toolRetry && !content && isToolCallRejection(err)) {
         toolRetry = true;
         console.warn(`[agent] ${s.provider} rejected a tool call — retrying once:`, (err as Error)?.message);
         messages.push({ role: "system", content: "Your last tool call had invalid arguments. Call the tool again with only the parameters you need — leave unused optional parameters out entirely (never null)." });
@@ -837,6 +863,7 @@ async function* openaiLoop(
       // Propagate to runAgent so it can fall back to the next provider.
       throw timedOut ? new FirstTokenTimeout(limit!) : err;
     } finally {
+      clearTimeout(deadline);
       gotFirstToken();
     }
 
@@ -862,6 +889,7 @@ async function* openaiLoop(
     } as any);
 
     for (const c of calls) {
+      if (credits) input.signal?.throwIfAborted();
       let parsedArgs: unknown = {};
       try {
         parsedArgs = c.args ? JSON.parse(c.args) : {};

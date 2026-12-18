@@ -1,3 +1,4 @@
+import { manualPost } from "@/lib/prospects/manual";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { requireUser } from "@/lib/auth/session";
@@ -29,10 +30,11 @@ export async function POST(req: NextRequest) {
     const b = schema.parse(await req.json());
     const filter: LeadFilter = b.noWebsite && !b.hasWebsite ? "no_website" : b.hasWebsite && !b.noWebsite ? "has_website" : b.needsPhone ? "phone" : "all";
     try {
-      return ok(await findNewLeads({
+      const scope = {
         userId: user.id, category: b.category || "businesses", location: b.location,
         limit: Math.min(b.limit ?? 20, 50), filter, radiusKm: b.radiusKm,
-      }));
+      };
+      return ok(await findNewLeads(scope, await manualPost(req, user.id, "discovery", scope)));
     } catch (err) {
       if (err instanceof GeoapifyError) return fail(err.message, geoapifyHttpStatus(err.kind), { kind: err.kind });
       throw err;

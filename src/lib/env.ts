@@ -56,6 +56,9 @@ export const env = {
 
   // Provider selection: "gemini" | "groq" | "openai" | "anthropic".
   // If unset, it is inferred from whichever key is present.
+  aiCreditsApiKey: read("AI_CREDITS_API_KEY"),
+  aiCreditsBaseUrl: read("AI_CREDITS_BASE_URL") || "https://api.aicredits.in/v1",
+  aiCreditsModel: read("AI_CREDITS_MODEL") || "openai/gpt-4o-mini",
   aiProvider: read("AI_PROVIDER").toLowerCase(),
   geminiApiKey: read("GEMINI_API_KEY"),
   geminiModel: read("GEMINI_MODEL"),
@@ -383,6 +386,7 @@ const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai",
 
 /** Human labels for the provider picker. */
 export const AI_PROVIDER_LABELS: Record<string, string> = {
+  aicredits: "AI Credits",
   groq: "Groq (fast, free)",
   gemini: "Google Gemini (free)",
   cerebras: "Cerebras (very fast, free)",
@@ -397,7 +401,7 @@ export const AI_PROVIDER_LABELS: Record<string, string> = {
 
 /** Providers that actually have credentials configured, in fallback order. */
 export function listConfiguredProviders(): { id: string; label: string }[] {
-  return AI_FALLBACK_ORDER
+  return [...AI_FALLBACK_ORDER, "aicredits"]
     // The PC brain has no static URL (the gateway registers it live), so it's
     // offered whenever its key is set.
     .filter((p) => buildAiConfig(p) !== null || (p === "ollama" && env.ollamaApiKey.length > 0) || (p === "claude" && env.claudeBridgeKey.length > 0))
@@ -407,6 +411,13 @@ export function listConfiguredProviders(): { id: string; label: string }[] {
 /** Build a single provider's config, or null if its credentials aren't set. */
 function buildAiConfig(provider: string, brain?: BrainEndpoint | null): AiConfig | null {
   switch (provider) {
+    case "aicredits": {
+      if (!env.aiCreditsApiKey || !URL.canParse(env.aiCreditsBaseUrl)) return null;
+      const url = new URL(env.aiCreditsBaseUrl);
+      if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) return null;
+      return { provider, kind: "openai", apiKey: env.aiCreditsApiKey, baseUrl: url.href.replace(/\/+$/, ""),
+        model: env.aiCreditsModel, timeoutMs: 45_000 };
+    }
     case "gemini":
       return env.geminiApiKey
         ? { provider, kind: "openai", apiKey: env.geminiApiKey,
@@ -500,6 +511,11 @@ export function resolveAiConfigs(primaryOverride?: string, brain?: BrainEndpoint
   // — puts the PC brain in front again. Otherwise a per-user pick wins over the
   // env default, as long as it's configured.
   const picked = (primaryOverride ?? "").toLowerCase();
+  // Paid opt-in only. Never insert it into another provider's fallback chain.
+  if ((picked || env.aiProvider) === "aicredits") {
+    const cfg = buildAiConfig("aicredits");
+    return cfg ? [cfg] : [];
+  }
   // A PC brain is available when the gateway registered live OR (running JARVIS
   // on the PC itself) Ollama is configured at a fixed local URL.
   const pcBrain = !!brain?.baseUrl || env.ollamaBaseUrl.length > 0;
@@ -597,7 +613,7 @@ export const capabilities = {
     return env.authSecret.length >= 16;
   },
   get ai() {
-    return resolveAiConfig() !== null;
+    return resolveAiConfig() !== null || !!buildAiConfig("aicredits");
   },
   get vision() {
     return hasVision();
