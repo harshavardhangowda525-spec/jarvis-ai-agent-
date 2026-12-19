@@ -60,7 +60,7 @@ public static class JvOrb {
   static double size = 76, sizeT = 76, level = 0, micLevel = 0, flyT = 0, cardAlpha = 0;
   static Color col = Color.FromArgb(103, 232, 249), colT = Color.FromArgb(103, 232, 249);
   static float[] px, py, pz, ps;
-  const int N = 760, W = 190; // particles; orb window size (the orb + its glow)
+  const int N = 900, W = 200; // particles; orb window size (the orb + its glow)
   static readonly Random rnd = new Random();
   public static bool On = false;
   public static volatile bool Hidden = false;
@@ -84,14 +84,15 @@ public static class JvOrb {
   const int CARD_MAX = 900;
 
   static Color StateColor(string s) {
-    if (s == "listening") return Color.FromArgb(52, 211, 153);
-    if (s == "working") return Color.FromArgb(251, 191, 36);
-    if (s == "speaking") return Color.FromArgb(125, 211, 252);
+    if (s == "listening") return Color.FromArgb(94, 234, 212);
+    if (s == "working" || s == "thinking") return Color.FromArgb(195, 155, 255);
+    if (s == "approve") return Color.FromArgb(251, 191, 36);
+    if (s == "speaking") return Color.FromArgb(125, 249, 255);
     if (s == "error") return Color.FromArgb(248, 113, 113);
     return Color.FromArgb(103, 232, 249);
   }
   static double StateSize(string s) {
-    if (s == "listening") return 104; if (s == "speaking") return 98; if (s == "working" || s == "approve" || s == "thinking") return 92; return 76;
+    if (s == "listening") return 102; if (s == "speaking") return 100; if (s == "working" || s == "approve" || s == "thinking") return 96; return 86;
   }
   static string StateTag(string s) {
     if (s == "listening") return "LISTENING"; if (s == "working") return "WORKING"; if (s == "approve") return "NEEDS YOU";
@@ -191,7 +192,7 @@ public static class JvOrb {
     level += (want - level) * 0.2;
     Rectangle wa = Screen.PrimaryScreen.WorkingArea;
     // where the orb sits: bottom-right, or flying to the centre for "open up"
-    double cx = wa.Right - 64, cy = wa.Bottom - 78;
+    double cx = wa.Right - W / 2.0, cy = wa.Bottom - W / 2.0 - 2;
     double scale = 1;
     if (state == "openup") { flyT = Math.Min(1, flyT + 0.05); double e = 1 - Math.Pow(1 - flyT, 3); cx += (wa.Left + wa.Width / 2.0 - cx) * e; cy += (wa.Top + wa.Height / 2.0 - cy) * e; scale = 1 + e * 2.4; }
     else flyT = 0;
@@ -211,7 +212,7 @@ public static class JvOrb {
       cardH = Math.Max(20, Math.Min(CARD_MAX, cardH));
       using (Bitmap cut = bmp.Clone(new Rectangle(0, 0, cardW, cardH), PixelFormat.Format32bppArgb)) {
         if (cardAlpha < 0.98) FadeBitmap(cut, cardAlpha);
-        cardX = (int)(cx - size / 2 - 26 - cardW); cardY = (int)(cy + size / 2 + 12 - cardH);
+        cardX = (int)(cx - size * 0.88 - 10 - cardW); cardY = (int)(cy + size / 2 + 12 - cardH);
         CardWin.Push(cut, cardX + (int)((1 - cardAlpha) * 18), cardY);
       }
     }
@@ -224,60 +225,93 @@ public static class JvOrb {
     Marshal.Copy(buf, 0, d.Scan0, buf.Length); b.UnlockBits(d);
   }
 
+  // the approved corner design: a turning globe of light points, three tilted orbits with moons,
+  // turning outer arcs, a ring of sound bars that moves with the voice, and JARVIS across the middle
+  static readonly double[][] Rings = { new double[] { 1.4, 1.15, 0.2, 48 }, new double[] { 1.58, -0.5, 0.9, 40 }, new double[] { 1.76, 0.35, -0.6, 56 } };
+  static double energy = 0.3;
   static void DrawOrb(Graphics g, int w, double sz, double t) {
-    float c = w / 2f, R = (float)(sz * 0.39);
-    bool active = state != "idle";
-    // halo
+    float c = w / 2f; double R = sz * 0.42;
+    bool busy = state == "working" || state == "thinking" || state == "approve";
+    double target = state == "speaking" ? 1 : busy ? 0.6 : state == "listening" ? 0.45 : 0.22;
+    energy += (target - energy) * 0.05;
+    double e = energy, voice = state == "speaking" ? Math.Min(1, level * 1.6) : state == "listening" ? micLevel : 0;
+    // dark backdrop so it reads on any wallpaper or window
     using (GraphicsPath hp = new GraphicsPath()) {
-      float hr = (float)(sz * (0.78 + 0.06 * Math.Sin(t * 1.8)));
-      hp.AddEllipse(c - hr, c - hr, hr * 2, hr * 2);
-      using (PathGradientBrush pb = new PathGradientBrush(hp)) { pb.CenterColor = A(col, 0.30 + level * 0.3); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, hp); }
-    }
-    // tick ring
-    float tr = (float)(sz * 0.56);
-    for (int i = 0; i < 60; i++) {
-      double a = i / 60.0 * Math.PI * 2 + t * 0.4; float L = i % 5 == 0 ? 7 : 3;
-      using (Pen p = new Pen(A(col, i % 5 == 0 ? 0.8 : 0.32), 1f))
-        g.DrawLine(p, c + (float)(Math.Cos(a) * tr), c + (float)(Math.Sin(a) * tr), c + (float)(Math.Cos(a) * (tr + L)), c + (float)(Math.Sin(a) * (tr + L)));
-    }
-    // two glowing arcs turning the other way
-    float ar = (float)(sz * 0.48); double rot = -t * (active ? 130 : 45);
-    using (Pen glow = new Pen(A(col, 0.25), 6f)) using (Pen p = new Pen(A(col, 0.95), 2f)) {
-      glow.StartCap = glow.EndCap = p.StartCap = p.EndCap = LineCap.Round;
-      g.DrawArc(glow, c - ar, c - ar, ar * 2, ar * 2, (float)rot, 63); g.DrawArc(p, c - ar, c - ar, ar * 2, ar * 2, (float)rot, 63);
-      g.DrawArc(glow, c - ar, c - ar, ar * 2, ar * 2, (float)rot + 180, 40); g.DrawArc(p, c - ar, c - ar, ar * 2, ar * 2, (float)rot + 180, 40);
-    }
-    // the hot core
-    using (GraphicsPath cp = new GraphicsPath()) {
-      float cr = (float)(R * (1.05 + level));
-      cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
-      using (PathGradientBrush pb = new PathGradientBrush(cp)) {
+      float hr = (float)(R * 2.25); hp.AddEllipse(c - hr, c - hr, hr * 2, hr * 2);
+      using (PathGradientBrush pb = new PathGradientBrush(hp)) {
         ColorBlend cb = new ColorBlend(3);
-        cb.Colors = new Color[] { A(col, 0), A(col, 0.45), Color.FromArgb(235, 255, 255, 255) };
-        cb.Positions = new float[] { 0f, 0.7f, 1f };
-        pb.InterpolationColors = cb; g.FillPath(pb, cp);
+        cb.Colors = new Color[] { Color.FromArgb(0, 2, 12, 18), Color.FromArgb(120, 2, 12, 18), Color.FromArgb(215, 2, 12, 18) };
+        cb.Positions = new float[] { 0f, 0.45f, 1f }; pb.InterpolationColors = cb; g.FillPath(pb, hp);
       }
     }
-    // the particle sphere: rotating, rippling with noise and the voice level
-    double ry = t * 0.5, rx = Math.Sin(t * 0.3) * 0.3, cyr = Math.Cos(ry), syr = Math.Sin(ry), cxr = Math.Cos(rx), sxr = Math.Sin(rx);
+    // core glow, brighter with the voice
+    using (GraphicsPath cp = new GraphicsPath()) {
+      float cr = (float)(R * 1.25); cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
+      using (PathGradientBrush pb = new PathGradientBrush(cp)) { pb.CenterColor = A(col, 0.32 + voice * 0.35); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, cp); }
+    }
+    Color hot = Mix(col, Color.White, 0.55);
+    // the globe
+    double ry = t * (0.18 + e * 0.25 + (busy ? 0.6 : 0)), rx = 0.38 + Math.Sin(t * 0.3) * 0.12;
+    double cyr = Math.Cos(ry), syr = Math.Sin(ry), cxr = Math.Cos(rx), sxr = Math.Sin(rx);
     using (SolidBrush b = new SolidBrush(col)) {
       for (int i = 0; i < N; i++) {
         double x0 = px[i], y0 = py[i], z0 = pz[i];
-        double n = Math.Sin(x0 * 4 + t * 1.7) * Math.Cos(y0 * 3 - t * 1.3) * Math.Sin(z0 * 5 + t);
-        double k = 1 + 0.09 * n + level * 0.35 * n + level * 0.1;
-        double x = x0 * k, y = y0 * k, z = z0 * k;
+        double wave = Math.Sin(y0 * 6 + t * 4) * Math.Cos(x0 * 5 - t * 3) * (0.03 + voice * 0.16 * e) + Math.Sin(ps[i] * 40 + t * 2) * 0.012;
+        double k = 1 + wave, x = x0 * k, y = y0 * k, z = z0 * k;
         double x1 = x * cyr - z * syr, z1 = x * syr + z * cyr, y1 = y * cxr - z1 * sxr, z2 = y * sxr + z1 * cxr;
-        double pr = 2.6 / (2.6 + z2);
-        float sx = (float)(c + x1 * R * pr), sy = (float)(c + y1 * R * pr);
-        double al = (0.25 + 0.55 * (1 - (z2 + 1) / 2)) * (0.6 + 0.4 * ps[i]);
-        b.Color = A(col, al); float d = 1.1f + ps[i] * 0.9f * (float)(sz / 76.0);
-        g.FillRectangle(b, sx, sy, d, d);
+        double pr = 3 / (3 + z2), d = Math.Max(0, Math.Min(1, (1 - z2) / 2));
+        b.Color = A(Mix(col, hot, d), 0.25 + d * 0.75);
+        float sd = (float)Math.Max(0.8, (0.6 + d * 1.6) * R / 42.0 * 1.3);
+        g.FillRectangle(b, (float)(c + x1 * R * pr - sd / 2), (float)(c + y1 * R * pr - sd / 2), sd, sd);
+      }
+      // three tilted orbits, each with a few brighter moons
+      for (int r = 0; r < Rings.Length; r++) {
+        double rr = Rings[r][0] * R, tl = Rings[r][1], tw = Rings[r][2]; int n = (int)Rings[r][3];
+        for (int j = 0; j < n; j++) {
+          double ang = j / (double)n * Math.PI * 2 + t * (0.25 + e * 0.5 + (busy ? 1 : 0)) * (r % 2 == 1 ? -1 : 1);
+          double qx = Math.Cos(ang) * rr, qz = Math.Sin(ang) * rr;
+          double qy1 = -qz * Math.Sin(tl), qz1 = qz * Math.Cos(tl);
+          double qx1 = qx * Math.Cos(tw) - qy1 * Math.Sin(tw), qy2 = qx * Math.Sin(tw) + qy1 * Math.Cos(tw);
+          double kk = 3 / (3 + qz1 / R), dd = (1 - qz1 / rr) / 2;
+          float ds = (float)((j % 13 == 0 ? 2.2 : 1.0) * (0.7 + dd * 0.8) * 1.1);
+          b.Color = A(hot, 0.2 + dd * 0.7);
+          g.FillEllipse(b, (float)(c + qx1 * kk - ds), (float)(c + qy2 * kk - ds), ds * 2, ds * 2);
+        }
       }
     }
-    // the state word under the orb
-    if (state != "openup") using (Font f = new Font("Segoe UI", 6.5f, FontStyle.Bold)) using (SolidBrush tb = new SolidBrush(A(col, 0.9))) {
-      string tag = Spaced(StateTag(state)); SizeF m = g.MeasureString(tag, f);
-      g.DrawString(tag, f, tb, c - m.Width / 2, c + (float)(sz * 0.62) + 4);
+    // turning outer arcs
+    for (int q = 0; q < 3; q++) {
+      float rad = (float)(R * (1.9 + q * 0.08)); double st = (t * (q % 2 == 1 ? -0.4 : 0.3) * (busy ? 3 : 1) + q) * 180 / Math.PI;
+      using (Pen p = new Pen(A(hot, 0.5 - q * 0.12), q == 0 ? 1.4f : 0.8f)) {
+        p.StartCap = p.EndCap = LineCap.Round;
+        for (int s2 = 0; s2 < 3; s2++) g.DrawArc(p, c - rad, c - rad, rad * 2, rad * 2, (float)(st + s2 * 120), (float)((0.7 + q * 0.15) * 180 / Math.PI));
+      }
+    }
+    // the ring of sound bars
+    using (Pen p = new Pen(A(hot, 0.6), 1.1f)) {
+      int bars = 56; double r0 = R * 1.72, top = R / 42.0 * 12;
+      for (int bi = 0; bi < bars; bi++) {
+        double an = bi / (double)bars * Math.PI * 2;
+        double amp = state == "speaking" ? 1.5 + Math.Abs(Math.Sin(bi * 0.7 + t * 11) * Math.Cos(bi * 0.23 - t * 5)) * top * (0.35 + voice)
+          : busy ? 2 + 1.5 * Math.Sin(bi * 0.5 + t * 8) : state == "listening" ? 1.2 + micLevel * top * Math.Abs(Math.Sin(bi + t * 6)) : 1 + 0.6 * Math.Sin(bi + t * 2);
+        amp = Math.Min(top, Math.Max(0.6, amp));
+        g.DrawLine(p, (float)(c + Math.Cos(an) * r0), (float)(c + Math.Sin(an) * r0), (float)(c + Math.Cos(an) * (r0 + amp)), (float)(c + Math.Sin(an) * (r0 + amp)));
+      }
+    }
+    // JARVIS across the middle, with a light sweeping over it
+    if (state != "openup" || flyT < 0.2) {
+      float fs = (float)Math.Max(6.5, R * 0.2);
+      using (Font f = new Font("Bahnschrift SemiBold", fs, FontStyle.Bold, GraphicsUnit.Pixel)) {
+        string word = Spaced("JARVIS"); SizeF m = g.MeasureString(word, f);
+        float tx = c - m.Width / 2, ty = c - m.Height / 2;
+        using (SolidBrush sh = new SolidBrush(Color.FromArgb(170, 0, 0, 0))) g.DrawString(word, f, sh, tx + 0.8f, ty + 0.8f);
+        float sweep = (float)(((t * 0.25) % 1.0) * (m.Width * 2) - m.Width * 0.5);
+        using (LinearGradientBrush lb = new LinearGradientBrush(new RectangleF(tx + sweep - m.Width * 0.3f, ty, m.Width * 0.6f, m.Height), A(hot, 0.95), A(hot, 0.95), 0f)) {
+          ColorBlend cb = new ColorBlend(3); cb.Colors = new Color[] { A(hot, 0.92), Color.White, A(hot, 0.92) }; cb.Positions = new float[] { 0f, 0.5f, 1f };
+          lb.InterpolationColors = cb; lb.WrapMode = WrapMode.TileFlipX;
+          g.DrawString(word, f, lb, tx, ty);
+        }
+      }
     }
   }
   static string Spaced(string s) { StringBuilder b = new StringBuilder(); foreach (char ch in s) { b.Append(ch); b.Append(' '); } return b.ToString().TrimEnd(); }

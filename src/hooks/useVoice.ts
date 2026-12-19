@@ -114,6 +114,9 @@ const BROWSER_VOICE: Record<VoiceProfile, { rate: number; pitch: number; match: 
 
 // VAD tuning (normalized RMS 0..1)
 const SPEECH_START = 0.05;
+/** Talking over JARVIS stops it only after this long (NEXT_PUBLIC_VOICE_BARGE_IN=off: never). */
+const BARGE_HOLD_MS = 1200;
+const BARGE_IN = process.env.NEXT_PUBLIC_VOICE_BARGE_IN !== "off";
 const SPEECH_START_WHILE_SPEAKING = 0.14; // higher bar for barge-in
 // How long a pause means "I'm done" — long enough for a breath or a thinking pause mid-sentence
 const SILENCE_HANG_MS = 1600;
@@ -154,6 +157,7 @@ export function useVoice({ onTranscript, onError, onIgnored, autoListen = true, 
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const speechStartedAtRef = useRef<number>(0);
+  const bargeSinceRef = useRef(0);
   const lastVoiceAtRef = useRef<number>(0);
   const capturingRef = useRef(false);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
@@ -482,13 +486,20 @@ export function useVoice({ onTranscript, onError, onIgnored, autoListen = true, 
       if (rms > threshold) {
         lastVoiceAtRef.current = now;
         if (speaking) {
-          // Barge-in: user interrupts JARVIS.
-          stopSpeaking();
-          if (browserSTTRef.current) startRecognition();
-          else startCapture();
+          // Barge-in only for real, sustained talking (about 1.2 s without a gap) — a cough, a door,
+          // a beat of background music never cuts JARVIS off mid-sentence. The stop button always works.
+          if (!bargeSinceRef.current) bargeSinceRef.current = now;
+          if (BARGE_IN && now - bargeSinceRef.current > BARGE_HOLD_MS) {
+            bargeSinceRef.current = 0;
+            stopSpeaking();
+            if (browserSTTRef.current) startRecognition();
+            else startCapture();
+          }
         } else if (s === "listening" && !browserSTTRef.current) {
           startCapture();
         }
+      } else if (bargeSinceRef.current && now - lastVoiceAtRef.current > 250) {
+        bargeSinceRef.current = 0;
       }
 
       if (capturingRef.current && now - lastVoiceAtRef.current > SILENCE_HANG_MS) {

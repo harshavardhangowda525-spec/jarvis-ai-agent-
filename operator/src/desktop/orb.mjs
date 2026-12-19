@@ -609,6 +609,9 @@ export class CornerOrb {
       // busy with the last thing: "Jarvis" stops the talking and the new command runs right after
       if (this.busy) {
         if (!wake) return;
+        // a reply is never cut by a noise, music or a near-miss "Jarvis" from the TV: only your own voice
+        // (when it knows it) saying "Jarvis …" stops it
+        if (r.me === false) return;
         this.cancelVoice();
         const next = command(wake);
         if (next) { this.queued = wake; this.set("listening", { mode: "listening", tag: "MIC", text: subtitle(next), wave: "1" }); }
