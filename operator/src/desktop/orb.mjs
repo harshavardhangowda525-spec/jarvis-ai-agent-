@@ -190,9 +190,21 @@ export class CornerOrb {
     const r = await this.go(l, `/api/desktop/replies?idle=${Math.round(idleNow)}`, { headers: { Authorization: `Bearer ${l.token}` }, signal: AbortSignal.timeout(110_000) });
     const j = await r.json().catch(() => null);
     if (!r.ok || !j?.ok) return;
-    const { pending = [], autoSent = [], summary = "" } = j.data ?? {};
-    if (!pending.length && !autoSent.length) return;
+    const { pending = [], autoSent = [], summary = "", calls = [] } = j.data ?? {};
+    if (!pending.length && !autoSent.length && !calls.length) return;
     if (this.busy || this.pending || this.steps.length || this.enrolling) return;
+    // a call the Sarvam receptionist answered for you: pop it up (urgent ones even when you're away)
+    if (calls.length) {
+      const idleC = await (this.idleImpl ?? idleSeconds)().catch(() => 0);
+      const c = calls.find((x) => x.urgent) ?? calls[0];
+      if (idleC <= 120 || c.urgent) {
+        if (this.asleep) { this.asleep = false; this.h.cmd("orb-show"); }
+        await this.api("/api/desktop/replies", { action: "calls_seen", ids: [c.id] }).catch(() => {});
+        await this.say(c.say || "I answered a call for you.", [], c.popup);
+        return;
+      }
+    }
+    if (!pending.length && !autoSent.length) return;
     // only when you're here (keyboard / mouse in the last 2 minutes); otherwise it waits for you
     const idle = await (this.idleImpl ?? idleSeconds)().catch(() => 0);
     if (idle > 120) return;
