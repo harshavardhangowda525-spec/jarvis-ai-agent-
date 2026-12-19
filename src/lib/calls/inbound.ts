@@ -27,11 +27,12 @@ export function inboundKeyOk(given: string | null): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-/** When SARVAM_INBOUND_AGENT_ID is set, a call from a different agent is ignored. Pure (tested). */
-export function agentMatches(p: InboundPayload, want = v("SARVAM_INBOUND_AGENT_ID")): boolean {
-  if (!want) return true;
-  const got = [p.app_id, p.agent_id, p.application_id, (p.app as { id?: unknown } | undefined)?.id].map((x) => (x == null ? "" : String(x)));
-  return got.every((x) => !x) || got.includes(want);
+/** When SARVAM_INBOUND_AGENT_ID / SARVAM_INBOUND_DEPLOYMENT_ID are set, a call naming a different agent is ignored. Pure (tested). */
+export function agentMatches(p: InboundPayload, want = [v("SARVAM_INBOUND_AGENT_ID"), v("SARVAM_INBOUND_DEPLOYMENT_ID")].filter(Boolean)): boolean {
+  if (!want.length) return true;
+  const got = [p.app_id, p.agent_id, p.application_id, p.deployment_id, p.inbound_id, (p.app as { id?: unknown } | undefined)?.id]
+    .map((x) => (x == null ? "" : String(x))).filter(Boolean);
+  return !got.length || got.some((x) => want.includes(x));
 }
 
 export async function recordInbound(p: InboundPayload): Promise<{ saved: boolean; id?: string }> {
