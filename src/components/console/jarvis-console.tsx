@@ -23,6 +23,8 @@ import { SpotifyPlayer } from "./spotify-player";
 import { GeoView } from "@/components/geo/geo-view";
 import { CalendarView } from "@/components/calendar/calendar-view";
 import { SwiggyView, type SwiggyState } from "@/components/swiggy/swiggy-view";
+import { ZeptoReceiptView, type ZeptoState } from "@/components/zepto/zepto-receipt";
+import type { Receipt } from "@/lib/zepto-bill";
 import { QuoteView, type QuotePrint } from "@/components/quote/quote-view";
 import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
@@ -236,6 +238,8 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   const overlayRef = useRef(overlay); overlayRef.current = overlay;
   // The Swiggy order screen: steps are noted quietly; it opens once a cart is touched or the bill is ready.
   const [swiggy, setSwiggy] = useState<SwiggyState | null>(null);
+  const [zepto, setZepto] = useState<ZeptoState | null>(null);
+  const zeptoRef = useRef(zepto); zeptoRef.current = zepto;
   const swiggyRef = useRef(swiggy); swiggyRef.current = swiggy;
   const swiggySteps = useRef<string[]>([]);
   const [quote, setQuote] = useState<QuotePrint | null>(null);
@@ -281,6 +285,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       }
       // "back to normal" / "close the map": the map or calendar closes, back to the dashboard
       if (quoteRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(quotation|quote|window)|go back)\b/i.test(said)) { setQuote(null); return; }
+      if (zeptoRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(order|zepto|bill|receipt|window)|go back)\b/i.test(said)) { setZepto(null); return; }
       if (swiggyRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(order|swiggy|bill|window)|go back)\b/i.test(said)) { setSwiggy(null); return; }
       if (overlayRef.current && /\b(back to normal|back to (the )?dashboard|close (the |this )?(map|calendar|window)|exit (the )?(map|calendar)|go back)\b/i.test(said)) { setOverlay(null); return; }
       // only saying "Jarvis" starts/extends a conversation — a follow-up doesn't keep it open
@@ -366,6 +371,13 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       else if (!turnFailed.current) { turnFailed.current = true; motion.current?.anomaly(); }
     },
     onQuote: (p) => { const q = p as QuotePrint; if (q && typeof q.id === "string" && Array.isArray(q.lines)) setQuote(q); },
+    onZepto: (e) => {
+      if (e.phase === "bill") { const r = e.receipt as Receipt | undefined; if (r && Array.isArray(r.items) && r.items.length) setZepto({ receipt: r }); }
+      else if (e.phase === "placed") {
+        setZepto((p) => (p ? { ...p, placed: true } : p));
+        setTimeout(() => setZepto((p) => (p?.placed ? null : p)), 30000);
+      }
+    },
     onSwiggy: (e) => {
       if (e.phase === "step" && e.step) {
         swiggySteps.current = [...swiggySteps.current, e.step].slice(-12);
@@ -1360,6 +1372,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
       {/* the living environment: the OMEGA waveform (default) or the classic motion OS */}
       <SpotifyPlayer armed={voiceStarted} />
       {quote && <QuoteView key={quote.id} q={quote} onSay={(t) => void agent.send(t)} onClose={() => setQuote(null)} />}
+      {zepto && <ZeptoReceiptView state={zepto} onSay={(t) => void agent.send(t)} onClose={() => setZepto(null)} />}
       {swiggy && <SwiggyView state={swiggy} onSay={(t) => void agent.send(t)} onClose={() => { setSwiggy(null); swiggySteps.current = []; }} />}
       {overlay && (
         <Suspense fallback={null}>

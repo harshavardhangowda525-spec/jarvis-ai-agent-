@@ -56,6 +56,7 @@ export type AgentEvent =
   /** A quotation just made — the console "prints" it on screen and downloads the PDF. */
   | { type: "quote"; print: unknown }
   | { type: "swiggy"; phase: "step" | "checkout" | "placed"; step?: string; bill?: unknown }
+  | { type: "zepto"; phase: "bill" | "placed"; receipt?: unknown }
   /** A Magic Hour render still in progress — the app keeps checking and shows it when done. */
   | { type: "pending_media"; kind: "image" | "video"; projectId: string; label: string; fallback?: { prompt: string; seconds?: number; aspect?: "square" | "portrait" | "landscape" } }
   | { type: "provider"; name: string }
@@ -647,6 +648,10 @@ async function* runOneTool(
       yield { type: "open", url: data.openUrl, label: String(data.label ?? "link"), ...(edge ? { opened: "edge" as const } : {}) };
     }
     if (tool.name === "quotation_prepare" && data?.print) yield { type: "quote", print: data.print };
+    if ((tool.name === "zepto" || tool.name === "zepto_order") && data) {
+      if (data.receipt) yield { type: "zepto", phase: "bill", receipt: data.receipt };
+      if (tool.name === "zepto_order" && data.placed === true) yield { type: "zepto", phase: "placed" };
+    }
     if (tool.name === "swiggy_order" && data) {
       yield data.placed === true ? { type: "swiggy", phase: "placed" } : { type: "swiggy", phase: "checkout", bill: data.bill };
     } else if (tool.name === "swiggy") {

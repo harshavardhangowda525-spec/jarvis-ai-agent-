@@ -1,3 +1,4 @@
+import { harvestImages, zeptoReceipt } from "./zepto-bill";
 import "server-only";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { env } from "./env";
@@ -257,7 +258,20 @@ export async function runZepto(uid: string, name?: string, args: Record<string, 
   if (!name) return (await c.tools).map((t: Tool) => ({ name: t.name, description: (t.description ?? "").slice(0, 300), inputSchema: t.inputSchema, spendsMoney: spendsMoney(t.name) }));
   // the cash-on-delivery preview (the bill, nothing placed) is fine; anything that places or pays is not
   if (spendsMoney(name) && !isPreview(name, args)) throw new Error("ORDER_STEP");
-  return c.call(name, name === COD_TOOL ? { ...codArgs(args), confirmOrder: false } : args);
+  const result = await c.call(name, name === COD_TOOL ? { ...codArgs(args), confirmOrder: false } : args);
+  try { harvestImages(result, imagesOf(uid)); } catch { /* photos are a nice-to-have */ }
+  return result;
+}
+
+const imageStore = ((globalThis as typeof globalThis & { jarvisZeptoImages?: Map<string, Map<string, string>> }).jarvisZeptoImages ??= new Map());
+function imagesOf(uid: string) {
+  let m = imageStore.get(uid);
+  if (!m) { m = new Map(); imageStore.set(uid, m); }
+  return m;
+}
+/** The bill as a receipt for the pop-up (items with Zepto's photos, fees, total). */
+export function receiptFor(uid: string, bill: unknown) {
+  try { return zeptoReceipt(bill, imagesOf(uid)); } catch { return null; }
 }
 
 /** Step 1 of an order: remember exactly what would be placed (cash on delivery), for your yes. */

@@ -50,6 +50,7 @@ interface UseAgentOptions {
   onQuote?: (print: unknown) => void;
   /** A Swiggy order step / bill / placed — drives the console's order screen. */
   onSwiggy?: (s: { phase: "step" | "checkout" | "placed"; step?: string; bill?: unknown }) => void;
+  onZepto?: (z: { phase: "bill" | "placed"; receipt?: unknown }) => void;
   /** JARVIS started a task on its cloud PC. */
   onCloudTask?: (t: { id: string; liveUrl: string | null }) => void;
   /** The turn failed (no provider answered, rate limit, connection error…) — the message to show/say. */
@@ -71,7 +72,7 @@ const nextId = () => `m${Date.now()}_${idc++}`;
  * and exposes messages, the live-activity feed, and the currently streaming
  * assistant text. Voice and text share this same flow.
  */
-export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onQuote, onError }: UseAgentOptions = {}) {
+export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onZepto, onQuote, onError }: UseAgentOptions = {}) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [activity, setActivity] = useState<ActivityItem[]>([]);
   const [streaming, setStreaming] = useState(false);
@@ -261,6 +262,9 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
               case "swiggy":
                 onSwiggy?.({ phase: ev.phase, step: ev.step, bill: ev.bill });
                 break;
+              case "zepto":
+                onZepto?.({ phase: ev.phase, receipt: ev.receipt });
+                break;
               case "cloud_task":
                 onCloudTask?.({ id: ev.id, liveUrl: ev.liveUrl ?? null });
                 setMessages((m) =>
@@ -312,7 +316,7 @@ export function useAgent({ onAssistantComplete, onTextDelta, onTurnEnd, onEmail,
         onTurnEnd?.();
       }
     },
-    [onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onQuote, onError, pushActivity, setConversation, streaming],
+    [onAssistantComplete, onTextDelta, onTurnEnd, onEmail, onNavigate, onJob, onOpen, onOpenApp, onPendingMedia, onTool, onArtifact, onChart, onCloudTask, onSwiggy, onZepto, onQuote, onError, pushActivity, setConversation, streaming],
   );
 
   return {
