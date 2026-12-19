@@ -420,7 +420,7 @@ export function withCodex(list: string[], on: boolean): string[] {
 export function astonOrder(e: NodeJS.ProcessEnv = process.env): string[] | null {
   const raw = (e.ASTON_BRAIN_ORDER ?? "").trim();
   if (/^(off|0|false|no)$/i.test(raw)) return null;
-  const list = (raw || "codex,claude,claude2").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini" && p !== "groq" && p !== "antigravity");
+  const list = (raw || "claude,claude2,codex").toLowerCase().split(/[\s,>]+/).filter((p) => p && p !== "auto" && p !== "gemini" && p !== "groq" && p !== "antigravity");
   return list.length ? [...new Set(list)] : null;
 }
 

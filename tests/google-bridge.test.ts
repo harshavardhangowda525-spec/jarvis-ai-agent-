@@ -72,10 +72,10 @@ describe("brain order: Claude first, then Groq, then Codex — never Gemini", ()
   });
 });
 
-describe("ASTON builds websites with Codex first", () => {
-  it("codex, then claude — not groq (keeps Groq's free limit for your chat), never gemini", async () => {
+describe("ASTON builds websites with Claude first, Codex as backup", () => {
+  it("claude, then codex — not groq (keeps Groq's free limit for your chat), never gemini", async () => {
     const { astonOrder } = await import("@/lib/ai/agent");
-    expect(astonOrder({} as never)).toEqual(["codex", "claude", "claude2"]);
+    expect(astonOrder({} as never)).toEqual(["claude", "claude2", "codex"]);
     expect(astonOrder({ ASTON_BRAIN_ORDER: "codex,gemini,groq" } as never)).toEqual(["codex"]);
     expect(astonOrder({ ASTON_BRAIN_ORDER: "off" } as never)).toBeNull();
   });
