@@ -20,7 +20,7 @@ const SCOPES = ["tools:read", "tools:write", "dev.ucp.shopping.cart:manage", "de
 type Tool = { name: string; description?: string; inputSchema?: unknown };
 type Pending = { verifier: string; client: string; uid: string; expires: number };
 type Review = { name: string; args: Record<string, unknown>; summary: string; nonce: string; expires: number };
-const g = globalThis as typeof globalThis & { jarvisZepto?: { states: Map<string, Pending>; tools: Map<string, { fp: string; list: Promise<Tool[]>; session?: string; device?: string; deviceHeader?: string }>; reviews: Map<string, Review> } };
+const g = globalThis as typeof globalThis & { jarvisZepto?: { states: Map<string, Pending>; tools: Map<string, { fp: string; list: Promise<Tool[]>; session?: string; device?: string; deviceHeader?: string; useInstallation?: boolean; asked?: boolean }>; reviews: Map<string, Review> } };
 const store = (g.jarvisZepto ??= { states: new Map(), tools: new Map(), reviews: new Map() });
 const random = () => randomBytes(32).toString("base64url");
 
@@ -96,6 +96,19 @@ function clientDevice(uid: string) {
   return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join("-");
 }
 const deviceProblem = (value: unknown) => /device[_ -]?id|device identifier/i.test(JSON.stringify(value) ?? "");
+// A successful answer that only *mentions* a device id is not a failure; only treat it as one when it reads like an error.
+const deviceFailure = (value: unknown) => deviceProblem(value) && /invalid|missing|required|not (?:found|verified|recogni[sz]ed|registered)|unverified|unknown|mismatch|expired|verify/i.test(JSON.stringify(value) ?? "");
+/** Pull a device id out of whatever get_device_id returned (bare string, "Device ID: x", or an object). */
+function pickDevice(value: unknown): string | undefined {
+  if (typeof value === "string") {
+    const t = value.trim();
+    return deviceValue(t) ?? deviceValue(t.match(/device[_ -]?id\W{0,4}\s*["'`]?([a-zA-Z0-9._:=-]{6,256})/i)?.[1]);
+  }
+  if (value && typeof value === "object") {
+    const o = value as Record<string, unknown>;
+    return responseDevice(o) ?? deviceValue(o.id) ?? pickDevice(o.text ?? o.message ?? o.content);
+  }
+}
 function deviceValue(value: unknown) {
   return typeof value === "string" && /^[a-zA-Z0-9._:=-]{1,256}$/.test(value) ? value : undefined;
 }
@@ -118,7 +131,8 @@ async function client(uid: string) {
     const id = method.startsWith("notifications/") ? undefined : random();
     const r = await fetch(ZEPTO_MCP, { method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(25_000),
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${token}`,
-        ...(entry?.deviceHeader && entry.device ? { [entry.deviceHeader]: entry.device } : installation ? { "X-Device-Id": installation } : {}),
+        // Only send a device id Zepto itself gave us; a self-made one is what Zepto refuses to verify.
+        ...(entry?.device ? { [entry.deviceHeader ?? "X-Device-Id"]: entry.device } : entry?.useInstallation && installation ? { "X-Device-Id": installation } : {}),
         ...(method === "initialize" ? {} : { "MCP-Protocol-Version": version }), ...(entry?.session ? { "Mcp-Session-Id": entry.session } : {}) },
       body: JSON.stringify({ jsonrpc: "2.0", ...(id ? { id } : {}), method, params }) });
     if (entry && r.ok) {
@@ -170,46 +184,69 @@ async function client(uid: string) {
   const invoke = async (name: string, args: object) => {
     const res = (await rpc("tools/call", { name, arguments: args })) as { isError?: boolean; structuredContent?: Record<string, unknown>; content?: { text?: string }[] };
     const text = (res.content ?? []).map((c) => c.text ?? "").join("\n");
-    if (res.isError) throw new Error(deviceProblem(res) ? DEVICE_ERROR : text.slice(0, 300) || "Zepto tool failed");
+    if (res.isError) throw new Error(name !== "get_device_id" && deviceProblem(res) ? DEVICE_ERROR : text.slice(0, 300) || "Zepto tool failed");
     let result: unknown = res.structuredContent;
     if (!res.structuredContent || !Object.keys(res.structuredContent).length) {
       try { result = JSON.parse(text); } catch { result = text; }
     }
-    if (name === "get_device_id" && deviceValue(result)) {
-      entry!.device = deviceValue(result);
-      return { available: true };
+    if (name === "get_device_id") {
+      const found = pickDevice(result) ?? pickDevice(text);
+      if (found) entry!.device = found;
+      return { available: !!found };
     }
-    if (typeof result === "string" && deviceProblem(result)) throw new Error(DEVICE_ERROR);
+    if (typeof result === "string" && deviceFailure(result)) throw new Error(DEVICE_ERROR);
     if (result && typeof result === "object") {
       const obj = result as Record<string, unknown>;
-      if (deviceProblem(obj.error ?? obj.message)) throw new Error(DEVICE_ERROR);
+      if (obj.error ? deviceProblem(obj.error) : deviceFailure(obj.message)) throw new Error(DEVICE_ERROR);
       entry!.device = responseDevice(obj) ?? entry!.device;
       // Keep the device identifier out of tool history, model prompts and review summaries.
       return JSON.parse(JSON.stringify(obj, (key, v) => /^device_?id$/i.test(key) ? undefined : v));
     }
     return result;
   };
-  const call = async (name: string, args: object) => {
+  // Ask Zepto (once per session) for the device id tied to this account.
+  const learnDevice = async (list: Tool[]) => {
+    if (entry!.device || entry!.asked) return;
+    entry!.asked = true;
+    const lookup = list.find(t => t.name === "get_device_id");
+    const spec = lookup?.inputSchema as { required?: string[] } | undefined;
+    if (lookup && !spec?.required?.length) await invoke(lookup.name, {}).catch(() => undefined);
+  };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const call = async (name: string, args: object): Promise<any> => {
     const list = await tools;
     const tool = list.find((t: Tool) => t.name === name);
     if (!tool) throw new Error(`Zepto has no tool called ${name}`);
     const schema = tool.inputSchema as { properties?: Record<string, unknown>; required?: string[] } | undefined;
     const field = Object.keys(schema?.properties ?? {}).find(k => /^device_?id$/i.test(k));
-    const safe = Object.fromEntries(Object.entries(args).filter(([k]) => !/^device_?id$/i.test(k)));
-    if (field) {
-      const specField = schema?.properties?.[field] as { description?: string; format?: string } | undefined;
-      const description = specField?.description ?? "";
-      const clientId = !/verified|registered|issued|attest|physical|hardware|from zepto/i.test(description) &&
-        (specField?.format === "uuid" || /client.generated|installation|generate.*uuid/i.test(description)) ? installation : undefined;
-      if (!entry!.device && schema?.required?.includes(field)) {
-        const lookup = list.find(t => t.name === "get_device_id");
-        const spec = lookup?.inputSchema as { required?: string[] } | undefined;
-        if (lookup && !spec?.required?.length) await invoke(lookup.name, {});
-        if (!entry!.device && !clientId) throw new Error(DEVICE_ERROR);
+    // A field Zepto says must be its own verified/issued id is never filled with a self-made one.
+    const verifiedOnly = !!field && /verified|registered|issued|attest|physical|hardware|from zepto/i.test((schema?.properties?.[field] as { description?: string } | undefined)?.description ?? "");
+    const build = () => {
+      const safe: Record<string, unknown> = Object.fromEntries(Object.entries(args).filter(([k]) => !/^device_?id$/i.test(k)));
+      if (field) {
+        const specField = schema?.properties?.[field] as { description?: string; format?: string } | undefined;
+        const description = specField?.description ?? "";
+        const clientId = !/verified|registered|issued|attest|physical|hardware|from zepto/i.test(description) &&
+          (specField?.format === "uuid" || /client.generated|installation|generate.*uuid/i.test(description)) ? installation : undefined;
+        const value = entry!.device ?? clientId ?? (entry!.useInstallation ? installation : undefined);
+        if (value) safe[field] = value;
+        else if (schema?.required?.includes(field)) throw new Error(DEVICE_ERROR);
       }
-      if (entry!.device || clientId) safe[field] = entry!.device ?? clientId;
+      return safe;
+    };
+    if (field) await learnDevice(list);
+    try {
+      return await invoke(name, build());
+    } catch (e) {
+      if ((e as Error).message !== DEVICE_ERROR || name === "get_device_id") throw e;
+      // Zepto refused the device: fetch its own id, then (last resort) the stable install id, and retry.
+      // Safe to retry: a device rejection means Zepto did nothing with the first request.
+      const before = entry!.device;
+      if (!entry!.asked) await learnDevice(list);
+      if (entry!.device && entry!.device !== before) return invoke(name, build());
+      if (!verifiedOnly && !entry!.useInstallation && installation) { entry!.useInstallation = true; return invoke(name, build()); }
+      throw e;
     }
-    return invoke(name, safe);
   };
   return { tools, call };
 }

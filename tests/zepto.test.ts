@@ -102,6 +102,12 @@ describe("Zepto device binding through the MCP session", () => {
     expect(calls[0].args.deviceId).not.toBe(calls[2].args.deviceId);
   });
 
+  it("never sends a self-made device header", async () => {
+    const calls = setup({ lookup: true });
+    await runZepto("plain", "search_products");
+    expect(calls[0].headers.get("x-device-id")).toBeNull();
+  });
+
   it("never guesses a required verified ID or borrows one from another account", async () => {
     const calls = setup();
     await expect(runZepto("different", "update_cart", { deviceId: "made-up" })).rejects.toThrow(/verify this device/);
