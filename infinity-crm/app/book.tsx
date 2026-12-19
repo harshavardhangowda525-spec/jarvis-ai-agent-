@@ -19,7 +19,7 @@ import {
   FileUp,
   Clock3,
   MessageCircle,
-  House,
+  House,SquareCheck,Notebook,
   Users,
   BriefcaseBusiness,
   Ellipsis,
@@ -39,9 +39,15 @@ import { csv } from "../lib/csv";
 import { download } from "./widgets";
 
 const screens = ["Overview", "Leads", "Follow-ups", "Clients", "More"];
-const buttons = [House, Users, Clock3, BriefcaseBusiness, Ellipsis];
-export function Dock({ page, go, more }: any) {
-  const index = screens.includes(page) ? screens.indexOf(page) : 4;
+const navIcons = [House, Users, Clock3, BriefcaseBusiness, Ellipsis];
+export function Dock({ page, go, more,quick }: any) {
+  const [wide,W]=useState(false),[last,L]=useState(0)
+  useEffect(()=>{const media=matchMedia("(min-width:861px)");const update=()=>W(media.matches);update();media.addEventListener("change",update);return()=>media.removeEventListener("change",update)},[])
+  const desktop=wide&&quick
+  const buttons=desktop?[Phone,SquareCheck,Plus,CalendarDays,Notebook]:navIcons
+  const titles=desktop?["Log call","Follow-ups","Add lead","Schedule meeting","Add note"]:screens
+
+  const index = desktop?last:screens.includes(page) ? screens.indexOf(page) : 4;
   const ref = useRef<HTMLDivElement>(null),
     start = useRef<number | null>(null);
   const [pos, set] = useState<number | null>(null);
@@ -49,7 +55,7 @@ export function Dock({ page, go, more }: any) {
     const b = ref.current!.getBoundingClientRect();
     return Math.min(4, Math.max(0, ((x - b.left) * 5) / b.width - 0.5));
   };
-  const select = (i: number) => (i === 4 ? more() : go(screens[i]));
+  const select = (i:number)=>{if(desktop){L(i);quick(i)}else if(i===4)more();else go(screens[i])};
   const stop = () => {
     start.current = null;
     set(null);
@@ -93,14 +99,14 @@ export function Dock({ page, go, more }: any) {
         {buttons.map((Icon, i) => (
           <button
             key={i}
-            aria-current={index === i ? "page" : undefined}
+            aria-label={titles[i]} title={titles[i]} aria-current={!desktop&&index === i ? "page" : undefined}
             className={Math.round(pos ?? index) === i ? "chosen" : ""}
             onClick={(e) => {
               if (e.detail === 0) select(i);
             }}
           >
             <Icon />
-            {i === 0 ? "Home" : screens[i]}
+            {!desktop&&<span>{i === 0 ? "Home" : screens[i]}</span>}
           </button>
         ))}
       </div>
@@ -185,6 +191,7 @@ function Inspector({ row, close, open, taskFor, run, busy, write }: any) {
           <X />
         </button>
       </div>
+      {l.stage===10?<div className="clientInfo"><b>{i.service || "Client"}</b><span>{money(i.agreed??l.value)} agreed · {i.progress??0}% complete</span>{i.deadline&&<small>Payment due {i.deadline}</small>}</div>:<label className="quickstage">Stage<select disabled={busy||!write} value={l.stage} onChange={e=>run("leads/"+l.id,{stage:+e.target.value,updated_at:l.updated_at})}>{stages.map((v,n)=><option value={n} key={v}>{v}</option>)}</select></label>}
       <div className="quick">
         {i.phone && (
           <a href={"tel:" + i.phone}>

@@ -27,7 +27,9 @@ if (ref && serverPw) {
     process.exit(0);
   }
 }
-if (!ref || !serverPw) { console.log("[setup] SUPABASE_PROJECT_REF / INFINITY_SERVER_PASSWORD not set — skipping database setup"); process.exit(0); }
+if (!ref || !serverPw) {
+  if (!fs.existsSync("lib/pooler-host.json")) fs.writeFileSync("lib/pooler-host.json", "{}");
+  console.log("[setup] SUPABASE_PROJECT_REF / INFINITY_SERVER_PASSWORD not set — skipping database setup"); process.exit(0); }
 if (!admin) { console.error("[setup] couldn't reach the database with the server login, and no DB_ADMIN_PASSWORD to set it up"); process.exit(1); }
 
 let sql = null, host = null;

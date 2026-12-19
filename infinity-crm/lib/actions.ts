@@ -470,6 +470,7 @@ export async function action(
   if (path === "settings") {
     const s = z
       .object({
+        goals:z.object({clients:z.number().int().positive(), revenue:z.number().positive(),start:z.iso.date(),deadline:z.iso.date()}).refine(g=>g.start<=g.deadline,"Deadline must follow start date").optional(),
         targets: z.array(z.number().int().positive()).length(3),
         prob: z.array(z.number().min(0).max(100)).length(13),
         minutes: z.array(z.enum(["1440", "60", "15", "0"])),

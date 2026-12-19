@@ -1,4 +1,4 @@
-const cache = "infinity-static-3";
+const cache = "infinity-static-4";
 self.addEventListener("install", (e) =>
   e.waitUntil(
     caches

@@ -72,8 +72,8 @@ export const display = (d: any) =>
     hour: "numeric",
     minute: "2-digit",
   });
-export const money = (x: number) =>
-  "₹" + Number(x).toLocaleString("en-IN", { maximumFractionDigits: 2 });
+const inr = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
+export const money = (x: number) => "₹" + inr.format(Number(x));
 export const phone = (s = "") =>
   s.replace(/\D/g, "").replace(/^(91|0)(?=\d{10}$)/, "");
 const tel = z
@@ -150,10 +150,13 @@ export function report(d: any, span = 1, offset = 0) {
   };
 }
 export function accounts(d: any) {
+  const receipts = new Map<string, number>();
+  for (const p of d.payments)
+    receipts.set(p.lead, (receipts.get(p.lead) ?? 0) + Number(p.amount));
   return d.leads
     .filter((l: any) => l.stage === 10)
     .map((l: any) => {
-      let paid = total(d.payments.filter((p: any) => p.lead === l.id)),
+      let paid = Math.round((receipts.get(l.id) ?? 0) * 100) / 100,
         agreed = Number(l.info.agreed ?? l.value);
       return {
         ...l,

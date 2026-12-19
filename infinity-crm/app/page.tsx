@@ -25,13 +25,18 @@ import {
   Check,
   ArrowRight,
 } from "lucide-react";
+import {Ledger} from "./ledger";
+import dynamic from 'next/dynamic'
+import {ChevronDown} from 'lucide-react'
+import {weighted} from '../lib/analytics'
+const Analytics=dynamic(()=>import('./analytics'),{loading:()=> <div className="skeleton" role="status">Loading analytics…</div>})
 import { Book, Dock } from "./book";
 import { motion, MotionConfig } from "framer-motion";
 import { createClient } from "@supabase/supabase-js";
 import {
-  Dashboard,
+
   Brand,
-  Mesh,
+
   Migration,
   Countdown,
   download,
@@ -84,7 +89,8 @@ const labels = [
   "Payment reminder",
 ];
 const defaults = {
-  targets: [30, 20, 20],
+  targets: [100, 20, 20],
+  goals: {revenue:1000000,clients:10,start:day()>"2027-01-31"?"2027-01-01":day(),deadline:"2027-01-31"},
   prob: [5, 10, 3, 20, 40, 60, 65, 70, 75, 85, 100, 0, 0],
   minutes: ["1440", "60", "15", "0"],
   payments: false,
@@ -116,6 +122,7 @@ const formLabels: any = {
   renewal: "Renewal date",
 };
 export default function App() {
+  const [lanes, expandLane] = useState<Record<number,number>>({});
   const [boardLimit, setBoardLimit] = useState(25);
   const [cfg, C] = useState<any>(),
     [d, D] = useState<any>(),
@@ -130,7 +137,7 @@ export default function App() {
     [stage, G] = useState(-1),
     [edit, A] = useState<any>(),
     [task, J] = useState<any>(),
-    [period, W] = useState(1),
+
     [s, S] = useState<any>(defaults),
     [install, I] = useState<any>(),
     [guide, Y] = useState(false),
@@ -175,10 +182,14 @@ export default function App() {
     T(t);
     setTimeout(() => T(""), 3600);
   }
-  async function sync(initial = false) {
+  const loadingState=useRef<Promise<any>|null>(null)
+  async function sync(initial = false,force = false) {
+    if (!force && loadingState.current) return;
+    const work=api("state")
+    loadingState.current=work
     const seq = ++request.current;
     try {
-      const data = await api("state");
+      const data = await work;
       if (seq !== request.current) return;
       D(data);
       O(false);
@@ -191,6 +202,7 @@ export default function App() {
     } catch (e: any) {
       if (!initial || e.message !== "Sign in required") E(e.message);
     } finally {
+      if(loadingState.current===work) loadingState.current=null;
       R(true);
     }
   }
@@ -238,7 +250,7 @@ export default function App() {
               }
             : old,
         );
-      } else await sync();
+      } else await sync(false,true);
       notify("Saved");
       return r;
     } catch (e: any) {
@@ -340,7 +352,7 @@ export default function App() {
             if (recentWrites.current.has(event.new?.id)) return;
             if (event.new?.info?.actor === d.actor && pending.current) return;
             clearTimeout(refresh);
-            refresh = setTimeout(() => sync(), 350);
+            refresh = setTimeout(() => sync(false,true), 350);
           },
         )
         .subscribe();
@@ -414,6 +426,23 @@ export default function App() {
       B(false);
     }
   }
+  const board=useMemo(()=>{const cols=stages.map(()=>[] as any[]);if(page==="Pipeline")d?.leads.forEach((l:any)=>cols[l.stage].push(l));return cols},[page,d?.leads])
+  useEffect(()=>{
+    if(!(edit||task||pal||guide||menu))return
+    const prior=document.activeElement as HTMLElement
+    const box=document.querySelector<HTMLElement>(".modal,aside.show")
+    if(!box)return
+    const nodes=()=>Array.from(box.querySelectorAll<HTMLElement>("button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],summary")).filter(el=>el.getClientRects().length)
+    if(!box.contains(document.activeElement))nodes()[0]?.focus()
+    function trap(e:KeyboardEvent){
+      if(e.key!=="Tab")return
+      const items=nodes(),first=items[0],last=items.at(-1)
+      if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}
+      if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}
+    }
+    document.addEventListener("keydown",trap)
+    return()=>{document.removeEventListener("keydown",trap);prior?.focus()}
+  },[!!edit,!!task,pal,guide,menu])
   const byId = useMemo(
     () => new Map<string, any>(d?.leads.map((l: any) => [l.id, l]) || []),
     [d],
@@ -434,7 +463,7 @@ export default function App() {
   );
   if (!ready)
     return (
-      <div className="loading">
+      <div className="loading skeleton" role="status">
         <Brand />
       </div>
     );
@@ -463,10 +492,10 @@ export default function App() {
           <button className="primary" disabled={busy || !cfg}>
             {mode === "link" ? "Verify link" : mode === "reset" ? "Save password" : mode === "request" ? "Send reset link" : "Sign in"} <ArrowRight />
           </button>
-          {mode === "request" && <button type="button" disabled={busy} style={{width:"100%", marginTop:12, color:"#2154b6"}} onClick={() => {
+          {mode === "request" && <button type="button" disabled={busy} style={{width:"100%", marginTop:12, color:"#eeeeee"}} onClick={() => {
             E(""); setNotice(""); setMode("link");
           }}>Use email link here</button>}
-          {cfg && !cfg.local && <button type="button" disabled={busy} style={{width:"100%",marginTop:12,color:"#2154b6"}} onClick={async () => {
+          {cfg && !cfg.local && <button type="button" disabled={busy} style={{width:"100%",marginTop:12,color:"#eeeeee"}} onClick={async () => {
             if(mode === "reset") await (recoveryClient.current || auth.current).auth.signOut({scope:"local"});
             recoveryClient.current = null;
             E(""); setNotice(""); setMode(mode === "login" ? "request" : "login");
@@ -480,6 +509,7 @@ export default function App() {
     leads: any[] = d.leads,
     find = (id: string) => byId.get(id);
   function go(p: string, n = -1) {
+    expandLane({});
     setBoardLimit(25);
     P(p);
     G(n);
@@ -495,7 +525,7 @@ export default function App() {
     K(false);
     A(id ? find(id) : fresh());
   }
-  function taskFor(type: string, lead = "", id = "") {
+  function taskFor(type: string, lead = "", id = "",kind="Call") {
     K(false);
     A(null);
     J({
@@ -504,7 +534,7 @@ export default function App() {
       id,
       note: "",
       due: stamp(Date.now() + 3600000),
-      kind: "Call",
+      kind,
     });
   }
   const nav = pages.map((p, i) => {
@@ -516,7 +546,7 @@ export default function App() {
         className={page === p ? "active" : ""}
       >
         <Icon />
-        {p}
+        {i===0?"Analytics":p}
       </button>
     );
   });
@@ -591,7 +621,7 @@ export default function App() {
         animate={{ opacity: 1, y: 0 }}
         className="modal card"
         role="dialog"
-        aria-modal
+        aria-modal aria-label={edit?.name || (edit?"Add lead":task?"Record activity":pal?"Command palette":"Install app")}
       >
         <button className="close" aria-label="Close" onClick={close}>
           <X />
@@ -668,7 +698,7 @@ export default function App() {
     );
   };
   const paymentList = clients.filter((l: any) => l.balance > 0);
-  const renew = clients.filter((l: any) => l.info.renewal);
+
   const filteredDue =
     page === "Follow-ups"
       ? due.filter(
@@ -707,7 +737,7 @@ export default function App() {
     <MotionConfig reducedMotion="user">
       <div className="shell">
         {menu && <div className="scrim" onClick={() => U(false)} />}
-        <aside className={menu ? "show" : ""}>
+        <aside inert={!menu} aria-label="All applications" className={menu ? "show" : ""}><button className="close" aria-label="Close menu" onClick={()=>U(false)}><X/></button>
           <Brand />
           <div className="workspace">
             <BriefcaseBusiness size={16} /> Infinity Web &amp; Apps
@@ -745,51 +775,13 @@ export default function App() {
         </aside>
         <main>
           <header>
-            <button className="mobile" onClick={() => U(true)}>
-              <Menu />
-            </button>
-            <h2>
-              <span>Workspace　/　</span>
-              {page}
-            </h2>
-            <button
-              className="search"
-              onClick={() => {
-                K(true);
-                Q("");
-              }}
-            >
-              <Search />
-              <span>Search workspace</span>
-              <kbd>Ctrl K</kbd>
-            </button>
-            <button aria-label="Notifications" onClick={() => go("Follow-ups")}>
-              <Bell />
-            </button>
-            {!["Leads", "Clients"].includes(page) && d.role !== "viewer" && (
-              <button
-                className="primary"
-                onPointerMove={(e) => {
-                  if (e.pointerType === "mouse") {
-                    const box = e.currentTarget.getBoundingClientRect();
-                    e.currentTarget.style.transform =
-                      "translate(" +
-                      (e.clientX - box.left - box.width / 2) * 0.07 +
-                      "px," +
-                      (e.clientY - box.top - box.height / 2) * 0.09 +
-                      "px)";
-                  }
-                }}
-                onPointerLeave={(e) => (e.currentTarget.style.transform = "")}
-                onClick={() => open()}
-              >
-                <Plus />
-                Add lead
-              </button>
-            )}{" "}
-            <button className="avatar" onClick={() => go("Settings")}>
-              HG
-            </button>
+            <button className="brandButton" aria-label="Analytics home" onClick={()=>go("Overview")}><Brand/></button>
+            <nav>{[0,1,2,4].map(i=><button key={i} aria-current={page===pages[i]?"page":undefined} onClick={()=>go(pages[i])}>{i===0?"Analytics":pages[i]}{page===pages[i]&&<motion.i layoutId="navmark" transition={{type:"spring",stiffness:480,damping:34}}/>}</button>)}
+            <button onClick={()=>U(true)} aria-expanded={menu}>More <ChevronDown/></button></nav>
+            <div className="utilities"><button aria-label="Search workspace" title="Search workspace (Ctrl K)" onClick={()=>{K(true);Q("")}}><Search/></button>
+            <button aria-label="Notifications" title="Follow-ups" onClick={()=>go("Follow-ups")}><Bell/></button>
+            <button className="avatar" title="Settings" onClick={()=>go("Settings")}>HG</button>
+            <button className="mobile" aria-label="Menu" onClick={()=>U(true)}><Menu/></button></div>
           </header>
           {offline && (
             <p>
@@ -800,11 +792,12 @@ export default function App() {
             data-view={page}
             key={page}
             transition={{ duration: 0.17 }}
-            initial={{ opacity: 0, y: 8 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
           >
+            {!["Overview","Clients","Leads"].includes(page)&&<div className="pageHeading"><h1>{page}</h1>{d.role!=="viewer"&&<button className="primary" onClick={()=>open()}><Plus/>Add lead</button>}</div>}
             {page === "Overview" && (
-              <Dashboard {...{ d, s, open, go, period, setPeriod: W }} />
+              <Analytics {...{ d,open,go }} />
             )}
             {["Leads", "Clients"].includes(page) && (
               <Book
@@ -814,24 +807,7 @@ export default function App() {
             )}
             {page === "Pipeline" && (
               <>
-                <h2>
-                  {money(
-                    total(
-                      leads.filter((l) => l.stage < 10),
-                      "value",
-                    ),
-                  )}{" "}
-                  open ·{" "}
-                  {money(
-                    leads.reduce(
-                      (n, l) =>
-                        n +
-                        (l.stage < 10 ? (l.value * s.prob[l.stage]) / 100 : 0),
-                      0,
-                    ),
-                  )}{" "}
-                  weighted
-                </h2>
+                <div className="boardStats"><b>{money(total(board.slice(0,10).flat(),"value"))} open</b><span>{weighted(board.slice(0,10).flat(),d.settings?.prob)==null?"Confirm probabilities in Settings":money(weighted(board.slice(0,10).flat(),d.settings.prob)!)+ " weighted"}</span></div>
                 <div className="board">
                   {stages.map((t, i) => (
                     <section
@@ -840,18 +816,17 @@ export default function App() {
                       onDragOver={(e) => e.preventDefault()}
                       onDrop={(e) => {
                         const id = e.dataTransfer.getData("text/plain");
-                        if (find(id)) run("leads/" + id, { stage: i });
+                        const lead = find(id);
+                        if (lead && lead.stage !== i) run("leads/" + id, { stage: i, updated_at: lead.updated_at });
                       }}
                     >
                       <h3>
-                        {t} <small>{s.prob[i]}%</small>
+                        {t} <small>{board[i].length}</small>
                       </h3>
-                      {leads
-                        .filter((l) => l.stage === i)
-                        .slice(0, boardLimit)
+                      <small>{money(total(board[i],"value"))} {d.settings?.prob && " · "+d.settings.prob[i]+"%"}</small>{board[i]
+                        .slice(0, lanes[i] ?? 12)
                         .map((l) => (
-                          <motion.button
-                            layoutId={l.id}
+                          <button
                             key={l.id}
                             draggable
                             onDragStart={(e: any) =>
@@ -863,11 +838,10 @@ export default function App() {
                             <small>
                               {money(l.value)} · {score(l).label}
                             </small>
-                          </motion.button>
+                          </button>
                         ))}
-                      {leads.filter((l) => l.stage === i).length >
-                        boardLimit && (
-                        <button onClick={() => setBoardLimit((n) => n + 25)}>
+                      {board[i].length > (lanes[i] ?? 12) && (
+                        <button onClick={() => expandLane(old=>({...old,[i]:(old[i]??12)+25}))}>
                           Show more
                         </button>
                       )}
@@ -945,7 +919,7 @@ export default function App() {
                                 <button onClick={() => open(f.lead)}>
                                   {find(f.lead)?.name} · {f.info.note}
                                 </button>
-                                <small>{display(f.due)}</small>
+                                <small>{Date.parse(f.due)<Date.now()&&<b>Overdue · </b>}{display(f.due)}</small>
                                 <select
                                   value=""
                                   onChange={(e) =>
@@ -1018,10 +992,10 @@ export default function App() {
                       d.payments.filter((p: any) => p.info.advance),
                     ),
                     Outstanding: total(clients, "balance"),
-                    "Monthly maintenance": total(
-                      clients.map((l: any) => l.info),
+                    "Monthly maintenance": clients.some((l:any)=>l.info.maintenance!=null && l.info.maintenance!=="") ? total(
+                      clients.map((l: any) => ({maintenance:l.info.maintenance||0})),
                       "maintenance",
-                    ),
+                    ) : null,
                     "Expected pipeline": total(
                       leads.filter((l) => l.stage < 10),
                       "value",
@@ -1029,47 +1003,11 @@ export default function App() {
                   }).map(([k, n]) => (
                     <div className="card" key={k}>
                       {k}
-                      <h2>{money(n)}</h2>
+                      <h2>{n==null?"Unavailable":money(n)}</h2>
                     </div>
                   ))}
                 </div>
-                <section className="card">
-                  <h3>Client balances</h3>
-                  {clients.map((l: any) => (
-                    <button
-                      key={l.id}
-                      className="line"
-                      onClick={() => open(l.id)}
-                    >
-                      {l.name} · {money(l.paid)} paid · {money(l.balance)} due{" "}
-                      {l.info.deadline}{" "}
-                      {l.info.cost !== undefined &&
-                        l.info.cost !== "" &&
-                        " · Contract profit " + money(l.agreed - l.info.cost)}
-                    </button>
-                  ))}
-                  <h3>Renewals</h3>
-                  {renew.map((l: any) => (
-                    <button
-                      className="line"
-                      key={l.id}
-                      onClick={() => open(l.id)}
-                    >
-                      {l.name} {l.info.renewal}
-                    </button>
-                  ))}
-                  <h3>Transactions</h3>
-                  {d.payments.map((p: any) => (
-                    <button
-                      key={p.id}
-                      className="line"
-                      onClick={() => open(p.lead)}
-                    >
-                      {find(p.lead)?.name} · {display(p.created_at)} ·{" "}
-                      {p.info.note} {money(p.amount)}
-                    </button>
-                  ))}
-                </section>
+                <Ledger {...{clients,payments:d.payments,find,open}}/>
               </>
             )}
             {page === "Reports" && (
@@ -1128,7 +1066,11 @@ export default function App() {
             {page === "Import CSV" && <Migration {...{ d, run }} />}
             {page === "Settings" && (
               <>
-                <section className="card">
+                <section className="card settings">
+                  <h3>Business targets</h3><p>Review suggested goals before saving. Existing daily targets are preserved.</p>
+                  <div className="formgrid">{Object.entries({clients:"New clients",start:"Start date",deadline:"Deadline",revenue:"Monthly collections (₹)"}).map(([key,label])=>{
+                   const date=["start","deadline"].includes(key)
+                   return <label key={key}>{label}<input type={date?"date":"number"} min={date?undefined:1} value={s.goals[key]} onChange={e=>S({...s,goals:{...s.goals,[key]:date?e.target.value:Number(e.target.value)}})}/></label>})}</div>
                   <h3>Preferences · Asia/Kolkata</h3>
                   <button onClick={enablePush}>
                     <Bell />
@@ -1355,7 +1297,7 @@ export default function App() {
             )}
           </motion.article>
         </main>
-        <Dock page={page} go={go} more={() => U(true)} />
+        <Dock page={page} go={go} more={() => U(true)} quick={d.role==="viewer"?null:(i:number)=>{if(i===0)taskFor("activities");if(i===1)go("Follow-ups");if(i===2)open();if(i===3)taskFor("meetings");if(i===4)taskFor("activities","","","Note")}}/>
         {edit &&
           modal(
             <form onSubmit={saveEdit}>
@@ -1576,7 +1518,7 @@ export default function App() {
                 e.preventDefault();
                 const r = await run(
                   task.type + (task.id ? "/" + task.id : ""),
-                  { ...task, type: task.kind, due: iso(task.due) },
+                  { ...task, note:task.kind==="DM"&&task.instagram?"[Instagram] "+task.note:task.note, type: task.kind, due: iso(task.due) },
                 );
                 if (r) J(null);
               }}
@@ -1636,7 +1578,7 @@ export default function App() {
                 <>
                   <label>
                     Activity
-                    <select onChange={(e) => change("kind", e.target.value)}>
+                    <select value={task.kind} onChange={(e) => change("kind", e.target.value)}>
                       {[
                         "Call",
                         "Email",
@@ -1651,6 +1593,7 @@ export default function App() {
                       ))}
                     </select>
                   </label>
+                  {task.kind==="DM"&&<label><input type="checkbox" checked={!!task.instagram} onChange={e=>change("instagram",e.target.checked)}/> Instagram</label>}
                   <select
                     value=""
                     onChange={(e) =>
@@ -1770,11 +1713,11 @@ export default function App() {
             role="alert"
             className="toast"
             onClick={() => {
-              E("");
+              if(error) sync(false,true); E("");
               T("");
             }}
           >
-            {error || toast}
+            {error || toast}{error&&" · Refresh"}
             <X />
           </button>
         )}

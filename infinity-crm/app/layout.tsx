@@ -1,4 +1,5 @@
 import "./style.css";
+import "./precision.css";
 export const metadata = {
   title: "Infinity CRM · Infinity Web & Apps",
   manifest: "/manifest.webmanifest",
@@ -6,7 +7,7 @@ export const metadata = {
   appleWebApp: { capable: true, title: "Infinity CRM" },
 };
 export const viewport = {
-  themeColor: "#edf5ff",
+  themeColor: "#000000",
   width: "device-width",
   initialScale: 1,
 };
