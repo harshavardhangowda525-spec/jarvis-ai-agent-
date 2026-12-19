@@ -9,14 +9,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$root=(Resolve-Path '.')
 timeout /t 2 /nobreak >nul
 rem package-lock.json changes by itself when packages install on this PC - never let that block an update
 git checkout -- package-lock.json 2>nul
+rem files changed on this PC (by hand or by another agent) would block the update - keep them in a git stash and carry on
+git diff --quiet || git stash push -m "local edits before update" >nul 2>&1 && echo Local edits on this PC were set aside (git stash list to see them).
 git pull origin claude/jarvis-ai-agent-1h0a1c || goto :fail
-echo.
+echo(
 echo JARVIS is up to date - starting it now...
 start "" "%~dp0start-jarvis.cmd"
 goto :end
 :fail
-echo.
+echo(
 echo The update didn't work - see the message above.
 :end
-echo.
+echo(
 pause
