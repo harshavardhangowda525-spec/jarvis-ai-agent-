@@ -72,16 +72,19 @@ function launchSpotifyApp():boolean {
     return true;
   } catch { return false; }
 }
+/** How long a play request waits for JARVIS's own player to come online (tests set 0). */
+export const playerWait={ms:12000};
 function choose(devices:Device[],requested?:string) {
   const usable=devices.filter(d=>d.id && !d.is_restricted);
   const key=norm(requested||"");
+  // JARVIS's own players first, always: the dashboard ("JARVIS"), else the orb's speaker ("JARVIS Orb").
+  // The Spotify app / phone only when you name them.
+  const ours=()=>{ const dash=usable.filter(d=>norm(d.name)==="jarvis"); return dash.length?dash.slice(0,1):usable.filter(d=>norm(d.name)==="jarvis orb").slice(0,1); };
+  if (!key && ours().length) return ours()[0];
   let matches=key?usable.filter(d=>norm(d.name)===key):usable.filter(d=>d.is_active);
   if (!matches.length && /^(my )?(laptop|pc|computer|desktop)$/.test(key)) matches=usable.filter(d=>norm(d.type)==="computer");
   if (!key && !matches.length && usable.length===1) matches=usable;
-  // nothing playing anywhere: the dashboard's own player ("JARVIS") — no Spotify app needed
-  // …the dashboard first if it's open, else the orb's own speaker ("JARVIS Orb", always on with the orb)
-  const ours=()=>{ const dash=usable.filter(d=>norm(d.name)==="jarvis"); return dash.length?dash.slice(0,1):usable.filter(d=>norm(d.name)==="jarvis orb").slice(0,1); };
-  if (!key && !matches.length) matches=ours();
+
   // "on my laptop" with several laptop players (Spotify app + JARVIS's own): the Spotify app if it's there, else ours
   if (matches.length>1 && /^(my )?(laptop|pc|computer|desktop)$/.test(key)) { const app=matches.filter(d=>!/^jarvis( orb)?$/.test(norm(d.name))); matches=app.length===1?app:ours(); }
   if (/^(jarvis|dashboard|here|this|orb|the orb|laptop orb)$/.test(key) && !matches.length) matches=ours();
@@ -127,12 +130,18 @@ async function control(uid:string,i:Input) {
   // Newer development apps omit product. The playback endpoint then enforces eligibility.
   if (profile.product && profile.product!=="premium") throw new ToolError("Spotify Premium is required for playback.");
   let found=available;
-  // nothing to play on → open the Spotify app on the laptop and wait for it (instead of failing, or the screen being taken over)
-  if (!found.some(d=>d.id && !d.is_restricted) && act!=="pause" && act!=="skip" && act!=="volume") {
+  // JARVIS's own player not online yet (the orb's speaker starting, the dashboard loading): wait for it —
+  // never open the Spotify app for this; it plays in JARVIS. The app only when you ask for it by name.
+  const isOurs=(d:Device)=>/^jarvis( orb)?$/.test(norm(d.name));
+  const wantsApp=/\b(spotify app|app|phone|mobile|tv|speaker)\b/.test(norm(i.device||""));
+  if (!wantsApp && !found.some(d=>d.id && !d.is_restricted && isOurs(d)) && act!=="pause" && act!=="skip" && act!=="volume") {
+    const end=Date.now()+playerWait.ms;
+    while (Date.now()<end && !found.some(d=>d.id && !d.is_restricted && isOurs(d))) { await new Promise(r=>setTimeout(r,1000)); found=await devices().catch(()=>found); }
+    if (!found.some(d=>d.id && !d.is_restricted && isOurs(d)) && !i.device) throw new ToolError("JARVIS's music player isn't on yet. Keep the laptop orb running (it's the \"JARVIS Orb\" speaker) or open the JARVIS dashboard with the voice on, then ask again. Don't open the Spotify app or use screen control for music.");
+  }
+  if (wantsApp && !found.some(d=>d.id && !d.is_restricted)) {
     found=await wakeLaptopSpotify(devices);
-    if (!found.length) throw new ToolError(process.platform==="win32"
-      ? "I opened the Spotify app but it didn't come online in 15 seconds — is it signed in? Then ask again."
-      : "No Spotify player is on. Open Spotify on your laptop or phone (or the JARVIS dashboard with the voice on), then ask again. Don't try screen control for music.");
+    if (!found.length) throw new ToolError("I opened the Spotify app but it didn't come online in 15 seconds — is it signed in? Then ask again.");
   }
   const d=choose(found,i.device);
   if (act==="volume" && d.supports_volume===false) throw new ToolError("This device does not support volume control.");
@@ -180,7 +189,7 @@ async function control(uid:string,i:Input) {
 }
 export const spotifyTool:ToolDefinition<Input>={
   name:"spotify",agentScope:"jarvis",activityLabel:"Checking Spotify",schema,
-  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order, on repeat until they say stop or pause (playlists repeat too). save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command. If no player is on, this tool opens the Spotify app on the laptop by itself — NEVER use computer_task, open_app or open_link for music.",
+  description:"Use for music playback. 'Play music' / 'play my music' (no song named) → my_music: plays the user's own saved list in their order, on repeat until they say stop or pause (playlists repeat too). save_my_music with songs[] saves/replaces that list (in order). current identifies the song, devices lists outputs. track needs a known query (ask if ambiguous), playlist takes an exact saved name or omit for favourite. transfer with device laptop starts music there. Volume is an absolute percent. Never report success unless verified. Do not repeat a failed command. Music always plays in JARVIS's own player (the dashboard 'JARVIS' or the orb's 'JARVIS Orb' speaker) — leave device empty. Only set device when the user names one (\"on my phone\", \"on the Spotify app\"). NEVER open the Spotify app, and NEVER use computer_task, open_app or open_link for music.",
   inputSchema:{type:"object",properties:{action:{type:"string",enum:[...actions]},query:{type:"string"},songs:{type:"array",items:{type:"string"}},device:{type:"string"},volume:{type:"integer",minimum:0,maximum:100}},required:["action"]},
   async execute(input,ctx) {
     const write=!["current","devices"].includes(input.action);

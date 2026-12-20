@@ -3,7 +3,8 @@ import {createHash,randomUUID} from "node:crypto";
 import {access,saveGrant} from "@/lib/integrations/grants";
 import {beginSpotify,relaySpotify,finishSpotify,stateCookie} from "@/lib/integrations/spotify-auth";
 import {connect,runSwiggy,review,confirm,sameAddress,methodNames,pickCash} from "@/lib/swiggy";
-import {spotifyTool,wakeLaptopSpotify} from "@/lib/tools/spotify";
+import {spotifyTool,wakeLaptopSpotify,playerWait} from "@/lib/tools/spotify";
+playerWait.ms=0;
 import {pickTools} from "@/lib/ai/tool-pick";
 const db=vi.hoisted(()=>({findUnique:vi.fn(),upsert:vi.fn(),updateMany:vi.fn()}));
 vi.mock("@/lib/db",()=>({getDb:()=>({integration:db})}));
@@ -118,7 +119,7 @@ it("never picks a non-cash method",()=>{
   expect(pickCash(methodNames({options:[{type:"UPI"},{type:"COD",isAvailable:false}]}))).toBeUndefined();
   expect(pickCash(["Cash not available"])).toBeUndefined();
 });
-const device={name:"Home laptop",id:"D",type:"Computer",is_active:true,volume_percent:50};
+const device={name:"JARVIS",id:"D",type:"Computer",is_active:true,volume_percent:50};
 it.each(["pause","resume","skip","volume","track","playlist","transfer","current"])("checks Spotify state for %s",async action=>{
   await saveGrant(uid,"spotify",grant,"client");
   let write="";
@@ -142,7 +143,7 @@ it("does not call an accepted but ineffective pause successful",async()=>{
 it("honours rate limits, missing devices and Premium restrictions",async()=>{
   await saveGrant(uid,"spotify",grant,"client");
   http.mockImplementation(async()=>Response.json({devices:[]}));
-  await expect(execute({action:"resume"})).rejects.toThrow(/No Spotify player is on/);
+  await expect(execute({action:"resume"})).rejects.toThrow(/music player isn.t on yet/);
   http.mockImplementation(async()=>Response.json({product:"free",devices:[device]}));
   await expect(execute({action:"resume"})).rejects.toThrow(/Premium/);
   http.mockResolvedValueOnce(new Response(null,{status:429,headers:{"Retry-After":"21"}}));
