@@ -86,6 +86,15 @@ export const commandLike = (t) => {
   if (s.split(/\s+/).length < 2) return false;
   return /^(open|close|play|pause|stop|skip|resume|send|call|message|reply|check|show|pull up|bring up|load up|launch|tell|read|find|search|get|give|add|set|analyse|analyze|remind|order|book|move|mark|create|make|prepare|draft|start|turn|switch|put|remove|delete|cancel|schedule|what|what's|whats|how|when|where|who|which|why|is there|are there|do i|did|can you|could you|will you|would you|i want|i wanted|i need|i'd like|let's|lets|go ahead)\b/.test(s);
 };
+/** A sentence you stopped in the middle of ("…send it to", "…and", "Jarvis, open"). Pure (tested). */
+export const unfinished = (t) => {
+  const s = String(t || "").trim().toLowerCase().replace(/[.!?]+$/, (m) => (m === "." ? "" : m));
+  if (!s || /[?!]$/.test(s)) return false;
+  if (/[,;:\-–—]$/.test(s)) return true;
+  if (/\b(and|or|to|the|a|an|for|with|of|in|on|at|from|about|then|also|uh+|um+|like|so|but|because|that|my|your|his|her|their|this|is|are|can|could|would|please|which|who|when|where|if)$/.test(s)) return true;
+  // just the wake word and a verb: "Jarvis, call", "hey buddy open"
+  return /^(hey |ok |okay )?(jarvis|buddy|hey buddy)[,\s]+(open|call|send|play|check|tell|show|message|reply|pull up|bring up|search|find|book|order|set|make|create|remind)$/.test(s);
+};
 /** "Thank you", "okay", "cool" — nothing to do, so JARVIS stays quiet. Pure (tested). */
 export const isSmallTalk = (t) => /^(thank(s| you)( (so|very) much| a lot)?|ok(ay)?|cool|great|nice|got it|alright|all right|fine|good|hmm+|uh+|um+|yeah|yes|no|bye|you)( (jarvis|boss|buddy))?[.!?, ]*$/i.test(String(t || "").trim());
 /** A job's pop-up (from JARVIS) → the orb's card. Pure (tested). */
@@ -603,8 +612,30 @@ export class CornerOrb {
     this.vadBusy = (this.vadBusy ?? 0) + 1;
     try {
       const r = await this.sttFull(b64, true).catch((e) => { log.warn(`[orb] speech-to-text: ${e.message}`); return null; });
-      const said = r?.text;
+      let said = r?.text;
       if (!said) return;
+      // the rest of a sentence you paused in: joined to the first half, so it runs as ONE command
+      if (this.carry && Date.now() - this.carry.at < 5000) {
+        clearTimeout(this.carry.timer);
+        said = `${this.carry.text} ${said}`.trim();
+        r.text = said; r.me = r.me ?? this.carry.me; r.near = r.near || this.carry.near;
+        this.carry = null;
+      }
+      // it sounds unfinished ("Jarvis, send the quotation to…"): wait a moment for the rest
+      if (unfinished(said) && !this.enrolling) {
+        const keep = { text: said, me: r.me, near: r.near, at: Date.now() };
+        keep.timer = setTimeout(() => { if (this.carry === keep) { this.carry = null; void this.vadText({ ...r, text: keep.text }).catch((e) => log.warn(`[orb] ${e.message}`)); } }, 2600);
+        this.carry = keep;
+        return;
+      }
+      return await this.vadText(r);
+    } finally { this.vadBusy--; }
+  }
+
+  /** What you said (one whole sentence), from the hands-free mic. */
+  async vadText(r) {
+    const said = r.text;
+    {
       const wake = wakeText(said);
       // its own voice coming back through the mic (what it said in the last 30 s) is never you
       const mine = this.lastSpoken && Date.now() - this.lastSpoken.at < 30_000 + this.lastSpoken.text.length * 80;
@@ -659,7 +690,7 @@ export class CornerOrb {
       }
       this.expectUntil = 0;
       return this.heard(wake, "");
-    } finally { this.vadBusy--; }
+    }
   }
 
   /** Something said near the laptop (not a "Jarvis …" command): kept for JARVIS's memory. */

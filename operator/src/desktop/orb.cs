@@ -566,10 +566,10 @@ public static class MicRec {
     DateTime now = DateTime.Now;
     double secs = (now - started).TotalSeconds;
     if (Level() > 0.12) { heardVoice = true; lastLoud = now; }
-    if (secs >= 10) { StopUi(true); return; }
+    if (secs >= 25) { StopUi(true); return; }
     if (!auto) return;
     if (!heardVoice && secs >= 6) { StopUi(false); JvOverlay.Emit("listen-timeout"); return; }
-    if (heardVoice && secs > 1.0 && (now - lastLoud).TotalMilliseconds > 1200) StopUi(true);
+    if (heardVoice && secs > 1.0 && (now - lastLoud).TotalMilliseconds > 1800) StopUi(true);
   }
   static void StopUi(bool send) {
     if (!on) return;
@@ -890,8 +890,8 @@ public static class JvVad {
     }
     seg.Write(copy, 0, n);
     if (isLoud) { voiced++; quiet = 0; } else quiet++;
-    // ends after 1 s of quiet (a short pause mid-sentence doesn't cut you off), or at 15 s
-    if (quiet >= 10 || seg.Length >= RATE * 2 * 15) {
+    // ends after 1.6 s of quiet (a pause to think mid-sentence doesn't cut you off), or at 30 s
+    if (quiet >= 16 || seg.Length >= RATE * 2 * 30) {
       byte[] pcm = seg.ToArray(); bool keep = voiced >= 3; // ~0.3 s of voice: a lone "Jarvis" counts
       Reset();
       if (keep) JvOverlay.Emit("vad\t" + Convert.ToBase64String(Wav(pcm)));

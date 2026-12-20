@@ -50,3 +50,14 @@ describe("the orb speaks sentence by sentence", () => {
     expect(speechChunks("a ".repeat(200)).every((p: string) => p.length <= 220)).toBe(true);
   });
 });
+
+import { unfinished } from "../operator/src/desktop/orb.mjs";
+describe("unfinished sentences", () => {
+  it("waits for the rest of a sentence you paused in", () => {
+    expect(unfinished("Jarvis, send the quotation to")).toBe(true);
+    expect(unfinished("Jarvis call")).toBe(true);
+    expect(unfinished("play my focus playlist and")).toBe(true);
+    expect(unfinished("Jarvis, open Spotify")).toBe(false);
+    expect(unfinished("what time is it?")).toBe(false);
+  });
+});
