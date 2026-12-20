@@ -80,7 +80,9 @@ public static class JvOrb {
   static List<string> cItems = new List<string>();
   static List<KeyValuePair<RectangleF, string>> hits = new List<KeyValuePair<RectangleF, string>>();
   static bool cWave = false;
-  static int cardX, cardY, cardW = 360, cardH = 10;
+  static int cardX, cardY, cardW = 290, cardH = 10;
+  // when the card's text last changed: the spoken part lights up as JARVIS reads it
+  static DateTime cTextAt = DateTime.Now; static string cTextWas = "";
   const int CARD_MAX = 900;
 
   static Color StateColor(string s) {
@@ -151,6 +153,7 @@ public static class JvOrb {
     try { d = Json.Parse(json) as Dictionary<string, object>; } catch (Exception) { }
     if (d == null) return;
     cMode = S(d, "mode", "none"); cTag = S(d, "tag", ""); cTitle = S(d, "title", ""); cText = S(d, "text", ""); cMeta = S(d, "meta", "");
+    if (cText != cTextWas) { cTextWas = cText; cTextAt = DateTime.Now; }
     cWave = S(d, "wave", "") == "1";
     cSteps.Clear(); cButtons.Clear(); cRows.Clear(); cItems.Clear();
     cHead = S(d, "head", ""); cAccent = Hex(S(d, "accent", ""));
@@ -316,125 +319,155 @@ public static class JvOrb {
   }
   static string Spaced(string s) { StringBuilder b = new StringBuilder(); foreach (char ch in s) { b.Append(ch); b.Append(' '); } return b.ToString().TrimEnd(); }
 
+  static GraphicsPath Round(float x, float y, float w, float h, float r) {
+    GraphicsPath p = new GraphicsPath(); float d = r * 2;
+    p.AddArc(x, y, d, d, 180, 90); p.AddArc(x + w - d, y, d, d, 270, 90); p.AddArc(x + w - d, y + h - d, d, d, 0, 90); p.AddArc(x, y + h - d, d, d, 90, 90);
+    p.CloseFigure(); return p;
+  }
+  // the approved reply cards: near-black glass, a thin edge in the state's colour, a small label, the words
   static int DrawCard(Graphics g, double t) {
     hits.Clear();
-    Color cy = cAccent.IsEmpty ? Color.FromArgb(103, 232, 249) : cAccent, soft = Mix(cy, Color.White, 0.45);
     bool pop = cMode == "popup";
-    float pad = 16, y = 14, inner = cardW - pad * 2;
-    // measure first (height depends on the text), then paint the glass behind it
-    using (Font fH = new Font("Segoe UI", 7.2f, FontStyle.Bold)) using (Font fT = new Font("Segoe UI Light", 11f)) using (Font fS = new Font("Segoe UI", 9f)) using (Font fM = new Font("Segoe UI", 8f)) using (Font fB = new Font("Segoe UI", 8.5f, FontStyle.Bold)) {
-      float h = 14 + 18;
-      if (cMeta != "") h += g.MeasureString(cMeta, fM, (int)inner).Height + 4;
-      if (cTitle != "") using (Font fP0 = new Font("Segoe UI Semibold", pop ? 11f : 9f)) h += g.MeasureString(cTitle, pop ? fP0 : fS, (int)inner).Height + 6;
-      foreach (string[] r in cRows) h += g.MeasureString(r[1], fS, (int)(inner - 78)).Height + 5;
+    Color cy = !cAccent.IsEmpty ? cAccent : cMode == "listening" ? Color.FromArgb(94, 234, 212) : cMode == "working" || cMode == "thinking" ? Color.FromArgb(195, 155, 255)
+      : cMode == "approve" ? Color.FromArgb(255, 196, 107) : Color.FromArgb(125, 249, 255);
+    Color soft = Mix(cy, Color.White, 0.35), muted = Color.FromArgb(150, 170, 190, 200), body = Color.FromArgb(242, 246, 252, 255);
+    float pad = 15, y = 13, inner = cardW - pad * 2;
+    bool speaking = cMode == "speaking" || (cMode != "listening" && cMode != "working" && cMode != "thinking" && cMode != "approve" && !pop && state == "speaking");
+    using (Font fH = new Font("Consolas", 7f, FontStyle.Bold)) using (Font fT = new Font("Segoe UI", 10f)) using (Font fS = new Font("Segoe UI", 9f)) using (Font fM = new Font("Segoe UI", 8.2f))
+    using (Font fB = new Font("Segoe UI Semibold", 8.6f)) using (Font fP = new Font("Segoe UI Semibold", pop ? 11f : 9.6f)) {
+      Font textFont = cMode == "approve" || pop ? fS : fT;
+      // measure first (the height depends on the text), then paint the glass behind it
+      float h = 13 + 20;
+      if (cMeta != "") h += g.MeasureString(cMeta, fM, (int)(inner - 10)).Height + 8;
+      if (cTitle != "") h += g.MeasureString(cTitle, fP, (int)inner).Height + 6;
+      foreach (string[] r in cRows) h += g.MeasureString(r[1], fS, (int)(inner - 66)).Height + 3;
       if (cRows.Count > 0) h += 6;
-      foreach (string it in cItems) h += g.MeasureString(it, fS, (int)(inner - 18)).Height + 4;
+      foreach (string it in cItems) h += g.MeasureString(it, fS, (int)(inner - 16)).Height + 3;
       if (cItems.Count > 0) h += 6;
-      if (cText != "") h += g.MeasureString(cText, cMode == "approve" || pop ? fS : fT, (int)(inner - (cMode == "approve" ? 20 : 0))).Height + (cMode == "approve" ? 18 : 6);
-      h += cSteps.Count * 21;
-      if (cWave) h += 32;
-      if (cMode == "working") h += 12;
+      if (cText != "") h += g.MeasureString(cText, textFont, (int)inner).Height + 6;
+      h += cSteps.Count * 20;
+      if (speaking && cText != "") h += 10;
+      if (cMode == "working") h += 8;
       if (cButtons.Count > 0) h += 40;
-      int H = (int)Math.Ceiling(h + 8);
-      // glass panel with cut corners
-      using (GraphicsPath p = new GraphicsPath()) {
-        p.AddLines(new PointF[] { new PointF(0, 0), new PointF(cardW - 15, 0), new PointF(cardW - 1, 14), new PointF(cardW - 1, H - 1), new PointF(14, H - 1), new PointF(0, H - 15) }); p.CloseFigure();
-        using (LinearGradientBrush lb = new LinearGradientBrush(new Rectangle(0, 0, cardW, H), Color.FromArgb(225, 10, 40, 60), Color.FromArgb(232, 3, 12, 22), 60f)) g.FillPath(lb, p);
-        using (Pen bp = new Pen(A(cy, 0.32), 1f)) g.DrawPath(bp, p);
-        // a light tracing the border
-        float per = 2 * (cardW + H), pos = (float)((t * 160) % per);
-        PointF a = Along(pos, H), b2 = Along((pos + 70) % per, H);
-        using (Pen tp = new Pen(A(soft, 0.9), 1.6f)) g.DrawLine(tp, a, Along((pos + 35) % per, H));
-        using (Pen tp2 = new Pen(A(soft, 0.45), 1.2f)) g.DrawLine(tp2, Along((pos + 35) % per, H), b2);
+      int H = (int)Math.Ceiling(h + 10);
+      using (GraphicsPath p = Round(0.5f, 0.5f, cardW - 1.5f, H - 1.5f, 14)) {
+        using (LinearGradientBrush lb = new LinearGradientBrush(new Rectangle(0, 0, cardW, H), Color.FromArgb(232, Mix(Color.FromArgb(6, 14, 20), cy, 0.05)), Color.FromArgb(238, 4, 8, 12), 90f)) g.FillPath(lb, p);
+        using (Pen bp = new Pen(A(cy, 0.24), 1f)) g.DrawPath(bp, p);
+        using (Pen hl = new Pen(Color.FromArgb(14, 255, 255, 255), 1f)) g.DrawLine(hl, 14, 1.5f, cardW - 14, 1.5f);
+        // speaking: a faint light sweeps across the card
+        if (speaking) {
+          float sx = (float)(((t * 0.25) % 1.6 - 0.3) * cardW), sw = cardW * 0.3f;
+          using (LinearGradientBrush sb = new LinearGradientBrush(new RectangleF(sx, 0, sw, H), Color.Transparent, Color.Transparent, 0f)) {
+            ColorBlend b3 = new ColorBlend(3); b3.Colors = new Color[] { A(cy, 0), A(cy, 0.06), A(cy, 0) }; b3.Positions = new float[] { 0, 0.5f, 1 }; sb.InterpolationColors = b3;
+            g.SetClip(p); g.FillRectangle(sb, sx, 0, sw, H); g.ResetClip();
+          }
+        }
       }
-      // header: blinking dot, title, tag
-      bool blink = (tick / 18) % 2 == 0;
-      using (SolidBrush db = new SolidBrush(A(cy, blink ? 1 : 0.25))) g.FillEllipse(db, pad, y + 3, 5, 5);
-      string head = cHead != "" ? cHead : cMode == "listening" ? "LISTENING" : cMode == "working" ? "ON YOUR LAPTOP" : cMode == "approve" ? "APPROVAL NEEDED" : cMode == "speaking" ? "JARVIS" : cMode == "thinking" ? "THINKING" : "JARVIS";
-      using (SolidBrush hb = new SolidBrush(A(soft, 0.85))) g.DrawString(Spaced(head), fH, hb, pad + 12, y);
-      if (cTag != "") {
-        string tg = Spaced(cTag.ToUpperInvariant()); SizeF m = g.MeasureString(tg, fH);
-        using (Pen tp = new Pen(A(cy, 0.35))) g.DrawRectangle(tp, cardW - pad - m.Width - 6, y - 2, m.Width + 6, m.Height + 2);
-        using (SolidBrush hb = new SolidBrush(A(soft, 0.8))) g.DrawString(tg, fH, hb, cardW - pad - m.Width - 3, y - 1);
+      // label row: pulsing dot, the state, a tag (or voice / mic bars) on the right
+      double pulse = 0.55 + 0.45 * Math.Sin(t * 4.5);
+      using (SolidBrush db = new SolidBrush(A(cy, pulse))) g.FillEllipse(db, pad, y + 3, 5, 5);
+      string head = cHead != "" ? cHead : cMode == "listening" ? "LISTENING" : cMode == "working" || cMode == "thinking" ? "WORKING" : cMode == "approve" ? "NEEDS YOUR YES" : speaking ? "SPEAKING" : "JARVIS";
+      using (SolidBrush hb = new SolidBrush(cy)) g.DrawString(Spaced(head.ToUpperInvariant()), fH, hb, pad + 11, y);
+      if (speaking || cMode == "listening") {
+        double lv = cMode == "listening" ? micLevel : level;
+        using (SolidBrush vb = new SolidBrush(cy))
+          for (int i = 0; i < 4; i++) { float bh = (float)Math.Max(2, Math.Min(11, (0.25 + lv) * 11 * Math.Abs(Math.Sin(t * 7 + i * 1.3)))); g.FillRectangle(vb, cardW - pad - 14 + i * 4, y + 10 - bh, 2, bh); }
+      } else if (cTag != "") {
+        string tg = cTag; SizeF m = g.MeasureString(tg, fM);
+        using (SolidBrush tb = new SolidBrush(muted)) g.DrawString(tg, fM, tb, cardW - pad - m.Width + 2, y - 1);
       }
-      y += 22;
-      if (cMeta != "") { using (SolidBrush mb = new SolidBrush(Color.FromArgb(130, 255, 255, 255))) { RectangleF r = new RectangleF(pad, y, inner, 200); g.DrawString(cMeta, fM, mb, r); y += g.MeasureString(cMeta, fM, (int)inner).Height + 4; } }
-      if (cTitle != "") { using (Font fP = new Font("Segoe UI Semibold", pop ? 11f : 9f)) using (SolidBrush wb = new SolidBrush(Color.FromArgb(235, 255, 255, 255))) { g.DrawString(cTitle, pop ? fP : fS, wb, new RectangleF(pad, y, inner, 200)); y += g.MeasureString(cTitle, pop ? fP : fS, (int)inner).Height + 6; } }
+      y += 20;
+      if (cTitle != "") { using (SolidBrush wb = new SolidBrush(body)) g.DrawString(cTitle, fP, wb, new RectangleF(pad, y, inner, 200)); y += g.MeasureString(cTitle, fP, (int)inner).Height + 6; }
+      // what they wrote / extra context: a muted quote with a thin bar
+      if (cMeta != "") {
+        float mh = g.MeasureString(cMeta, fM, (int)(inner - 10)).Height;
+        using (Pen qp = new Pen(A(cy, 0.35), 2f)) g.DrawLine(qp, pad + 1, y + 1, pad + 1, y + mh);
+        using (SolidBrush mb = new SolidBrush(muted)) g.DrawString(cMeta, fM, mb, new RectangleF(pad + 9, y, inner - 10, mh + 2));
+        y += mh + 8;
+      }
       if (cRows.Count > 0) {
         foreach (string[] r in cRows) {
-          float rh = g.MeasureString(r[1], fS, (int)(inner - 78)).Height;
-          using (SolidBrush kb = new SolidBrush(A(soft, 0.75))) g.DrawString(r[0].ToUpperInvariant(), fH, kb, pad, y + 2);
-          using (SolidBrush vb = new SolidBrush(Color.FromArgb(240, 255, 255, 255))) g.DrawString(r[1], fS, vb, new RectangleF(pad + 78, y, inner - 78, rh + 2));
-          y += rh + 5;
+          float rh = g.MeasureString(r[1], fS, (int)(inner - 66)).Height;
+          using (SolidBrush kb = new SolidBrush(muted)) g.DrawString(r[0], fM, kb, pad, y + 1);
+          using (SolidBrush vb = new SolidBrush(body)) g.DrawString(r[1], fS, vb, new RectangleF(pad + 66, y, inner - 66, rh + 2));
+          y += rh + 3;
         }
-        using (Pen sep = new Pen(A(cy, 0.18))) g.DrawLine(sep, pad, y + 2, pad + inner, y + 2);
         y += 6;
       }
       if (cItems.Count > 0) {
         foreach (string it in cItems) {
-          float ih = g.MeasureString(it, fS, (int)(inner - 18)).Height;
-          using (Pen ip = new Pen(A(cy, 0.9), 1.3f)) g.DrawRectangle(ip, pad + 1, y + 4, 8, 8);
-          using (SolidBrush ib = new SolidBrush(Color.FromArgb(230, 255, 255, 255))) g.DrawString(it, fS, ib, new RectangleF(pad + 18, y, inner - 18, ih + 2));
-          y += ih + 4;
+          float ih = g.MeasureString(it, fS, (int)(inner - 16)).Height;
+          using (SolidBrush ib0 = new SolidBrush(A(cy, 0.8))) g.FillEllipse(ib0, pad + 2, y + 6, 4, 4);
+          using (SolidBrush ib = new SolidBrush(Color.FromArgb(220, 235, 245, 250))) g.DrawString(it, fS, ib, new RectangleF(pad + 14, y, inner - 14, ih + 2));
+          y += ih + 3;
         }
         y += 6;
       }
       if (cText != "") {
-        if (cMode == "approve") {
-          float th = g.MeasureString(cText, fS, (int)(inner - 20)).Height;
-          using (SolidBrush qb = new SolidBrush(A(cy, 0.08))) g.FillRectangle(qb, pad, y, inner, th + 14);
-          using (Pen qp = new Pen(cy, 2f)) g.DrawLine(qp, pad + 1, y, pad + 1, y + th + 14);
-          using (SolidBrush wb = new SolidBrush(Color.White)) g.DrawString(cText, fS, wb, new RectangleF(pad + 12, y + 7, inner - 20, th + 4));
-          y += th + 18;
-        } else if (pop) {
-          float th = g.MeasureString(cText, fS, (int)inner).Height;
-          using (SolidBrush wb = new SolidBrush(Color.FromArgb(190, 255, 255, 255))) g.DrawString(cText, fS, wb, new RectangleF(pad, y, inner, th + 4));
+        RectangleF tr = new RectangleF(pad, y, inner, 400);
+        float th = g.MeasureString(cText, textFont, (int)inner).Height;
+        if (speaking) {
+          // spoken words bright, the rest dimmed (JARVIS reads about 22 characters a second)
+          int said = (int)Math.Min(cText.Length, (DateTime.Now - cTextAt).TotalSeconds * 22);
+          using (SolidBrush dim = new SolidBrush(Color.FromArgb(120, 140, 165, 175))) g.DrawString(cText, textFont, dim, tr);
+          if (said > 0) {
+            Region clip;
+            if (said >= cText.Length) clip = new Region(tr);
+            else {
+              StringFormat sf = new StringFormat(); sf.SetMeasurableCharacterRanges(new CharacterRange[] { new CharacterRange(said, 1) });
+              RectangleF cb = g.MeasureCharacterRanges(cText, textFont, tr, sf)[0].GetBounds(g);
+              clip = new Region(new RectangleF(pad, y, inner, Math.Max(0, cb.Top - y)));
+              clip.Union(new RectangleF(pad, cb.Top, Math.Max(0, cb.X - pad), cb.Height));
+            }
+            g.Clip = clip;
+            using (SolidBrush wb = new SolidBrush(body)) g.DrawString(cText, textFont, wb, tr);
+            g.ResetClip(); clip.Dispose();
+          }
           y += th + 6;
+          float prog = cText.Length == 0 ? 1 : Math.Min(1f, said / (float)cText.Length);
+          using (SolidBrush pb0 = new SolidBrush(A(cy, 0.12))) g.FillRectangle(pb0, pad, y + 3, inner, 1.5f);
+          using (SolidBrush pb1 = new SolidBrush(cy)) g.FillRectangle(pb1, pad, y + 3, inner * prog, 1.5f);
+          y += 10;
         } else {
-          float th = g.MeasureString(cText, fT, (int)inner).Height;
-          using (SolidBrush wb = new SolidBrush(Color.White)) g.DrawString(cText, fT, wb, new RectangleF(pad, y, inner, th + 4));
-          if (cMode == "listening" && blink) using (SolidBrush caret = new SolidBrush(soft)) g.FillRectangle(caret, pad + Math.Min(inner - 4, g.MeasureString(cText, fT).Width), y + th - 19, 2, 15);
+          using (SolidBrush wb = new SolidBrush(body)) g.DrawString(cText, textFont, wb, tr);
+          bool blink = (tick / 15) % 2 == 0;
+          if (cMode == "listening" && blink) using (SolidBrush caret = new SolidBrush(cy)) g.FillRectangle(caret, pad + Math.Min(inner - 4, g.MeasureString(cText, textFont).Width), y + th - 17, 2, 13);
           y += th + 6;
         }
       }
       foreach (string[] st in cSteps) {
-        Color sc = st[1] == "done" ? Color.FromArgb(220, 255, 255, 255) : st[1] == "now" ? Color.White : Color.FromArgb(130, 255, 255, 255);
-        if (st[1] == "done") { using (SolidBrush cb2 = new SolidBrush(cy)) g.FillEllipse(cb2, pad, y + 3, 12, 12); using (Pen ck = new Pen(Color.FromArgb(1, 19, 28), 1.6f)) { g.DrawLine(ck, pad + 3, y + 9, pad + 5.5f, y + 11.5f); g.DrawLine(ck, pad + 5.5f, y + 11.5f, pad + 9.5f, y + 6); } }
-        else if (st[1] == "now") { using (Pen sp = new Pen(soft, 1.6f)) g.DrawArc(sp, pad, y + 3, 12, 12, (float)(t * 360 % 360), 270); }
-        else using (Pen sp = new Pen(A(cy, 0.45), 1f)) g.DrawEllipse(sp, pad, y + 3, 12, 12);
-        using (SolidBrush sb = new SolidBrush(sc)) g.DrawString(st[0], fS, sb, new RectangleF(pad + 20, y + 1, inner - 20, 18), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
-        y += 21;
+        Color sc = st[1] == "done" ? muted : st[1] == "now" ? Color.White : Color.FromArgb(110, 130, 140, 160);
+        if (st[1] == "done") using (Pen ck = new Pen(cy, 1.8f)) { g.DrawLine(ck, pad + 1, y + 9, pad + 4, y + 12); g.DrawLine(ck, pad + 4, y + 12, pad + 10, y + 5); }
+        else if (st[1] == "now") { using (Pen sp = new Pen(cy, 1.5f)) g.DrawArc(sp, pad, y + 3, 10, 10, (float)(t * 400 % 360), 270); }
+        else using (Pen sp = new Pen(Color.FromArgb(90, 120, 120, 150), 1.2f)) g.DrawEllipse(sp, pad, y + 3, 10, 10);
+        using (SolidBrush sb = new SolidBrush(sc)) g.DrawString(st[0], fS, sb, new RectangleF(pad + 18, y + 1, inner - 18, 18), new StringFormat { Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap });
+        y += 20;
       }
       if (cMode == "working") {
-        float bw = inner * 0.4f, bx = pad + (float)(((t * 0.75) % 1.4 - 0.2) * inner);
-        using (LinearGradientBrush pb = new LinearGradientBrush(new RectangleF(bx - 1, y + 4, bw + 2, 2), A(cy, 0), A(cy, 0), 0f)) {
+        float bw = inner * 0.35f, bx = pad + (float)(((t * 0.75) % 1.4 - 0.2) * inner);
+        using (LinearGradientBrush pb = new LinearGradientBrush(new RectangleF(bx - 1, y + 3, bw + 2, 2), A(cy, 0), A(cy, 0), 0f)) {
           ColorBlend cb3 = new ColorBlend(3); cb3.Colors = new Color[] { A(cy, 0), cy, A(cy, 0) }; cb3.Positions = new float[] { 0, 0.5f, 1 }; pb.InterpolationColors = cb3;
-          g.SetClip(new RectangleF(pad, y, inner, 10)); g.FillRectangle(pb, bx, y + 4, bw, 2); g.ResetClip();
+          g.SetClip(new RectangleF(pad, y, inner, 8)); g.FillRectangle(pb, bx, y + 3, bw, 1.5f); g.ResetClip();
         }
-        y += 12;
-      }
-      if (cWave) {
-        int bars = 30; float bwd = inner / bars;
-        using (SolidBrush wb = new SolidBrush(A(cy, 0.85)))
-          for (int i = 0; i < bars; i++) {
-            double v = 0.15 + (0.25 + level) * Math.Abs(Math.Sin(t * 6 + i * 0.9)) * Math.Sin((i + 1.0) / (bars + 1) * Math.PI);
-            float bh = (float)Math.Max(2, Math.Min(26, v * 26));
-            g.FillRectangle(wb, pad + i * bwd + 1, y + 13 - bh / 2, bwd - 3, bh);
-          }
-        y += 32;
+        y += 8;
       }
       if (cButtons.Count > 0) {
-        float bx = pad; y += 6;
+        y += 6;
+        // the main button stretches; the others size to their words
+        float others = 0; foreach (string[] b in cButtons) if (b[2] != "main") others += g.MeasureString(b[1], fB).Width + 24 + 6;
+        float bx = pad;
         foreach (string[] b in cButtons) {
-          SizeF m = g.MeasureString(b[1], fB); RectangleF r = new RectangleF(bx, y, m.Width + 22, 26);
-          Color fill = b[2] == "main" ? cy : b[2] == "stop" ? Color.FromArgb(30, 251, 113, 133) : A(cy, 0.07);
-          Color line = b[2] == "stop" ? Color.FromArgb(140, 251, 113, 133) : A(cy, 0.45);
-          Color txt = b[2] == "main" ? Color.FromArgb(1, 19, 28) : b[2] == "stop" ? Color.FromArgb(254, 205, 211) : Color.FromArgb(207, 250, 254);
-          using (SolidBrush fb = new SolidBrush(fill)) g.FillRectangle(fb, r);
-          using (Pen lp = new Pen(line)) g.DrawRectangle(lp, r.X, r.Y, r.Width, r.Height);
-          using (SolidBrush tb = new SolidBrush(txt)) g.DrawString(b[1], fB, tb, r.X + 11, r.Y + 5);
+          SizeF m = g.MeasureString(b[1], fB);
+          float bw = b[2] == "main" ? Math.Max(m.Width + 24, inner - others - (cButtons.Count > 1 ? 0 : 0)) : m.Width + 24;
+          RectangleF r = new RectangleF(bx, y, bw, 28);
+          using (GraphicsPath bp = Round(r.X, r.Y, r.Width, r.Height, 8)) {
+            if (b[2] == "main") using (SolidBrush fb = new SolidBrush(cy)) g.FillPath(fb, bp);
+            else using (Pen lp = new Pen(b[2] == "stop" ? Color.FromArgb(140, 251, 113, 133) : A(cy, 0.3))) g.DrawPath(lp, bp);
+          }
+          Color txt = b[2] == "main" ? Color.FromArgb(14, 10, 4) : b[2] == "stop" ? Color.FromArgb(254, 205, 211) : soft;
+          using (SolidBrush tb = new SolidBrush(txt)) g.DrawString(b[1], fB, tb, r.X + (r.Width - m.Width) / 2, r.Y + 6);
           hits.Add(new KeyValuePair<RectangleF, string>(r, b[0]));
-          bx += r.Width + 8;
+          bx += bw + 6;
         }
         y += 34;
       }
