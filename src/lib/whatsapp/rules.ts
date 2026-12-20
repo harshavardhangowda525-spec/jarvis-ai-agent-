@@ -26,7 +26,8 @@ export function dayKey(d = new Date(), tz = "Asia/Kolkata"): string {
 export interface WaFile { kind: "quotation"; id: string; name: string }
 export interface WaJob { id: string; to: string; text: string; name?: string; at: string; file?: WaFile; chat?: string; /** a reply to someone who messaged you: no daily limit */ reply?: boolean }
 export interface WaSent { id: string; to: string; chat?: string; name?: string; ok: boolean; error?: string; at: string; text: string; file?: WaFile }
-export interface WaInbox { chat: string; text: string; at: string }
+/** history: the chat's last messages before this one (oldest first; me = sent by the owner), read on the laptop. */
+export interface WaInbox { chat: string; text: string; at: string; history?: { me: boolean; text: string }[] }
 export interface WaState {
   queue: WaJob[]; sent: WaSent[]; inbox: WaInbox[];
   device: { loggedIn: boolean; needsQr: boolean; seen: string | null };

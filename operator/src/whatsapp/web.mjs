@@ -223,11 +223,50 @@ export class WhatsAppWeb {
     this.primed = true;
     // our own reply showing as the chat's latest message (tick icon not drawn yet) is never "new from them"
     const echo = (p) => (this.recent ?? []).some((x) => x.chat === p.chat && sameStart(x.text, p.text));
-    for (const p of picked) if (!echo(p)) this.inbox.push({ ...p, at });
+    // read the chat so far (both sides) so the reply continues the conversation instead of starting a new one
+    const fresh = picked.filter((p) => !echo(p));
+    for (const [i, p] of fresh.entries()) {
+      const read = !this.sending && i < 3 && process.env.WA_READ_HISTORY !== "off" ? await this.readHistory(p.chat).catch(() => []) : [];
+      const h = read.length && !read.at(-1).me && sameStart(read.at(-1).text, p.text) ? read.slice(0, -1) : read;
+      this.inbox.push({ ...p, at, ...(h.length ? { history: h.slice(-14).map((x) => ({ me: x.me, text: x.text.slice(0, 500) })) } : {}) });
+    }
     // you answered a chat yourself (on the phone or here): JARVIS drops whatever it was about to ask you for that chat
     for (const p of yoursNow(rows, this.lastMine ??= new Map())) if (!echo(p)) (this.replied ??= []).push({ chat: p.chat, at });
     this.replied = (this.replied ?? []).slice(-30);
     this.inbox = this.inbox.slice(-50);
+  }
+
+  /**
+   * The chat's last messages (oldest first; me = sent from this number), read by opening the chat for a moment.
+   * It's closed straight after and marked unread again, so it still shows as new on your phone.
+   */
+  async readHistory(name) {
+    const p = this.page;
+    if (!p || !name) return [];
+    const row = p.locator(`#pane-side span[title=${JSON.stringify(name)}]`).first();
+    if (!(await row.isVisible().catch(() => false))) return [];
+    try {
+      await row.click({ timeout: 3000 });
+      await p.waitForSelector("#main div.message-in, #main div.message-out", { timeout: 4000 }).catch(() => {});
+      await p.waitForTimeout(350);
+      return await p.$$eval("#main div.message-in, #main div.message-out", (els) => els.slice(-16).map((e) => ({
+        me: e.classList.contains("message-out"),
+        text: ((e.querySelector("span.selectable-text") || e.querySelector('[data-pre-plain-text] span[dir]') || {}).innerText || "").trim(),
+      })).filter((x) => x.text)).catch(() => []);
+    } finally {
+      await this.closeChat();
+      await this.markUnread(name).catch(() => {});
+    }
+  }
+
+  /** WhatsApp's own "Mark as unread" (right-click the chat): opening it to read didn't take the new badge away. */
+  async markUnread(name) {
+    const p = this.page;
+    const row = p.locator(`#pane-side span[title=${JSON.stringify(name)}]`).first();
+    await row.click({ button: "right", timeout: 3000 });
+    const item = p.locator('[role="application"] li, [role="menu"] [role="menuitem"], [role="menu"] li, div[role="button"]').filter({ hasText: /mark as unread/i }).first();
+    if (await item.isVisible({ timeout: 1500 }).catch(() => false)) await item.click({ timeout: 2000 });
+    else await p.keyboard.press("Escape").catch(() => {});
   }
 
   /**

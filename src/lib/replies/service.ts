@@ -39,19 +39,25 @@ For the message you're given, answer ONLY with JSON: {"kind": "...", "ack": "...
 - Never skip or refuse someone because they aren't a known client or lead — every real person who writes to the owner directly gets a polite, warm reply. A greeting from someone new: greet them back by name if given and ask how you can help. Someone asking about websites/apps/services: answer from the brief (what we do, established prices) and invite them to share details or book a call.
 - ack: for business only — a short, warm acknowledgement that can go out instantly with nobody checking it: NO prices, numbers, dates, deadlines, discounts or promises (e.g. "Thanks for reaching out! Noted — I'll get back to you with the details shortly."). Empty for personal/skip.
 - reply: the full proper answer if the message needs more than an acknowledgement (prices from the brief, next steps, questions back); empty if the ack already covers it. For personal messages, a natural reply in the owner's voice.
-Never invent anything that isn't in the brief or the message.`;
+Never invent anything that isn't in the brief or the message.
+
+When the conversation so far is given, your reply is the NEXT message in that same chat:
+- Continue it naturally, in the same tone and topic. Use what was already said — names, the project, what was promised, what they asked earlier.
+- Never restart it: no "Hi, who is this?", "May I know who's speaking?", "What is this regarding?" or a fresh introduction when the chat already shows who they are and what it's about.
+- Don't repeat something the owner already told them. If they're answering a question the owner asked, acknowledge their answer and move to the next step.
+- Only ask who they are / what it's about when there are no earlier messages AND their message doesn't say.`;
 
 async function rules(userId: string): Promise<string[]> {
   const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: "reply_rules" } }, select: { metadata: true } });
   return ((row?.metadata as { rules?: string[] } | null)?.rules ?? []).slice(0, 50);
 }
 
-async function plan(userId: string, brief: string, who: string, where: string, text: string, portal: boolean): Promise<Plan> {
+async function plan(userId: string, brief: string, who: string, where: string, text: string, portal: boolean, history = ""): Promise<Plan> {
   const pick = agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null));
   if (!pick.configs.length) return { kind: "skip", ack: null, reply: null };
   // background work: on the PC bridges it takes the "build" lane, so your own chat with JARVIS always has a free slot
   pick.configs = pick.configs.map((c) => ({ ...c, headers: { ...(c.headers ?? {}), "x-jarvis-lane": "build" } }));
-  const out = await completeWithFallback(pick.configs, SYSTEM(brief), `From: ${who} (${where})${portal ? " — a client in our Client Portal" : ""}\nMessage:\n${text.slice(0, 2000)}`, { maxTokens: 500, timeoutMs: 25_000 }).catch(() => null);
+  const out = await completeWithFallback(pick.configs, SYSTEM(brief), `From: ${who} (${where})${portal ? " — a client in our Client Portal" : ""}\n${history ? `The conversation so far (oldest first) — your reply CONTINUES it:\n${history}\n\n` : "No earlier messages in this chat.\n\n"}Their new message:\n${text.slice(0, 2000)}`, { maxTokens: 500, timeoutMs: 25_000 }).catch(() => null);
   const p = parsePlan(out);
   return portal && p.kind !== "business" ? { ...p, kind: "business" } : p;
 }
@@ -73,7 +79,7 @@ export async function refreshDesk(userId: string): Promise<Awaited<ReturnType<ty
 
 async function refreshOnce(userId: string) {
   const d = await load(userId);
-  const fresh: { key: string; kind: Draft["kind"]; who: string; where: string; target: string; text: string }[] = [];
+  const fresh: { key: string; kind: Draft["kind"]; who: string; where: string; target: string; text: string; history?: { me: boolean; text: string }[] }[] = [];
   const wa = await whatsappStatus(userId).catch(() => null);
   // what WhatsApp really did with what we queued: delivered → confirmed; failed → failed (and you're told)
   let changed = false;
@@ -90,7 +96,7 @@ async function refreshOnce(userId: string) {
     if (!(Date.now() - Date.parse(m.at) < FRESH_MS) || !realIncoming(m, ours, d.busyText)) continue;
     // one key per message (its arrival time included): a repeated "hello" on another day is answered again
     const key = draftKey("whatsapp", m.chat, `${m.text}|${m.at.slice(0, 16)}`);
-    if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text });
+    if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text, history: m.history });
   }
   // the portal is checked every 8 s
   const g = globalThis as unknown as { __deskPortalAt?: number };
@@ -142,7 +148,7 @@ async function refreshOnce(userId: string) {
       if (made >= 5) break;
       d.seen.push(f.key);
       made++;
-      const p = await plan(userId, brief, f.who, f.where, f.text, f.kind === "portal");
+      const p = await plan(userId, brief, f.who, f.where, f.text, f.kind === "portal", chatHistory(f.history, d.drafts.filter((x) => x.target === f.target && x.kind === f.kind)));
       if (p.kind === "skip") continue;
       const at = new Date().toISOString();
       // business: a safe acknowledgement goes out instantly; the full answer (if any) waits for your yes
@@ -236,6 +242,17 @@ export async function setBusy(userId: string, o: { on?: boolean; text?: string |
   if (o.auto !== undefined) d.autoSend = o.auto;
   await save(userId, d);
   return { busy: busyNow(d), manual: !!d.busyManual, text: busyText(d.busyText), autoSend: d.autoSend !== false };
+}
+
+/**
+ * The chat so far, for the reply writer: what the laptop read from WhatsApp (both sides), else what JARVIS
+ * itself saw and sent in this chat. Oldest first, last ~14 lines. Pure.
+ */
+export function chatHistory(read: { me: boolean; text: string }[] | undefined, mine: Pick<Draft, "incoming" | "reply" | "status">[]): string {
+  const lines = read?.length
+    ? read.map((m) => `${m.me ? "Owner" : "Them"}: ${m.text}`)
+    : mine.slice(-7).flatMap((x) => [`Them: ${x.incoming}`, ...(x.status === "sent" ? [`Owner: ${x.reply}`] : [])]);
+  return lines.slice(-14).map((l) => l.replace(/\s+/g, " ").slice(0, 400)).join("\n");
 }
 
 /** Replies waiting for your yes (newest first), for the dashboard's WhatsApp desk. */
