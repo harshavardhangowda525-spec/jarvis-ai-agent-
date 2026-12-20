@@ -237,3 +237,10 @@ export async function setBusy(userId: string, o: { on?: boolean; text?: string |
   await save(userId, d);
   return { busy: busyNow(d), manual: !!d.busyManual, text: busyText(d.busyText), autoSend: d.autoSend !== false };
 }
+
+/** Replies waiting for your yes (newest first), for the dashboard's WhatsApp desk. */
+export async function pendingDrafts(userId: string, take = 3) {
+  const d = await load(userId);
+  return d.drafts.filter((x) => x.status === "pending").slice(-take).reverse()
+    .map((x) => ({ id: x.id, who: x.who, where: x.where, incoming: x.incoming.slice(0, 200), reply: x.reply.slice(0, 400) }));
+}

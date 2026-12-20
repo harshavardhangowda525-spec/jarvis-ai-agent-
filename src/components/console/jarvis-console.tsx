@@ -18,6 +18,7 @@ import { businessEnvCommand } from "@/lib/intel/intent";
 import { HomeOmega, type HomePhase } from "@/components/omega/home-omega";
 import { OmegaStage } from "@/components/omega/omega-stage";
 import { CoreStage, type CoreJob } from "@/components/core/core-stage";
+import { CommandStage } from "@/components/command/command-stage";
 import { heardForJarvis } from "@/lib/voice/addressed";
 import { SpotifyPlayer } from "./spotify-player";
 import { GeoView } from "@/components/geo/geo-view";
@@ -202,11 +203,12 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
   const [layout, setLayout] = useState<{ hub: Pt; agents: Record<AgentName, Pt>; ribbonY: number } | null>(null);
   // OMEGA (the waveform home) is the default; the classic motion OS stays one click away in Systems
   // JARVIS Core (the orb + live HUD) is the default; OMEGA and the classic motion OS stay in the menu
-  const [homeView, setHomeView] = useState<"core" | "omega" | "classic">("core");
+  const [homeView, setHomeView] = useState<"command" | "core" | "omega" | "classic">("command");
   useEffect(() => { try { const v = localStorage.getItem("jarvis-home-view"); if (v === "classic" || v === "omega") setHomeView(v); } catch { /* storage blocked */ } }, []);
   const core = homeView === "core";
   // the Core screen shares OMEGA's layout slots (.os-reply / .os-heard / .os-cmd) and its calm home
-  const omega = homeView === "omega" || core;
+  const command = homeView === "command";
+  const omega = homeView === "omega" || core || command;
   useEffect(() => {
     try { localStorage.setItem("jarvis-home-view", homeView); } catch { /* storage blocked */ }
     if (homeView !== "classic") { setIntro({ logo: true, online: true, done: true }); setLayout(null); }
@@ -1387,6 +1389,8 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
           )}
         </Suspense>
       )}
+      {command && <CommandStage state={orbState} userName={userName} onSay={(t) => void agent.send(t)}
+        getLevel={() => (voice.status === "recording" ? voice.level : voice.status === "speaking" ? voice.getOutputLevel() : 0)} />}
       {core && <CoreStage state={orbState} getLevel={() => (voice.status === "recording" ? voice.level : voice.status === "speaking" ? voice.getOutputLevel() : 0)} userName={userName} services={services}
         jobs={jobs.jobs as unknown as CoreJob[]} heard={voiceStarted && !voice.muted ? voice.transcript || youSaid : undefined} />}
       {homeView === "omega" && <OmegaStage phase={homePhase} userName={userName} micLevel={voice.status === "recording" ? voice.level : 0} voiceLevel={voice.status === "speaking" ? voice.getOutputLevel : undefined} />}
@@ -1541,7 +1545,7 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
                   <button key={href} onClick={() => { setMenuOpen(false); router.push(href); }} className="rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">{label}</button>
                 ))}
                 <button onClick={() => { setMenuOpen(false); openHumanoid(); }} className="rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">Humanoid</button>
-                <button onClick={() => { setMenuOpen(false); setHomeView(core ? "omega" : homeView === "omega" ? "classic" : "core"); }} className="col-span-2 rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">{core ? "OMEGA waveform view" : homeView === "omega" ? "Classic view" : "JARVIS Core view"}</button>
+                <button onClick={() => { setMenuOpen(false); setHomeView(command ? "core" : core ? "omega" : homeView === "omega" ? "classic" : "command"); }} className="col-span-2 rounded-xl px-3 py-2 text-left text-white/70 transition hover:bg-white/[0.06] hover:text-white">{command ? "JARVIS Core view" : core ? "OMEGA waveform view" : homeView === "omega" ? "Classic view" : "Command centre view"}</button>
                 {/* the agents' chat screens (the side nav is folded away on this screen) */}
                 <a href="/app" onClick={() => setMenuOpen(false)} className="col-span-2 rounded-xl px-3 py-2 text-left text-white/80 transition hover:bg-white/[0.06] hover:text-white">Phone app</a>
                 <button onClick={() => { setMenuOpen(false); launchUltron(); }} className="rounded-xl px-3 py-2 text-left text-white/80 transition hover:bg-white/[0.06] hover:text-white">ULTRON</button>
