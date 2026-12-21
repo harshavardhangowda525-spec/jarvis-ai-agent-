@@ -4,10 +4,12 @@ import { validTz } from "@/lib/activity/dates";
 import { CallError, callsConfigured, ownerFirstName, ownerPhone, placeCall } from "./sarvam-agent";
 
 /**
- * JARVIS rings you when something needs you: a website build finished (or
- * failed), an email came in that it won't answer on its own, a payment, a
- * payout waiting for your OK, anything else marked important. Everything since
- * the last alert call goes into ONE call.
+ * JARVIS rings you ONLY when something really needs you (you don't want calls for routine updates or your
+ * schedule — those stay on the dashboard / orb):
+ *  - a client asked about prices or a quote (WhatsApp or the Client Portal) — negotiations are yours;
+ *  - an urgent call, or a new client enquiry, that the receptionist answered while you were busy;
+ *  - anything marked critical (importance 5: a payment problem, a failed payout, …).
+ * Everything since the last alert call goes into ONE call.
  *
  * Guard rails: no calls in quiet hours (default 22–8 your time; things that
  * happen then are told in the first call after), at least 20 minutes between
@@ -44,21 +46,24 @@ export function alertPurpose(items: AlertItem[]): string {
 }
 
 const clip = (s: string | null | undefined, n: number) => { const x = String(s ?? "").replace(/\s+/g, " ").trim(); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
-const sender = (from: string) => clip(from.replace(/<[^>]*>/g, "").replace(/"/g, "").trim() || from, 40);
 
 /** Everything important since `since`. */
 export async function collectAlerts(userId: string, since: Date): Promise<AlertItem[]> {
   const db = getDb();
-  const [sites, projects, emails, events] = await Promise.all([
-    db.astonVersion.findMany({ where: { site: { userId }, createdAt: { gt: since } }, select: { id: true, n: true, status: true, site: { select: { name: true, kind: true } } }, orderBy: { createdAt: "asc" }, take: 10 }),
-    db.astonProject.findMany({ where: { userId, updatedAt: { gt: since }, state: { in: ["review", "deployed", "failed"] } }, select: { id: true, name: true, state: true, updatedAt: true }, take: 10 }),
-    db.autopilotItem.findMany({ where: { userId, channel: "email", status: "pending", createdAt: { gt: since } }, select: { id: true, counterpart: true, subject: true }, orderBy: { createdAt: "asc" }, take: 10 }),
-    db.activityEvent.findMany({ where: { userId, timestamp: { gt: since }, importance: { gte: 4 }, source: { notIn: ["calls", "chat", "user"] } }, select: { id: true, action: true }, orderBy: { timestamp: "asc" }, take: 10 }),
+  const [asks, calls, events] = await Promise.all([
+    import("@/lib/replies/service").then((m) => m.pricingAsks(userId, since)).catch(() => []),
+    db.agentCall.findMany({ where: { userId, kind: "inbound", createdAt: { gt: since } }, select: { id: true, toName: true, toNumber: true, variables: true }, orderBy: { createdAt: "asc" }, take: 10 }),
+    db.activityEvent.findMany({ where: { userId, timestamp: { gt: since }, importance: { gte: 5 }, source: { notIn: ["calls", "chat", "user"] } }, select: { id: true, action: true }, orderBy: { timestamp: "asc" }, take: 10 }),
   ]);
   const items: AlertItem[] = [];
-  for (const v of sites) items.push({ key: `site:${v.id}`, text: v.status === "ready" ? `the ${clip(v.site.name, 40)} ${v.site.kind === "app" ? "app" : "website"} build is done and ready for you to look at` : `the ${clip(v.site.name, 40)} build failed` });
-  for (const p of projects) items.push({ key: `proj:${p.id}:${p.state}:${p.updatedAt.getTime()}`, text: p.state === "deployed" ? `${clip(p.name, 40)} is built and live` : p.state === "review" ? `${clip(p.name, 40)} is built and waiting for your review` : `the ${clip(p.name, 40)} build failed` });
-  for (const e of emails) items.push({ key: `mail:${e.id}`, text: `${sender(e.counterpart)} emailed${e.subject ? ` about "${clip(e.subject, 60)}"` : ""} and it needs your answer` });
+  for (const a of asks) items.push({ key: `price:${a.id}`, text: `${clip(a.who, 40)} asked about pricing on ${a.where.split(" · ")[0]}: "${clip(a.text, 90)}"` });
+  for (const c of calls) {
+    const v = (c.variables ?? {}) as { fields?: Record<string, string>; priority?: string };
+    const f = v.fields ?? {};
+    const newClient = /new_enquiry|new enquiry/i.test(f.TYPE ?? "");
+    if (v.priority !== "URGENT" && !newClient) continue;
+    items.push({ key: `call:${c.id}`, text: `${v.priority === "URGENT" ? "an urgent call" : "a new client enquiry"} from ${clip(c.toName ?? c.toNumber, 40)}${f.NEEDS ? ` about ${clip(f.NEEDS, 70)}` : ""}${f.CALLBACK_TIME ? `, call back ${clip(f.CALLBACK_TIME, 30)}` : ""}` });
+  }
   for (const a of events) items.push({ key: `act:${a.id}`, text: clip(a.action, 120) });
   return items;
 }

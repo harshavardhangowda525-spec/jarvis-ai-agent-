@@ -19,6 +19,8 @@ export async function POST(req: Request) {
   try {
     const user = await callerUser(req);
     const b = Body.parse(await req.json());
+    // you don't want a phone call just for your schedule — reminders stay on the laptop (SCHEDULE_CALLS=on to bring calls back)
+    if (!/^(on|1|true|yes)$/i.test(process.env.SCHEDULE_CALLS ?? "")) return ok({ called: false, why: "schedule reminders don't phone you" });
     if (quietNow("Asia/Kolkata")) return ok({ called: false, why: "quiet hours" });
     if (!callsConfigured().ok || !ownerPhone()) return ok({ called: false, why: "calls aren't set up (Sarvam + JARVIS_OWNER_PHONE)" });
     const db = getDb();

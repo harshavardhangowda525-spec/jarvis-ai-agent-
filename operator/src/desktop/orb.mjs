@@ -272,7 +272,7 @@ export class CornerOrb {
     const due = r.ok && j?.ok ? j.data?.due ?? [] : [];
     // away from the laptop (no keyboard / mouse for ORB_AWAY_MIN minutes, default 5): JARVIS phones you instead
     const awayMin = Number(this.env.ORB_AWAY_MIN) || 5;
-    const idle = due.length && this.env.ORB_AWAY_CALLS !== "off" ? await (this.idleImpl ?? idleSeconds)().catch(() => 0) : 0;
+    const idle = due.length && this.env.ORB_AWAY_CALLS === "on" ? await (this.idleImpl ?? idleSeconds)().catch(() => 0) : 0;
     if (idle >= awayMin * 60) {
       const d = due[0];
       log.info(`[orb] schedule: ${d.title} — you've been away ${Math.round(idle / 60)} min, calling your phone`);

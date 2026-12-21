@@ -255,6 +255,14 @@ export function chatHistory(read: { me: boolean; text: string }[] | undefined, m
   return lines.slice(-14).map((l) => l.replace(/\s+/g, " ").slice(0, 400)).join("\n");
 }
 
+/** Clients asking about prices / a quote since `since` (WhatsApp or the portal) — worth a phone call. */
+export const PRICE_ASK = /\b(price|pricing|prices|cost|costs|quote|quotation|estimate|how much|rate|rates|charges?|budget|package|fees?|rs\.?|inr)\b|₹/i;
+export async function pricingAsks(userId: string, since: Date) {
+  const d = await load(userId);
+  return d.drafts.filter((x) => Date.parse(x.at) > since.getTime() && !x.id.endsWith(":busy") && PRICE_ASK.test(x.incoming))
+    .slice(-5).map((x) => ({ id: x.id, who: x.who, where: x.where, text: x.incoming.slice(0, 120) }));
+}
+
 /** Replies waiting for your yes (newest first), for the dashboard's WhatsApp desk. */
 export async function pendingDrafts(userId: string, take = 3) {
   const d = await load(userId);
