@@ -72,6 +72,10 @@ describe("Pulse rules", () => {
     }
     expect(draftProblems(chooseDraft(null, item("a") as PulseItem, DEFAULT_RULES).text)).toEqual([]);
   });
+  it("'man' / 'mam' is not a name, and nobody is told they already have a website", () => {
+    const t = chooseDraft(null, item("a", { note: "", client: { name: "HSR PHYSIOTHERAPY CENTRE (Dr. M)", contact: "mam ", status: "contacted" } }) as PulseItem, DEFAULT_RULES).text;
+    expect(t).toContain("Hi HSR Physiotherapy Centre team"); expect(t).not.toMatch(/your website|mam/);
+  });
   it("sorts replies and matches the chat to the client", () => {
     expect(classifyReply("How much will it cost?").kind).toBe("handover");
     expect(classifyReply("Please call me").kind).toBe("handover");

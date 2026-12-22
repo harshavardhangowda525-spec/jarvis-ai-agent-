@@ -65,6 +65,7 @@ async function optedOut(userId: string, it: { clientId: string; to: string }) {
 
 // ---- drafting -----------------------------------------------------------------------------------------------
 async function draftFor(userId: string, it: PulseItem, rules: PulseRules): Promise<string> {
+  if (!it.note?.trim()) return chooseDraft(null, it, rules).text; // no note → the simple check-in, no AI needed
   let ai: string | null = null;
   try {
     const configs = agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null)).configs;
