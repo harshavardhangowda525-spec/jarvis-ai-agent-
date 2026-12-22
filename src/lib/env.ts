@@ -56,9 +56,10 @@ export const env = {
 
   // Provider selection: "gemini" | "groq" | "openai" | "anthropic".
   // If unset, it is inferred from whichever key is present.
-  aiCreditsApiKey: read("AI_CREDITS_API_KEY"),
-  aiCreditsBaseUrl: read("AI_CREDITS_BASE_URL") || "https://api.aicredits.in/v1",
-  aiCreditsModel: read("AI_CREDITS_MODEL") || "openai/gpt-4o-mini",
+  // AI Credits (paid, only when chosen; capped by JARVIS_MONTHLY_BUDGET_INR). AICREDITS_* names work too.
+  aiCreditsApiKey: read("AI_CREDITS_API_KEY") || read("AICREDITS_API_KEY"),
+  aiCreditsBaseUrl: read("AI_CREDITS_BASE_URL") || read("AICREDITS_BASE_URL") || "https://api.aicredits.in/v1",
+  aiCreditsModel: read("AI_CREDITS_MODEL") || read("AICREDITS_MODEL") || "openai/gpt-4o-mini",
   aiProvider: read("AI_PROVIDER").toLowerCase(),
   geminiApiKey: read("GEMINI_API_KEY"),
   geminiModel: read("GEMINI_MODEL"),
@@ -386,7 +387,7 @@ const AI_FALLBACK_ORDER = ["groq", "gemini", "cerebras", "openrouter", "openai",
 
 /** Human labels for the provider picker. */
 export const AI_PROVIDER_LABELS: Record<string, string> = {
-  aicredits: "AI Credits",
+  aicredits: "AI Credits (paid — monthly cap)",
   groq: "Groq (fast, free)",
   gemini: "Google Gemini (free)",
   cerebras: "Cerebras (very fast, free)",

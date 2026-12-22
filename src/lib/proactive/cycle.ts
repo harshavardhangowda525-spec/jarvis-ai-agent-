@@ -3,6 +3,7 @@ import type { Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db";
 import { recordActivity } from "@/lib/activity/record";
 import { getLiveBrain } from "@/lib/ai/brain";
+import { pulseCycle } from "@/lib/pulse/service";
 import { agentConfigs } from "@/lib/ai/agent";
 import { extractJson } from "@/lib/aston/build";
 import { getGoogleAccessToken } from "@/lib/integrations/google";
@@ -23,7 +24,7 @@ import { type BriefingParts, type MessageRow, briefingText, crmSignals, crmSpoke
  */
 const db = () => getDb();
 const MIN = 60_000;
-const EVERY: Record<string, number> = { crm: 15 * MIN, comms: 5 * MIN, meetings: 10 * MIN, projects: 10 * MIN, deadlines: 60 * MIN, market: 4 * 60 * MIN, budget: 30 * MIN, retention: 24 * 60 * MIN };
+const EVERY: Record<string, number> = { crm: 15 * MIN, comms: 5 * MIN, meetings: 10 * MIN, projects: 10 * MIN, deadlines: 60 * MIN, market: 4 * 60 * MIN, budget: 30 * MIN, retention: 24 * 60 * MIN, pulse: 15 * MIN };
 const configsFor = async (userId: string) => agentConfigs("jarvis", await getLiveBrain(userId).catch(() => null)).configs;
 const due = (last: string | undefined, every: number, now: Date) => !last || now.getTime() - Date.parse(last) >= every - 30_000;
 
@@ -47,6 +48,8 @@ export async function runCycle(userId: string, tz: string, now = new Date()): Pr
   await step("market", "market", () => checkMarket(userId, now));
   await step("budget", "memory", () => checkBudget(userId, tz, now));
   await step("retention", "memory", () => retention(userId, now));
+  // Pulse CRM: the follow-ups you assigned to JARVIS (WhatsApp / email only — never calls)
+  await step("pulse", "comms", async () => { const r = await pulseCycle(userId, now); if (!r.ok && r.error) throw new Error(r.error); });
   // the two briefings, once a day each, at your times
   const day = localDay(tz, now), mins = localMinutes(tz, now);
   for (const [name, at, when] of [["briefing_morning", s.morningBriefing, "morning"], ["briefing_evening", s.eveningReport, "evening"]] as const) {

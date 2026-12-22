@@ -18,7 +18,7 @@ export async function GET() {
     const user = await requireUser();
     const db = getDb();
     const [calls, drafts, pipeline, activity, finder, market, upcoming] = await Promise.all([
-      db.agentCall.findMany({ where: { userId: user.id, kind: "inbound", createdAt: { gte: new Date(Date.now() - 3 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 4 }).catch(() => []),
+      db.agentCall.findMany({ where: { userId: user.id, kind: "inbound", createdAt: { gte: new Date(Date.now() - 3 * 86_400_000) } }, orderBy: { createdAt: "desc" }, take: 4, select: { id: true, toName: true, toNumber: true, purpose: true, variables: true, createdAt: true } }).catch(() => []),
       import("@/lib/replies/service").then((m) => m.pendingDrafts(user.id)).catch(() => []),
       db.prospect.groupBy({ by: ["status"], where: { userId: user.id }, _count: { _all: true } }).catch(() => []),
       db.activityEvent.findMany({ where: { userId: user.id }, orderBy: { timestamp: "desc" }, take: 10, select: { id: true, action: true, status: true, timestamp: true } }).catch(() => []),

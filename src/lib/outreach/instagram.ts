@@ -1,5 +1,5 @@
 import "server-only";
-import { getDb } from "@/lib/db";
+import { readMeta, writeMeta } from "@/lib/db-saver";
 import { finish, nextInstagramDm } from "./service";
 
 /**
@@ -11,11 +11,10 @@ interface IgState { loggedIn: boolean; needsLogin: boolean; seen: string | null;
 const read = (m: unknown): IgState => ({ loggedIn: false, needsLogin: false, seen: null, wantOpen: false, ...((m && typeof m === "object" ? m : {}) as Partial<IgState>) });
 
 async function load(userId: string) {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
-  return read(row?.metadata);
+  return read(await readMeta(userId, PROVIDER));
 }
 async function save(userId: string, s: IgState) {
-  await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, update: { metadata: s as unknown as object, status: s.loggedIn ? "connected" : "disconnected" }, create: { userId, provider: PROVIDER, metadata: s as unknown as object, status: s.loggedIn ? "connected" : "disconnected" } });
+  await writeMeta(userId, PROVIDER, s, s.loggedIn ? "connected" : "disconnected");
 }
 const online = (s: IgState) => !!s.seen && Date.now() - Date.parse(s.seen) < 3 * 60_000;
 

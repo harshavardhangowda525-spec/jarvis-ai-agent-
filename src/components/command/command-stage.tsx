@@ -36,7 +36,7 @@ export function CommandStage({ state, getLevel, userName, onSay }: { state: OrbS
     let dead = false;
     const pull = () => fetch("/api/command", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (!dead && j?.ok) setD(j.data); }).catch(() => {});
     pull();
-    const a = setInterval(pull, 45_000), b = setInterval(() => setNow(new Date()), 30_000);
+    const a = setInterval(() => { if (!document.hidden) void pull(); }, 45_000), b = setInterval(() => setNow(new Date()), 30_000);
     return () => { dead = true; clearInterval(a); clearInterval(b); };
   }, []);
   const answer = async (id: string, action: "send" | "skip") => {

@@ -67,7 +67,7 @@ export function MarketScreen({ symbol, name, k, initial, error: firstError }: { 
       } catch { /* keep what's on screen */ }
     };
     if (!initial) void load();
-    const iv = setInterval(load, 30_000); // signal, levels and reasons (the candles refresh on their own)
+    const iv = setInterval(() => { if (!document.hidden) void load(); }, 30_000); // signal, levels and reasons (the candles refresh on their own)
     return () => clearInterval(iv);
   }, [symbol, k]); // eslint-disable-line react-hooks/exhaustive-deps
 

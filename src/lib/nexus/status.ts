@@ -1,5 +1,6 @@
 import "server-only";
 import { getDb } from "@/lib/db";
+import { jobRows } from "@/lib/db-saver";
 import { capabilities, env } from "@/lib/env";
 import { agentConfigs } from "@/lib/ai/agent";
 import { getLiveBrain } from "@/lib/ai/brain";
@@ -86,7 +87,7 @@ async function ownRuns(userId: string, now: Date) {
 
 export async function agentStatuses(userId: string, now = new Date()) {
   const brain = await getLiveBrain(userId).catch(() => null);
-  const jobs = await db().agentJob.findMany({ where: { userId, OR: [{ status: { in: ["planning", "assigned", "running", "waiting_approval"] } }, { updatedAt: { gte: new Date(now.getTime() - 24 * 3600_000) } }] }, orderBy: { updatedAt: "desc" }, take: 200 });
+  const jobs = await jobRows({ where: { userId, OR: [{ status: { in: ["planning", "assigned", "running", "waiting_approval"] } }, { updatedAt: { gte: new Date(now.getTime() - 24 * 3600_000) } }] }, orderBy: { updatedAt: "desc" }, take: 200 });
   const runs = await ownRuns(userId, now);
   const out = [];
   for (const a of NEXUS_AGENTS) {

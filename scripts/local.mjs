@@ -576,7 +576,7 @@ if (await waitFor(`${local}/login`, 120)) {
   const geminiKey = [edithEnv.GEMINI_API_KEY, appEnv.GEMINI_API_KEY].find((v) => v && !isPlaceholder(v));
   if (aiKeys.borrowed.length) say(`    Using ${aiKeys.borrowed.join(", ")} from edith/.env for JARVIS, EV and DARWIN (it isn't in .env.local).`);
   if (credits) {
-    if (isPlaceholder(process.env.AI_CREDITS_API_KEY || appEnv.AI_CREDITS_API_KEY)) say("    ! Set AI_CREDITS_API_KEY to use AI Credits.");
+    if ([process.env.AI_CREDITS_API_KEY, appEnv.AI_CREDITS_API_KEY, process.env.AICREDITS_API_KEY, appEnv.AICREDITS_API_KEY].every((k) => isPlaceholder(k))) say("    ! Set AI_CREDITS_API_KEY to use AI Credits.");
   } else if (!Object.keys(aiKeys.values).some((k) => k.endsWith("_API_KEY"))) say("    ! No AI key found (GROQ_API_KEY / GEMINI_API_KEY) in .env.local or edith/.env — JARVIS, EV and DARWIN can't answer until you add one.\n      Free keys: console.groq.com/keys and aistudio.google.com/apikey — put them in .env.local, then run this again.");
   else if (!groqKey && !geminiKey) say("    ! GROQ_API_KEY and GEMINI_API_KEY are both empty — JARVIS, EV and DARWIN are set to use those two.");
   else if (!groqKey) say("    ! GROQ_API_KEY is empty — JARVIS, EV and DARWIN will use Gemini only.");

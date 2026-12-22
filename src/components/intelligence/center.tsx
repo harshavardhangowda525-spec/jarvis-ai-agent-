@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CountUp } from "@/components/instagram/motion";
 import { IG_CSS } from "@/components/instagram/styles";
+import { PulsePanel } from "./pulse-panel";
 
 /**
  * INTELLIGENCE CENTRE — what proactive JARVIS watched, prepared and is waiting on you for, plus every limit on it.
@@ -83,6 +84,7 @@ export function IntelligenceCenter() {
       {err && <div className="ig-err">Couldn&apos;t load: {err} <button className="ig-link" onClick={() => void load()}>Try again</button></div>}
       {!d && !err && <div className="ig-skel" aria-busy="true"><i /><i /></div>}
 
+      <PulsePanel flash={flash} />
       {d && s && <>
         <div className="ig-two">
           <section className="ig-panel ig-in" style={{ ["--i" as string]: 1 }}>

@@ -21,7 +21,7 @@ export function PaymentsPage() {
   const [toast, setToast] = useState<{ m: string; bad?: boolean } | null>(null);
   const [showNew, setShowNew] = useState(false);
   const load = useCallback(async () => { const r = await api<Pay>("/api/payments"); if (r.ok) setD(r.data); else setToast({ m: r.error, bad: true }); }, []);
-  useEffect(() => { void load(); const t = setInterval(load, 45_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 45_000); return () => clearInterval(t); }, [load]);
   const s = d?.summary;
   const growth = s && s.prev30 ? Math.round(((s.last30 - s.prev30) / s.prev30) * 100) : null;
   const latest = d?.live?.[0];

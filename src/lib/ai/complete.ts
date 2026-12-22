@@ -1,6 +1,7 @@
 import "server-only";
 import type { AiConfig } from "@/lib/env";
 import { creditsError, getAnthropicClient, getOpenAiClient } from "./client";
+import { PAID, PAID_STOPPED, paidAllowed, recordPaid } from "./paid-budget";
 
 /**
  * One plain (non-streamed) completion, trying each provider in order until one
@@ -10,7 +11,7 @@ export async function completeWithFallback(
   configs: AiConfig[],
   system: string,
   user: string,
-  opts: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; json?: boolean } = {},
+  opts: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; json?: boolean; metered?: boolean } = {},
 ): Promise<string> {
   return (await completeDetailed(configs, system, user, opts)).text;
 }
@@ -22,10 +23,11 @@ export async function completeDetailed(
   configs: AiConfig[],
   system: string,
   user: string,
-  opts: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; json?: boolean } = {},
+  opts: { maxTokens?: number; timeoutMs?: number; signal?: AbortSignal; json?: boolean; metered?: boolean } = {},
 ): Promise<Completion> {
   let lastErr: unknown = new Error("No AI provider is configured.");
   for (const cfg of configs) {
+    if (cfg.provider === PAID && !(await paidAllowed())) { lastErr = new Error(PAID_STOPPED); continue; }
     const timeout = cfg.provider === "aicredits" ? opts.timeoutMs ?? cfg.timeoutMs ?? 45_000 : cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
     try {
       if (cfg.kind === "anthropic") {
@@ -41,6 +43,8 @@ export async function completeDetailed(
           messages: [{ role: "system", content: system }, { role: "user", content: user }] },
         { timeout, maxRetries: 0, signal: opts.signal },
       );
+      // the AI meter records its own calls; every other paid one is counted here
+      if (cfg.provider === PAID && !opts.metered) void recordPaid(null, "background", r.usage?.prompt_tokens ?? Math.ceil((system.length + user.length) / 4), r.usage?.completion_tokens ?? Math.ceil((r.choices[0]?.message?.content ?? "").length / 4));
       return { text: r.choices[0]?.message?.content ?? "", provider: cfg.provider, model: cfg.model, inTok: r.usage?.prompt_tokens ?? null, outTok: r.usage?.completion_tokens ?? null };
     } catch (err) {
       if (cfg.provider === "aicredits") throw creditsError(err, opts.signal);
@@ -65,6 +69,7 @@ export async function streamWithFallback(
 ): Promise<{ text: string; provider: string }> {
   let lastErr: unknown = new Error("No AI provider is configured.");
   for (const cfg of configs) {
+    if (cfg.provider === PAID && !(await paidAllowed())) { lastErr = new Error(PAID_STOPPED); continue; }
     const timeout = cfg.provider === "aicredits" ? opts.timeoutMs ?? cfg.timeoutMs ?? 45_000 : cfg.timeoutMs ?? opts.timeoutMs ?? 45_000;
     const deadline = cfg.provider === "aicredits" ? AbortSignal.timeout(timeout) : undefined;
     const signal = deadline && opts.signal ? AbortSignal.any([deadline, opts.signal]) : deadline ?? opts.signal;
@@ -94,6 +99,7 @@ export async function streamWithFallback(
       }
       signal?.throwIfAborted();
       if (!text.trim()) throw new Error(`${cfg.provider} returned an empty answer.`);
+      if (cfg.provider === PAID) void recordPaid(null, "background", Math.ceil((system.length + user.length) / 4), Math.ceil(text.length / 4));
       return { text, provider: cfg.provider };
     } catch (err) {
       if (cfg.provider === "aicredits") throw creditsError(deadline?.aborted ? deadline.reason : err, opts.signal);

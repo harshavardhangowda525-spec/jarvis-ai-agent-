@@ -1,5 +1,5 @@
 import "server-only";
-import { getDb } from "@/lib/db";
+import { readMeta, writeMeta } from "@/lib/db-saver";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
@@ -9,6 +9,7 @@ import { CLIENT_PRICES } from "@/lib/company/knowledge";
 import { autoOk, draftKey, realIncoming, FRESH_MS, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
 import { buildBrief } from "./company";
 import { portalPriceList } from "@/lib/portal/proposals";
+import { holdsChat, pulseHeld } from "@/lib/pulse/guard";
 
 /**
  * JARVIS's reply desk: new WhatsApp messages (read from WhatsApp Web on the laptop) and new client messages /
@@ -18,14 +19,12 @@ import { portalPriceList } from "@/lib/portal/proposals";
 const PROVIDER = "reply_desk";
 
 async function load(userId: string): Promise<Desk> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
-  const m = (row?.metadata as Partial<Desk> | null) ?? {};
+  const m = ((await readMeta(userId, PROVIDER)) as Partial<Desk> | null) ?? {};
   return { ...m, drafts: m.drafts ?? [], seen: m.seen ?? [], portalSince: m.portalSince ?? new Date(Date.now() - 30 * 60_000).toISOString() };
 }
 async function save(userId: string, d: Desk) {
   const busyNoted = Object.fromEntries(Object.entries(d.busyNoted ?? {}).filter(([, t]) => Date.now() - t < 6 * 3600_000));
-  const metadata = JSON.parse(JSON.stringify({ ...d, drafts: d.drafts.slice(-300), seen: d.seen.slice(-400), busyNoted })) as never;
-  await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
+  await writeMeta(userId, PROVIDER, { ...d, drafts: d.drafts.slice(-300), seen: d.seen.slice(-400), busyNoted });
 }
 
 const SYSTEM = (brief: string) => `You handle incoming messages for the owner of Infinity Web & Apps and write replies AS the owner.
@@ -48,8 +47,7 @@ When the conversation so far is given, your reply is the NEXT message in that sa
 - Only ask who they are / what it's about when there are no earlier messages AND their message doesn't say.`;
 
 async function rules(userId: string): Promise<string[]> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: "reply_rules" } }, select: { metadata: true } });
-  return ((row?.metadata as { rules?: string[] } | null)?.rules ?? []).slice(0, 50);
+  return (((await readMeta(userId, "reply_rules")) as { rules?: string[] } | null)?.rules ?? []).slice(0, 50);
 }
 
 async function plan(userId: string, brief: string, who: string, where: string, text: string, portal: boolean, history = ""): Promise<Plan> {
@@ -97,6 +95,11 @@ async function refreshOnce(userId: string) {
     // one key per message (its arrival time included): a repeated "hello" on another day is answered again
     const key = draftKey("whatsapp", m.chat, `${m.text}|${m.at.slice(0, 16)}`);
     if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text, history: m.history });
+  }
+  // clients JARVIS wrote to for Pulse are answered by the Pulse rules only (never twice, never with prices)
+  if (fresh.length) {
+    const held = await pulseHeld(userId);
+    for (let i = fresh.length - 1; i >= 0; i--) if (holdsChat(held, fresh[i].target)) { d.seen.push(fresh[i].key); fresh.splice(i, 1); changed = true; }
   }
   // the portal is checked every 8 s
   const g = globalThis as unknown as { __deskPortalAt?: number };
@@ -217,7 +220,7 @@ export async function answerDraft(userId: string, id: string, action: "send" | "
   return { ok: true, note: `Replied to ${r.client} in the portal${r.notified ? " (they're notified)" : ""}.` };
 }
 
-/** The orb tells JARVIS whether you're at the laptop (written only when it changes, or every minute). */
+/** The orb tells JARVIS whether you're at the laptop (written only when it changes, or every 10 minutes). */
 // what was last written, so an unchanged "here / away" costs no database read (the orb reports it every check)
 const presenceSeen = new Map<string, { away: boolean; at: number }>();
 export async function setPresence(userId: string, idleSec: number) {
@@ -227,7 +230,7 @@ export async function setPresence(userId: string, idleSec: number) {
   presenceSeen.set(userId, { away, at: Date.now() });
   const d = await load(userId);
   const awaySince = away ? (d.awaySince ?? new Date(Date.now() - idleSec * 1000).toISOString()) : null;
-  const stale = !d.presenceAt || Date.now() - Date.parse(d.presenceAt) > 60_000;
+  const stale = !d.presenceAt || Date.now() - Date.parse(d.presenceAt) > 10 * 60_000;
   if (awaySince === (d.awaySince ?? null) && !stale) return;
   d.awaySince = awaySince; d.presenceAt = new Date().toISOString();
   await save(userId, d);

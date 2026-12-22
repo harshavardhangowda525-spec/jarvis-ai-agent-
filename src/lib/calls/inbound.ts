@@ -76,7 +76,8 @@ async function inboundReport(userId: string, p: InboundPayload, fields: Record<s
 
 /** Answered calls the orb hasn't shown yet (newest last), as pop-up cards. */
 export async function unseenInbound(userId: string) {
-  const rows = await db().agentCall.findMany({ where: { userId, kind: "inbound", createdAt: { gt: new Date(Date.now() - 3 * 86_400_000) } }, orderBy: { createdAt: "asc" }, take: 20 });
+  // asked every 15 s: only calls not shown yet, and never their transcripts
+  const rows = await db().agentCall.findMany({ where: { userId, kind: "inbound", createdAt: { gt: new Date(Date.now() - 3 * 86_400_000) }, variables: { path: ["shown"], equals: false } }, orderBy: { createdAt: "asc" }, take: 3, select: { id: true, toName: true, toNumber: true, variables: true } });
   return rows.filter((r) => (r.variables as { shown?: boolean } | null)?.shown === false).slice(0, 3).map((r) => {
     const vars = (r.variables ?? {}) as { fields?: Record<string, string>; report?: string | null; priority?: string };
     const f = vars.fields ?? {};

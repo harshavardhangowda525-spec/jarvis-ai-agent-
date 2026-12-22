@@ -70,7 +70,7 @@ export function NexusApp() {
     if (tlFilter.q) q.set("q", tlFilter.q);
     try { const r = await fetch(`/api/nexus/timeline?${q}`, { cache: "no-store" }); const j = await r.json(); if (j.ok) { setTimeline(j.data.jobs); for (const x of j.data.jobs as JobView[]) jobAgents.current.set(x.id, x.agent); } } catch { /* keep the last one */ }
   }, [tlFilter]);
-  useEffect(() => { void load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 30_000); return () => clearInterval(t); }, [load]);
   useEffect(() => { void loadTimeline(); }, [loadTimeline]);
 
   // real task signals → pathways

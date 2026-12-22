@@ -139,7 +139,7 @@ export function useAgentsMini() {
       if (!stop && j?.ok) setAgents(j.data.agents.map((a: Mini) => ({ id: a.id, name: a.name, color: a.color, state: a.state, reason: a.reason, chat: a.chat })));
     }).catch(() => {});
     load();
-    const t = setInterval(load, 20_000);
+    const t = setInterval(() => { if (!document.hidden) void load(); }, 20_000);
     return () => { stop = true; clearInterval(t); };
   }, []);
   return agents;

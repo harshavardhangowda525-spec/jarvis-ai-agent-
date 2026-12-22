@@ -1,6 +1,7 @@
 import "server-only";
 import type { AgentJob, Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db";
+import { jobRows } from "@/lib/db-saver";
 import { runAgent, type AgentEvent, type AgentInput } from "@/lib/ai/agent";
 import { astonRunner, type AstonPayload } from "@/lib/aston/build";
 import { studioRunner, type StudioPayload } from "@/lib/aston/studio/build";
@@ -257,13 +258,13 @@ export async function listJobs(userId: string, o: { status?: "active" | "finishe
   const where: Prisma.AgentJobWhereInput = { userId };
   if (o.status === "active") where.status = { in: [...ACTIVE, "waiting_approval"] };
   if (o.status === "finished") where.status = { in: FINISHED };
-  const rows = await db().agentJob.findMany({ where, orderBy: { createdAt: "desc" }, take: Math.min(o.take ?? 50, 200) });
+  const rows = await jobRows({ where, orderBy: { createdAt: "desc" }, take: Math.min(o.take ?? 50, 200) });
   return rows.map(jobView);
 }
 
 /** Finished jobs you haven't been told about yet (JARVIS announces them once). */
 export async function unannounced(userId: string) {
-  const rows = await db().agentJob.findMany({ where: { userId, announcedAt: null, status: { in: [...FINISHED, "waiting_approval"] } }, orderBy: { updatedAt: "asc" }, take: 10 });
+  const rows = await jobRows({ where: { userId, announcedAt: null, status: { in: [...FINISHED, "waiting_approval"] } }, orderBy: { updatedAt: "asc" }, take: 10 });
   return rows.map(jobView);
 }
 export async function markAnnounced(userId: string, ids: string[]) {

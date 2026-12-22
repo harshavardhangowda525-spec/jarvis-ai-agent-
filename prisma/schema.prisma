@@ -90,6 +90,8 @@ model User {
   outreach            OutreachMessage[]
 
   @@index([email])
+  pulseConfig    PulseConfig?
+  pulseLogs      PulseLog[]
 }
 
 model Profile {
@@ -2355,4 +2357,61 @@ model AiUsage {
 
   @@unique([userId, day, feature, provider])
   @@index([userId, day])
+}
+
+/// Pulse CRM: the one-time OK and the on/off switch for follow-ups the founder assigns to JARVIS in Pulse
+model PulseConfig {
+  id         String    @id @default(cuid())
+  userId     String    @unique
+  /// set only by the founder (dashboard or a confirmed yes) — no real message goes out before it
+  approvedAt DateTime?
+  approvedBy String?
+  paused     Boolean   @default(false)
+  lastRunAt  DateTime?
+  lastError  String?
+  updatedAt  DateTime  @updatedAt
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// Pulse CRM: JARVIS's permanent log — one row per Pulse follow-up, so no item is ever messaged twice
+model PulseLog {
+  id             String    @id @default(cuid())
+  userId         String
+  followupId     String
+  clientId       String
+  clientName     String
+  contact        String?
+  /// WhatsApp | Email
+  channel        String
+  to             String
+  note           String?   @db.Text
+  due            DateTime?
+  /// the exact message (shown for approval, sent verbatim)
+  text           String    @db.Text
+  /// draft | sending | queued | sent | failed | uncertain | declined | dropped
+  status         String    @default("draft")
+  waJobId        String?
+  emailThreadId  String?
+  emailMsgId     String?
+  sentAt         DateTime?
+  outcome        String?
+  handover       String?
+  /// results not yet accepted by Pulse (retried every run)
+  pendingReports Json      @default("[]")
+  reportedAt     DateTime?
+  skipped        String?
+  lastReply      String?   @db.Text
+  lastReplyAt    DateTime?
+  replyKind      String?
+  /// the one reply JARVIS may send after a client answers
+  ackSent        Boolean   @default(false)
+  /// the client asked not to be contacted again
+  optOut         Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, followupId])
+  @@index([userId, status])
+  @@index([userId, clientId])
 }

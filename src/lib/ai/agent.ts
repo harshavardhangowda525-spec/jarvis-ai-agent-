@@ -18,6 +18,7 @@ import { pickTools, pickToolsLean, stripSchema } from "./tool-pick";
 import type { ToolContext, ToolDefinition } from "@/lib/tools/types";
 import { ToolError } from "@/lib/tools/types";
 import { getDb } from "@/lib/db";
+import { PAID, PAID_STOPPED, paidAllowed, recordPaid, maxOutputTokens } from "./paid-budget";
 import { buildEvSystemPrompt } from "@/lib/ev/prompt";
 import { memorySummary } from "@/lib/ev/memory";
 import { resolveIgCreds } from "@/lib/ev/instagram";
@@ -275,7 +276,13 @@ export async function* runAgent(
     yield { type: "error", message: brainPick.missing ?? "No AI provider is configured." };
     return;
   }
-  const configs = brainPick.configs;
+  let configs = brainPick.configs;
+  // the paid brain (AI Credits) stops for the month at JARVIS_MONTHLY_BUDGET_INR: the other brains answer until the 1st
+  if (configs[0].provider === PAID && !(await paidAllowed())) {
+    console.warn("[agent] AI Credits monthly budget reached — using the other brains");
+    try { configs = getAiConfigs("groq", brain); } catch { configs = []; }
+    if (!configs.length) { yield { type: "error", message: PAID_STOPPED }; return; }
+  }
   const tools = availableTools(isEv ? "ev" : isDarwin ? "darwin" : isMike ? "mike" : isRobin ? "robin" : isAston ? "aston" : isFriday ? "friday" : undefined);
   const activityQueue: string[] = [];
   const ctx: ToolContext = {
@@ -310,6 +317,7 @@ export async function* runAgent(
   for (let i = 0; i < chain.length; i++) {
     const cfg = chain[i];
     const shrink = shrinkNext; shrinkNext = false;
+    const paid = cfg.provider === PAID;
     // The local (Ollama) brain re-reads everything it's sent on a CPU, so give it
     // a short recent history and a tighter reply budget. Cloud gets a longer
     // (but still bounded) window: less to read = a faster first word and fewer
@@ -324,7 +332,7 @@ export async function* runAgent(
       tight, ctx, activityQueue, model: cfg.model, provider: cfg.provider,
       // Spoken answers are short; a CPU writes only a few tokens a second.
       // Groq free counts the reserved answer space against its 8,000 tokens a minute too
-      maxTokens: local ? 512 : tight ? 900 : 2048,
+      maxTokens: paid ? maxOutputTokens() : local ? 512 : tight ? 900 : 2048,
       // Headers arrive at once from the gateway, so the limit JARVIS enforces is
       // "time until the FIRST WORD" — then it falls back to the cloud.
       // …and the PC bridges (Claude / Google / Codex): if the bridge is stuck or out of usage, Groq answers
@@ -350,19 +358,30 @@ export async function* runAgent(
       cfg.kind === "anthropic"
         ? anthropicLoop(getAnthropicClient(cfg), turnInput, s)
         : openaiLoop(getOpenAiClient(cfg), turnInput, s);
+    let outChars = 0, rounds = 1; // every tool result sends the whole conversation again
+    const toolChars = () => s.tools.reduce((a, t) => a + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0);
+    const bill = () => {
+      if (!paid) return;
+      const inChars = s.system.length + toolChars() + turnInput.history.reduce((a, m) => a + String(m.content ?? "").length, 0) + String(input.message ?? "").length;
+      void recordPaid(input.userId, "chat", Math.ceil(inChars / 4) * rounds, Math.ceil(outChars / 4) + 20);
+    };
     try {
       for await (const ev of gen) {
         if (ev.type === "text" || ev.type === "tool" || ev.type === "navigate" || ev.type === "open" || ev.type === "open_app") {
           committed = true;
           firstWordAt ??= Date.now();
         }
-        if (ev.type === "done") { yield timing(cfg); yield ev; return; }
+        if (ev.type === "tool") rounds++;
+        if (paid && ev.type === "text") outChars += ev.delta.length;
+        if (ev.type === "done") { bill(); yield timing(cfg); yield ev; return; }
         yield ev;
       }
+      bill();
       yield timing(cfg);
       return;
     } catch (err) {
       if (cfg.provider === "aicredits") {
+        if (committed) bill();
         const park = parkFor(err, cfg.provider);
         if (park) parkedUntil.set(parkKey(cfg), Date.now() + park);
         yield { type: "error", message: creditsError(err, input.signal).message };
@@ -392,7 +411,7 @@ export async function* runAgent(
 
 const AGENT_NAMES = { jarvis: "JARVIS", ev: "EV", darwin: "DARWIN", mike: "MIKE", robin: "RUBIN", aston: "ASTON", friday: "FRIDAY" } as const;
 
-const PROVIDER_NAMES: Record<string, string> = { groq: "Groq", gemini: "Gemini", ollama: "your PC brain (Ollama)", cerebras: "Cerebras", openrouter: "OpenRouter", openai: "OpenAI", anthropic: "Claude (API)", claude: "Claude on your PC", antigravity: "Google on your PC (Antigravity plan)", codex: "Codex on your PC (ChatGPT plan)" };
+const PROVIDER_NAMES: Record<string, string> = { aicredits: "AI Credits", groq: "Groq", gemini: "Gemini", ollama: "your PC brain (Ollama)", cerebras: "Cerebras", openrouter: "OpenRouter", openai: "OpenAI", anthropic: "Claude (API)", claude: "Claude on your PC", antigravity: "Google on your PC (Antigravity plan)", codex: "Codex on your PC (ChatGPT plan)" };
 const KEY_HINT: Record<string, string> = { groq: "GROQ_API_KEY (free at console.groq.com)", gemini: "GEMINI_API_KEY (free at aistudio.google.com/apikey)" };
 
 /**
