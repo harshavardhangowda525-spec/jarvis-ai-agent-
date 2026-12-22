@@ -6,6 +6,7 @@ import { getAiConfigs } from "@/lib/ai/client";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { operatorPromptFor } from "@/lib/ai/operator";
 import { getGoogleAccessToken } from "@/lib/integrations/google";
+import { holdsEmail, pulseHeld } from "@/lib/pulse/guard";
 import { env } from "@/lib/env";
 import { resolveIgCreds, type IgCreds } from "@/lib/ev/instagram";
 import { decide, HOLD_LABEL, isAutomatedSender, normalizeRules, type AutopilotRules, type Hold, type Topic } from "./rules";
@@ -127,7 +128,9 @@ export async function emailTick(userId: string): Promise<{ checked: number; auto
   const seen = new Set((await db().autopilotItem.findMany({ where: { userId, channel: "email", sourceId: { in: ids } }, select: { sourceId: true } })).map((r) => r.sourceId));
   let autoSent = 0, drafted = 0;
   const me = (await db().user.findUnique({ where: { id: userId }, select: { email: true } }))?.email?.toLowerCase() ?? "";
-  for (const id of ids.filter((x) => !seen.has(x)).reverse()) {
+  const newIds = ids.filter((x) => !seen.has(x)).reverse();
+  const held = newIds.length ? await pulseHeld(userId) : [];
+  for (const id of newIds) {
     const r = await fetch(`${GMAIL}/messages/${id}?format=full`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
     if (!r.ok) continue;
     const m: any = await r.json();
@@ -138,6 +141,10 @@ export async function emailTick(userId: string): Promise<{ checked: number; auto
     const base = { userId, channel: "email", sourceId: id, threadRef: m.threadId as string, counterpart: from || "unknown sender", subject, incoming: clip(text, 8000), meta: { messageId: lower["message-id"] ?? null, to: emailAddress(from) } as Prisma.InputJsonValue };
     if (isAutomatedSender(from, subject, lower) || emailAddress(from).toLowerCase() === me) {
       await db().autopilotItem.create({ data: { ...base, status: "ignored", reason: "automated or your own mail" } }).catch(() => {});
+      continue;
+    }
+    if (holdsEmail(held, emailAddress(from))) { // a Pulse client: answered by the Pulse rules only
+      await db().autopilotItem.create({ data: { ...base, status: "ignored", reason: "Pulse follow-up — handled there" } }).catch(() => {});
       continue;
     }
     const d = decide(`${subject}\n${text}`, "email", rules);

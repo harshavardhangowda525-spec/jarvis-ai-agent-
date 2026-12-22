@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 300;
 
 const ORB_TITLE = "JARVIS · laptop orb";
-const SCHEDULE = [["crm", "CRM check", "every 15 min"], ["comms", "Messages (email, Instagram DMs, WhatsApp)", "every 5 min"], ["meetings", "Meeting prep", "every 10 min"], ["projects", "Builds, failed tasks, errors", "every 10 min"], ["deadlines", "Deadlines", "hourly"], ["market", "Market opportunities", "every 4 hours"], ["budget", "AI budget", "every 30 min"], ["retention", "Data retention clean-up", "daily"]];
+const SCHEDULE = [["crm", "CRM check", "every 15 min"], ["comms", "Messages (email, Instagram DMs, WhatsApp)", "every 5 min"], ["meetings", "Meeting prep", "every 10 min"], ["projects", "Builds, failed tasks, errors", "every 10 min"], ["deadlines", "Deadlines", "hourly"], ["market", "Market opportunities", "every 4 hours"], ["budget", "AI budget", "every 30 min"], ["retention", "Data retention clean-up", "daily"], ["pulse", "Pulse CRM follow-ups (WhatsApp / email)", "every 15 min"]];
 
 /** The intelligence centre: notices, prepared actions, approvals, schedule, AI cost, autonomy. */
 export async function GET(req: Request) {

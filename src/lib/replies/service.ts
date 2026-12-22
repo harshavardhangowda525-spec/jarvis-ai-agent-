@@ -9,6 +9,7 @@ import { CLIENT_PRICES } from "@/lib/company/knowledge";
 import { autoOk, draftKey, realIncoming, FRESH_MS, parsePlan, safeAck, busyNow, busyText, isAlert, type Draft, type Desk, type Plan } from "./rules";
 import { buildBrief } from "./company";
 import { portalPriceList } from "@/lib/portal/proposals";
+import { holdsChat, pulseHeld } from "@/lib/pulse/guard";
 
 /**
  * JARVIS's reply desk: new WhatsApp messages (read from WhatsApp Web on the laptop) and new client messages /
@@ -91,6 +92,11 @@ async function refreshOnce(userId: string) {
     // one key per message (its arrival time included): a repeated "hello" on another day is answered again
     const key = draftKey("whatsapp", m.chat, `${m.text}|${m.at.slice(0, 16)}`);
     if (!d.seen.includes(key)) fresh.push({ key, kind: "whatsapp", who: m.chat, where: "WhatsApp", target: m.chat, text: m.text });
+  }
+  // clients JARVIS wrote to for Pulse are answered by the Pulse rules only (never twice, never with prices)
+  if (fresh.length) {
+    const held = await pulseHeld(userId);
+    for (let i = fresh.length - 1; i >= 0; i--) if (holdsChat(held, fresh[i].target)) { d.seen.push(fresh[i].key); fresh.splice(i, 1); changed = true; }
   }
   // the portal is checked every 8 s
   const g = globalThis as unknown as { __deskPortalAt?: number };

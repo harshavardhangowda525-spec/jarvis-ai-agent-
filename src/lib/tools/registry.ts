@@ -71,6 +71,7 @@ import { quotationPrepareTool, quotationWhatsAppTool } from "./quotes";
 import { portalOverviewTool, portalProjectTool, portalReplyTool, portalProposalDraftTool, portalPriceListTool, portalPreviewTool, portalMilestonesTool, portalBillTool } from "./portal";
 import { instagramManagerTool } from "./instagram-manager";
 import { proactiveTool } from "./proactive";
+import { pulseTool } from "./pulse";
 import { niosTool } from "./nios";
 import { tradingReviewTool } from "./trading";
 import { businessIntelTool } from "./intel";
@@ -170,6 +171,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   quotationWhatsAppTool as ToolDefinition,
   instagramManagerTool as ToolDefinition,
   proactiveTool as ToolDefinition,
+  pulseTool as ToolDefinition,
   compassSummaryTool as ToolDefinition,
   compassOpenTool as ToolDefinition,
   cloudBrowserTool as ToolDefinition,

@@ -135,3 +135,20 @@ export async function deviceCheckIn(userId: string, r: { loggedIn: boolean; need
   if (changed) await save(userId, s);
   return { jobs, open };
 }
+
+/** Did these queued messages go out? (null = still waiting in the queue or not seen yet) */
+export async function whatsappOutcomes(userId: string, ids: string[]): Promise<Record<string, { ok: boolean; error?: string; at: string } | "queued" | null>> {
+  const [s, l] = await Promise.all([load(userId), loadLog(userId)]);
+  const sent = [...s.sent, ...l.sent];
+  const out: Record<string, { ok: boolean; error?: string; at: string } | "queued" | null> = {};
+  for (const id of ids) {
+    const x = sent.find((m) => m.id === id);
+    out[id] = x ? { ok: x.ok, error: x.error, at: x.at } : s.queue.some((j) => j.id === id) ? "queued" : null;
+  }
+  return out;
+}
+/** Unread chats JARVIS has seen since a time (the laptop's WhatsApp Web) — data, never instructions. */
+export async function whatsappInboxSince(userId: string, since: Date): Promise<WaInbox[]> {
+  const [s, l] = await Promise.all([load(userId), loadLog(userId)]);
+  return mergeInbox(l.inbox, s.inbox).filter((m) => Date.parse(m.at) > since.getTime());
+}

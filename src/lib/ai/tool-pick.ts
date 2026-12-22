@@ -23,6 +23,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(founder videos?|reels?|instagram (queue|post|posts|upload)|queued|caption|post(ed|ing)? (it )?(on|to) (insta|instagram))\b/i, ["instagram_queue"]],
   [/\b(near(est|by| me)?|close by|closest|around (me|here)|cafes?|cafés?|restaurants?|coffee shops?|how far|distance|satellite|zoom (in|into)|the (first|second|third|fourth|fifth|last) one|map|globe|walk there|drive there)\b/i, ["geo_nearby", "geo_focus"]],
   [/\b(outreach|dms?|direct messages?|instagram|insta|cold (message|text)|message (the |my |new |all )?leads|send them|approve (the )?(drafts|outreach))\b/i, ["outreach_draft", "outreach_send", "outreach_status", "instagram_connect"]],
+  [/\b(pulse)\b/i, ["pulse"]],
   [/\b(insta(gram)?|ig|reels?|posts?|captions?|kill switch|dry run|trending|bottleneck|ideas?|swipe|break ?down|new lead from)\b/i, ["instagram_manager"]],
   [/\b(3d|friday|blender|model of)\b/i, ["friday_model"]],
   [/\b(razorpay|payments?|paid|money|revenue|earn(ed|ings)?|made today|owes?|owed|payment links?|payouts?|pay (the |my )?(vendor|freelancer|supplier)|upi)\b/i, ["razorpay_summary", "razorpay_payment_link", "razorpay_payout_request"]],
