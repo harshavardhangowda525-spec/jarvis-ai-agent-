@@ -17,7 +17,7 @@ export function LaptopScreen() {
       fetch("/api/desktop/tasks?status=1").then((r) => r.json()).then((j) => { if (alive && j?.ok) setOnline(!!j.data.online); }).catch(() => {});
     };
     load();
-    const t = setInterval(load, 3000);
+    const t = setInterval(() => { if (!document.hidden) void load(); }, 3000);
     return () => { alive = false; clearInterval(t); };
   }, []);
   const stop = (id: string) => fetch("/api/desktop/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "stop", id }) }).catch(() => {});

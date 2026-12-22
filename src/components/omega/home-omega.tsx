@@ -22,7 +22,7 @@ export function HomeOmega({ phase }: { phase: HomePhase }) {
     let stop = false;
     const load = () => fetch("/api/nexus", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (!stop && j?.ok) setAgents(j.data.agents.map((a: Mini) => ({ id: a.id, name: a.name, color: a.color, state: a.state, reason: a.reason }))); }).catch(() => {});
     load();
-    const t = setInterval(load, 30_000);
+    const t = setInterval(() => { if (!document.hidden) void load(); }, 30_000);
     return () => { stop = true; clearInterval(t); };
   }, []);
   const busy = agents?.filter((a) => a.state === "working").length ?? 0;

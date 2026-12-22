@@ -1,5 +1,6 @@
 import "server-only";
 import { getDb } from "@/lib/db";
+import { readMeta, writeMeta } from "@/lib/db-saver";
 import { recordActivity } from "@/lib/activity/record";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
@@ -27,13 +28,11 @@ const PROVIDER = "ops_state";
 type Store = { state: OpsState; cards: Card[]; asks: Ask[]; log: { at: string; who: string; what: string }[] };
 
 async function load(userId: string): Promise<Store> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
-  const m = (row?.metadata as Partial<Store> | null) ?? {};
+  const m = ((await readMeta(userId, PROVIDER)) as Partial<Store> | null) ?? {};
   return { state: { done: [], ...(m.state ?? {}) }, cards: m.cards ?? [], asks: m.asks ?? [], log: m.log ?? [] };
 }
 async function save(userId: string, s: Store) {
-  const metadata = JSON.parse(JSON.stringify({ state: { ...s.state, done: s.state.done.slice(-800) }, cards: s.cards.slice(-10), asks: s.asks.slice(-60), log: s.log.slice(-100) }));
-  await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
+  await writeMeta(userId, PROVIDER, { state: { ...s.state, done: s.state.done.slice(-800) }, cards: s.cards.slice(-10), asks: s.asks.slice(-60), log: s.log.slice(-100) });
 }
 
 const timed = async <T>(f: () => Promise<T>) => { const t = Date.now(); const v = await f(); return { v, ms: Date.now() - t }; };

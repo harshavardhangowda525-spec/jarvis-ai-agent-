@@ -51,7 +51,7 @@ export function PhoneSettings() {
     // the first load fills the form; later refreshes only update the live status
     if (loaded.current) setSt(j.data); else { loaded.current = true; apply(j.data); }
   }, [apply]);
-  useEffect(() => { void load(); const t = setInterval(load, 15_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 15_000); return () => clearInterval(t); }, [load]);
 
   const call = async (method: "PATCH" | "POST", body: object, label: string, done?: string) => {
     setBusy(label); setMsg(null);

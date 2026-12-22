@@ -1,6 +1,6 @@
 import { requireUser } from "@/lib/auth/session";
 import { ok, handleError } from "@/lib/api";
-import { getDb } from "@/lib/db";
+import { jobRows } from "@/lib/db-saver";
 import { jobView } from "@/lib/jobs/engine";
 
 export const runtime = "nodejs";
@@ -15,7 +15,7 @@ export async function GET(req: Request) {
     const agent = u.searchParams.get("agent");
     const status = u.searchParams.get("status");
     const q = u.searchParams.get("q")?.trim();
-    const jobs = await getDb().agentJob.findMany({
+    const jobs = await jobRows({
       where: {
         userId: user.id,
         OR: [{ createdAt: { gte: new Date(Date.now() - days * 86_400_000) } }, { status: { in: ["planning", "assigned", "running", "waiting_approval"] } }],

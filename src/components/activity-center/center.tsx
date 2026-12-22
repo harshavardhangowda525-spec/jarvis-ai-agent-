@@ -68,7 +68,7 @@ export function ActivityCenter() {
     try { const r = await fetch("/api/approvals", { cache: "no-store" }); const j = await r.json(); if (!r.ok || !j.ok) throw new Error(j.error ?? `HTTP ${r.status}`); setData(j.data); setErr(null); }
     catch (e) { setErr((e as Error).message); }
   }, []);
-  useEffect(() => { void load(); const t = setInterval(load, 30_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 30_000); return () => clearInterval(t); }, [load]);
   const decide = async (it: CenterItem, decision: Decision, note?: string) => {
     setBusy(it.id); setMsg(null); setErr(null);
     try {

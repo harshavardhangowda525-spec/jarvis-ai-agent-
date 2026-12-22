@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { getDb } from "@/lib/db";
+import { quietCheck, readMeta, wake, writeMeta } from "@/lib/db-saver";
 import { dailyCap, dayKey, deviceOnline, mergeInbox, readState, waNumber, type WaFile, type WaInbox, type WaSent, type WaState } from "./rules";
 import { sendQuotation } from "@/lib/robin/quotes";
 
@@ -19,29 +19,18 @@ const LOG = "whatsapp_web_log"; // what went out + new chats: written only when 
  * database's monthly transfer — now it touches ~1 KB, and writes only when something changed.
  */
 async function load(userId: string): Promise<WaState> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
-  return readState(row?.metadata);
+  return readState(await readMeta(userId, PROVIDER));
 }
 async function loadLog(userId: string): Promise<{ sent: WaSent[]; inbox: WaInbox[] }> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: LOG } }, select: { metadata: true } });
-  const m = (row?.metadata ?? {}) as { sent?: WaSent[]; inbox?: WaInbox[] };
+  const m = ((await readMeta(userId, LOG)) ?? {}) as { sent?: WaSent[]; inbox?: WaInbox[] };
   return { sent: Array.isArray(m.sent) ? m.sent : [], inbox: Array.isArray(m.inbox) ? m.inbox : [] };
 }
-async function saveLog(userId: string, l: { sent: WaSent[]; inbox: WaInbox[] }) {
-  const metadata = { sent: l.sent.slice(-20), inbox: l.inbox.slice(-40) } as unknown as object;
-  await getDb().integration.upsert({
-    where: { userId_provider: { userId, provider: LOG } },
-    update: { metadata }, create: { userId, provider: LOG, metadata, status: "connected" },
-  });
-}
+const saveLog = (userId: string, l: { sent: WaSent[]; inbox: WaInbox[] }) => writeMeta(userId, LOG, { sent: l.sent.slice(-20), inbox: l.inbox.slice(-40) });
+const quietKey = (userId: string) => `whatsapp:${userId}`;
 async function save(userId: string, s: WaState) {
   // the hot row never carries the log (older versions kept it here — moved out on the first save)
-  const metadata = { ...s, sent: [], inbox: [] } as unknown as object;
-  const status = s.device.loggedIn ? "connected" : "disconnected";
-  await getDb().integration.upsert({
-    where: { userId_provider: { userId, provider: PROVIDER } },
-    update: { metadata, status }, create: { userId, provider: PROVIDER, metadata, status },
-  });
+  await writeMeta(userId, PROVIDER, { ...s, sent: [], inbox: [] }, s.device.loggedIn ? "connected" : "disconnected");
+  wake(quietKey(userId)); // the laptop's next check-in picks it up at once
 }
 
 export class WaError extends Error {}
@@ -98,7 +87,12 @@ export async function askToOpen(userId: string) {
 }
 
 /** The laptop checks in (every few seconds): its state, what it sent, new chats → the next messages to send. */
-export async function deviceCheckIn(userId: string, r: { loggedIn: boolean; needsQr: boolean; sent?: WaSent[]; inbox?: WaInbox[] }) {
+type CheckIn = { loggedIn: boolean; needsQr: boolean; sent?: WaSent[]; inbox?: WaInbox[] };
+export function deviceCheckIn(userId: string, r: CheckIn) {
+  // it checks in every 2 s: with nothing to say and nothing queued here, the database is asked every 10 s
+  return quietCheck(quietKey(userId), { state: `${r.loggedIn}|${r.needsQr}`, busy: !!(r.sent?.length || r.inbox?.length), idle: () => ({ jobs: [], open: false }) }, () => checkIn(userId, r));
+}
+async function checkIn(userId: string, r: CheckIn): Promise<{ jobs: WaState["queue"]; open: boolean }> {
   // outreach (approved by you): one message per few minutes joins the queue; results and STOP replies go back to it
   const outreach = await import("@/lib/outreach/service").catch(() => null);
   if (outreach && r.loggedIn) await outreach.releaseWhatsAppOutreach(userId).catch((e) => console.warn("[outreach] release:", (e as Error).message));

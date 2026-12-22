@@ -1,5 +1,5 @@
 import "server-only";
-import { getDb } from "@/lib/db";
+import { readMeta, writeMeta } from "@/lib/db-saver";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
 import { agentConfigs } from "@/lib/ai/agent";
@@ -19,14 +19,12 @@ import { holdsChat, pulseHeld } from "@/lib/pulse/guard";
 const PROVIDER = "reply_desk";
 
 async function load(userId: string): Promise<Desk> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
-  const m = (row?.metadata as Partial<Desk> | null) ?? {};
+  const m = ((await readMeta(userId, PROVIDER)) as Partial<Desk> | null) ?? {};
   return { ...m, drafts: m.drafts ?? [], seen: m.seen ?? [], portalSince: m.portalSince ?? new Date(Date.now() - 30 * 60_000).toISOString() };
 }
 async function save(userId: string, d: Desk) {
   const busyNoted = Object.fromEntries(Object.entries(d.busyNoted ?? {}).filter(([, t]) => Date.now() - t < 6 * 3600_000));
-  const metadata = JSON.parse(JSON.stringify({ ...d, drafts: d.drafts.slice(-300), seen: d.seen.slice(-400), busyNoted })) as never;
-  await getDb().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
+  await writeMeta(userId, PROVIDER, { ...d, drafts: d.drafts.slice(-300), seen: d.seen.slice(-400), busyNoted });
 }
 
 const SYSTEM = (brief: string) => `You handle incoming messages for the owner of Infinity Web & Apps and write replies AS the owner.
@@ -43,8 +41,7 @@ For the message you're given, answer ONLY with JSON: {"kind": "...", "ack": "...
 Never invent anything that isn't in the brief or the message.`;
 
 async function rules(userId: string): Promise<string[]> {
-  const row = await getDb().integration.findUnique({ where: { userId_provider: { userId, provider: "reply_rules" } }, select: { metadata: true } });
-  return ((row?.metadata as { rules?: string[] } | null)?.rules ?? []).slice(0, 50);
+  return (((await readMeta(userId, "reply_rules")) as { rules?: string[] } | null)?.rules ?? []).slice(0, 50);
 }
 
 async function plan(userId: string, brief: string, who: string, where: string, text: string, portal: boolean): Promise<Plan> {
@@ -217,7 +214,7 @@ export async function answerDraft(userId: string, id: string, action: "send" | "
   return { ok: true, note: `Replied to ${r.client} in the portal${r.notified ? " (they're notified)" : ""}.` };
 }
 
-/** The orb tells JARVIS whether you're at the laptop (written only when it changes, or every minute). */
+/** The orb tells JARVIS whether you're at the laptop (written only when it changes, or every 10 minutes). */
 // what was last written, so an unchanged "here / away" costs no database read (the orb reports it every check)
 const presenceSeen = new Map<string, { away: boolean; at: number }>();
 export async function setPresence(userId: string, idleSec: number) {
@@ -227,7 +224,7 @@ export async function setPresence(userId: string, idleSec: number) {
   presenceSeen.set(userId, { away, at: Date.now() });
   const d = await load(userId);
   const awaySince = away ? (d.awaySince ?? new Date(Date.now() - idleSec * 1000).toISOString()) : null;
-  const stale = !d.presenceAt || Date.now() - Date.parse(d.presenceAt) > 60_000;
+  const stale = !d.presenceAt || Date.now() - Date.parse(d.presenceAt) > 10 * 60_000;
   if (awaySince === (d.awaySince ?? null) && !stale) return;
   d.awaySince = awaySince; d.presenceAt = new Date().toISOString();
   await save(userId, d);

@@ -88,7 +88,7 @@ export const DarwinCrm = forwardRef<CrmHandle, Props>(function DarwinCrm({ embed
   // fresh while open
   useEffect(() => {
     if (!active) return;
-    const iv = setInterval(() => void load(), 60_000);
+    const iv = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
     return () => clearInterval(iv);
   }, [active, load]);
   useEffect(() => { onSelectLead?.(leadId); }, [leadId]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -22,7 +22,7 @@ export function OmegaNav({ compact = false }: { compact?: boolean }) {
     let stop = false;
     const load = () => fetch("/api/approvals", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (!stop && j?.ok) setPending(j.data.approvals.length); }).catch(() => {});
     load();
-    const t = setInterval(load, 60_000);
+    const t = setInterval(() => { if (!document.hidden) void load(); }, 60_000);
     return () => { stop = true; clearInterval(t); };
   }, []);
   return (

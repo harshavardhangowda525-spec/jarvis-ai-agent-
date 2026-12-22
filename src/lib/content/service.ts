@@ -2,7 +2,7 @@ import "server-only";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getDb } from "@/lib/db";
+import { readMeta, writeMeta } from "@/lib/db-saver";
 import { recordActivity } from "@/lib/activity/record";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
@@ -24,19 +24,16 @@ export type QItem = {
   containerId?: string; containerAt?: string; startedAt?: string;
 };
 const PROVIDER = "content_queue";
-const db = () => getDb();
 const g = globalThis as unknown as { __contentBusy?: boolean };
 
 export const contentDir = () => (process.env.CONTENT_DIR || "").trim() || path.join(os.homedir(), "Videos", "JARVIS");
 const postTime = () => (/^\d{1,2}:\d{2}$/.test((process.env.CONTENT_POST_TIME || "").trim()) ? process.env.CONTENT_POST_TIME!.trim() : "17:00");
 
 export async function contentQueue(userId: string): Promise<QItem[]> {
-  const row = await db().integration.findUnique({ where: { userId_provider: { userId, provider: PROVIDER } }, select: { metadata: true } });
-  return ((row?.metadata as { items?: QItem[] } | null)?.items ?? []);
+  return (((await readMeta(userId, PROVIDER)) as { items?: QItem[] } | null)?.items ?? []);
 }
 export async function saveQueue(userId: string, items: QItem[]) {
-  const metadata = JSON.parse(JSON.stringify({ items: items.slice(-100) }));
-  await db().integration.upsert({ where: { userId_provider: { userId, provider: PROVIDER } }, create: { userId, provider: PROVIDER, status: "connected", metadata }, update: { metadata } });
+  await writeMeta(userId, PROVIDER, { items: items.slice(-100) });
 }
 
 async function caption(userId: string, title: string, transcript: string): Promise<string> {

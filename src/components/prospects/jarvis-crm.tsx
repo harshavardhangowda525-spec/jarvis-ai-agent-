@@ -61,8 +61,8 @@ export function JarvisCrm({ openLead }: { openLead?: string | null }) {
   }, []);
   const live = !!b?.searches.some((s) => LIVE.has(s.status));
   useEffect(() => { void load(); }, [load]);
-  // live while JARVIS works: every 3 s during a search, else every 15 s
-  useEffect(() => { const t = setInterval(() => { if (document.visibilityState === "visible") void load(); }, live ? 3000 : 15000); return () => clearInterval(t); }, [load, live]);
+  // live while JARVIS works: every 5 s during a search, else every minute
+  useEffect(() => { const t = setInterval(() => { if (document.visibilityState === "visible") void load(); }, live ? 5000 : 60_000); return () => clearInterval(t); }, [load, live]);
 
   const act = async (key: string, f: () => Promise<unknown>, done?: string) => {
     setBusy(key); setMsg(null);

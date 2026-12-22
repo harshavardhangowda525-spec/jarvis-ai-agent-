@@ -21,7 +21,7 @@ export function ConversationsPage() {
     const r = await api<Data>(`/api/autopilot${filter === "all" ? "" : `?channel=${filter}`}`);
     if (r.ok) setD(r.data); else setToast({ m: r.error, bad: true });
   }, [filter]);
-  useEffect(() => { void load(); const t = setInterval(load, 20_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 20_000); return () => clearInterval(t); }, [load]);
 
   const items = useMemo(() => (d?.items ?? []).filter((i) => !q || `${i.counterpart} ${i.subject ?? ""} ${i.incoming}`.toLowerCase().includes(q.toLowerCase())), [d, q]);
   const cur = items.find((i) => i.id === sel) ?? items.find((i) => i.status === "pending") ?? items[0] ?? null;

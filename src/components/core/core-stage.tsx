@@ -38,13 +38,14 @@ const ago = (iso: string) => {
 
 function useFeed() {
   const [feed, setFeed] = useState<CoreFeed | null>(null);
+  const onCall = !!feed?.calls.running;
   useEffect(() => {
     let alive = true;
     const load = () => fetch("/api/core").then((r) => (r.ok ? r.json() : null)).then((j) => { if (alive && j?.data) setFeed(j.data); }).catch(() => {});
     void load();
-    const t = setInterval(() => { if (!document.hidden) void load(); }, 6000);
+    const t = setInterval(() => { if (!document.hidden) void load(); }, onCall ? 6000 : 20_000); // the live call lines need it quick
     return () => { alive = false; clearInterval(t); };
-  }, []);
+  }, [onCall]);
   return feed;
 }
 

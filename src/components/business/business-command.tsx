@@ -23,7 +23,7 @@ export function BusinessCommand() {
   const [d, setD] = useState<Overview | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const load = useCallback(async () => { const r = await api<Overview>("/api/business/overview"); if (r.ok) { setD(r.data); setErr(null); } else setErr(r.error); }, []);
-  useEffect(() => { void load(); const t = setInterval(load, 60_000); return () => clearInterval(t); }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!document.hidden) void load(); }, 60_000); return () => clearInterval(t); }, [load]);
 
   const k = d?.kpis;
   const change = k?.revenueToday != null && k.revenueYesterday ? Math.round(((k.revenueToday - k.revenueYesterday) / k.revenueYesterday) * 100) : null;
