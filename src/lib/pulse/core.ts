@@ -101,20 +101,20 @@ export function fallbackDraft(it: PulseItem, rules: PulseRules): string {
   const person = contactName(it.client.contact), biz = businessName(it.client.name);
   const who = person ? firstName(person) : biz ? `${biz} team` : "there";
   const kn = /kannada/i.test(rules.language) ? "ನಮಸ್ಕಾರ! " : "";
-  const sv = (it.client.service ?? "").trim().toLowerCase();
-  const service = /^(website|mobile app|app|logo)$/.test(sv) ? `${/^[aeiou]/.test(sv) ? "an" : "a"} ${sv}` : sv;
   const st = (it.client.status ?? "").toLowerCase();
-  const why = service && st === "new" ? `We help local businesses with ${service === sv ? sv : `${sv}s`} and wanted to say hello.`
-    : service && ["contacted", "followup"].includes(st) ? `We're checking in to see if we can help you with ${service}.`
-    : "We're checking in and hope all is well.";
-  return `${kn}Hi ${who}, this is the team at Infinity Web & Apps. ${why} If you have any questions, just reply here whenever it suits you, no rush. ${SIGN_OFF}`;
+  const intro = `${kn}Hi ${who}, this is the team at Infinity Web & Apps`;
+  if (!["new", "contacted", "followup"].includes(st)) return `${intro}, checking in with you. We hope all is well. If there is anything we can help with, just reply here whenever it suits you.`;
+  return `${intro}${st === "new" ? "" : ", following up with you"}. ${WHAT_WE_DO} If you'd like to see how this could work for you, just reply here whenever it suits you.`;
 }
+/** What the company offers, in the founder's own terms. An aim, never a promise of results. */
+export const WHAT_WE_DO = "We help local businesses build a stronger online presence and bring in more leads through websites. We also set up AI automations that handle the routine work, so your team gets more done with less effort.";
 
 export const DRAFT_SYSTEM = `You write ONE short follow-up message for the team at Infinity Web & Apps (websites, mobile apps, branding).
 Rules:
 - 2 or 3 sentences, warm, no pressure, plain text, at most one emoji.
 - Write as "the team at Infinity Web & Apps". Never claim to be a person or the founder. Never offer or mention a call.
 - NEVER mention prices, costs, quotes, discounts, offers, invoices, payments, deadlines, dates, contracts or guarantees.
+- When introducing us, this is what we do (keep the meaning, never promise results): ${WHAT_WE_DO}
 - Use only the facts given. Do not invent work, results or promises. No links.
 - Language: follow LANGUAGE. If it is "English + Kannada", write in English and open with a short Kannada greeting (ನಮಸ್ಕಾರ).
 - SERVICE is what they may want from us; never say or imply they already have it, or that we already built it. The NOTE is private: use it for context, never quote it or point out what they lack.

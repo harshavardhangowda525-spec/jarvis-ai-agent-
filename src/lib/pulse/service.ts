@@ -75,11 +75,15 @@ async function draftFor(userId: string, it: PulseItem, rules: PulseRules): Promi
 }
 
 /** New due items → drafts. Items that left the queue before sending → dropped (the founder took them over). */
-async function syncDrafts(userId: string, items: PulseItem[], rules: PulseRules) {
+async function syncDrafts(userId: string, items: PulseItem[], rules: PulseRules, approved: boolean) {
   const ids = new Set(items.map((i) => i.followupId));
   await db().pulseLog.updateMany({ where: { userId, status: "draft", followupId: { notIn: [...ids] } }, data: { status: "dropped", outcome: "Taken over in Pulse — not sent" } });
   await db().pulseLog.deleteMany({ where: { userId, status: "dropped", followupId: { in: [...ids] } } }); // back in the queue and never sent
   const known = new Set((await db().pulseLog.findMany({ where: { userId, followupId: { in: [...ids] } }, select: { followupId: true } })).map((r) => r.followupId));
+  // still waiting for the first OK: show the current wording of the simple check-in (after the OK, text never changes)
+  if (!approved) for (const it of items.filter((i) => known.has(i.followupId) && !i.note?.trim())) {
+    await db().pulseLog.updateMany({ where: { userId, followupId: it.followupId, status: "draft" }, data: { text: chooseDraft(null, it, rules).text } });
+  }
   let made = 0;
   for (const it of items.filter((i) => i.dueNow && !known.has(i.followupId)).slice(0, 25)) {
     const addr = addressFor(it);
@@ -299,7 +303,7 @@ export async function pulseCycle(userId: string, now = new Date()): Promise<Puls
   }
   try {
     const { items, rules, dropped: unreadable } = await fetchQueue();
-    out.drafted = await syncDrafts(userId, items, rules);
+    out.drafted = await syncDrafts(userId, items, rules, !!cfg.approvedAt);
     if (!cfg.approvedAt) {
       out.state = "awaiting_ok";
       const drafts = await db().pulseLog.findMany({ where: { userId, status: "draft" }, orderBy: { createdAt: "asc" } });
