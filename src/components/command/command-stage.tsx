@@ -149,7 +149,8 @@ function Spark({ points, up }: { points: number[]; up: boolean }) {
   );
 }
 
-/** The approved particle orb: globe of light points, tilted orbits, turning arcs, voice ring, JARVIS in the middle. */
+/** The approved orb (design 12, "Stark HUD"): layered HUD rings turning at different speeds, a tick scale, a dotted ring,
+ *  a voice arc that fills as JARVIS speaks, inner brackets, marker arrows, small readouts and JARVIS in the middle. */
 function Orb({ state, getLevel }: { state: OrbState; getLevel: () => number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const stateRef = useRef(state); stateRef.current = state;
@@ -159,54 +160,36 @@ function Orb({ state, getLevel }: { state: OrbState; getLevel: () => number }) {
     const S = 520, dpr = Math.min(2, window.devicePixelRatio || 1);
     el.width = S * dpr; el.height = S * dpr;
     const c = el.getContext("2d"); if (!c) return;
-    c.scale(dpr, dpr);
-    const N = 1800, g = Math.PI * (3 - Math.sqrt(5));
-    const pts = Array.from({ length: N }, (_, i) => { const y = 1 - (i / (N - 1)) * 2, r = Math.sqrt(1 - y * y), th = g * i; return [Math.cos(th) * r, y, Math.sin(th) * r, Math.random()]; });
-    const rings = [[1.4, 1.15, .2, 90], [1.58, -.5, .9, 70], [1.76, .35, -.6, 110]];
+    c.scale(dpr * S / 600, dpr * S / 600); // drawn on a 600 grid, like the design
     const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let raf = 0, energy = .3, hue = 0; const t0 = performance.now();
+    const T = Math.PI * 2, cx = 300, cy = 300;
+    let raf = 0, lv = 0, ph = 0, last = 0; const t0 = performance.now();
+    const colour = (st: OrbState) => st === "listening" ? "94,234,212" : st === "thinking" ? "195,155,255" : "120,230,255";
     const draw = (t: number) => {
-      const st = stateRef.current, busy = st === "thinking";
-      const target = st === "speaking" ? 1 : busy ? .6 : st === "listening" ? .45 : .22;
-      energy += (target - energy) * .05; hue += ((busy ? 1 : 0) - hue) * .05;
+      const st = stateRef.current, busy = st === "thinking", C = colour(st), dt = Math.min(.05, t - last); last = t;
       let lvl = 0; try { lvl = Math.min(1, levelRef.current() * 3); } catch { /* no audio yet */ }
-      const voice = st === "speaking" ? Math.max(lvl, .25 + .25 * Math.abs(Math.sin(t * 7))) : st === "listening" ? lvl : 0;
-      const cx = S / 2, cy = S / 2, R = 108, e = energy, h = hue;
-      const rgb = (d: number) => `${(90 + 150 * d + 60 * h) | 0},${(220 + 35 * d - 80 * h) | 0},255`;
-      c.clearRect(0, 0, S, S); c.globalCompositeOperation = "lighter";
-      const core = c.createRadialGradient(cx, cy, 0, cx, cy, R * 1.3);
-      core.addColorStop(0, `rgba(${(120 + 80 * h) | 0},${(230 - 90 * h) | 0},255,${.24 + voice * .3})`); core.addColorStop(1, "rgba(0,0,0,0)");
-      c.fillStyle = core; c.beginPath(); c.arc(cx, cy, R * 1.3, 0, 7); c.fill();
-      const ry = t * (.18 + e * .25 + h * .6), rx = .38 + Math.sin(t * .3) * .12, cyR = Math.cos(ry), syR = Math.sin(ry), cxR = Math.cos(rx), sxR = Math.sin(rx);
-      for (const p of pts) {
-        const s = 1 + Math.sin(p[1] * 6 + t * 4) * Math.cos(p[0] * 5 - t * 3) * (.03 + voice * .16 * e) + Math.sin(p[3] * 40 + t * 2) * .012;
-        const x = p[0] * s, y = p[1] * s, z = p[2] * s;
-        const x1 = x * cyR - z * syR, z1 = x * syR + z * cyR, y1 = y * cxR - z1 * sxR, z2 = y * sxR + z1 * cxR;
-        const k = 3 / (3 + z2), d = Math.max(0, Math.min(1, (1 - z2) / 2)), sz = .8 + d * 2;
-        c.fillStyle = `rgba(${rgb(d)},${.2 + d * .8})`; c.fillRect(cx + x1 * R * k - sz / 2, cy + y1 * R * k - sz / 2, sz, sz);
-      }
-      rings.forEach(([m, tl, tw, n], r) => {
-        const rr = m * R;
-        for (let j = 0; j < n; j++) {
-          const ang = j / n * Math.PI * 2 + t * (.25 + e * .5 + h) * (r % 2 ? -1 : 1), qx = Math.cos(ang) * rr, qz = Math.sin(ang) * rr;
-          const qy1 = -qz * Math.sin(tl), qz1 = qz * Math.cos(tl), qx1 = qx * Math.cos(tw) - qy1 * Math.sin(tw), qy2 = qx * Math.sin(tw) + qy1 * Math.cos(tw);
-          const kk = 3 / (3 + qz1 / R), dd = (1 - qz1 / rr) / 2;
-          c.fillStyle = `rgba(${(160 + 60 * h) | 0},${(250 - 70 * h) | 0},255,${.15 + dd * .7})`;
-          c.beginPath(); c.arc(cx + qx1 * kk, cy + qy2 * kk, (j % 23 === 0 ? 3 : 1.1) * (.6 + dd), 0, 7); c.fill();
-        }
-      });
-      c.globalCompositeOperation = "source-over"; c.lineCap = "round";
-      for (let q = 0; q < 3; q++) {
-        const rad = R * (2 + q * .08), s0 = t * (q % 2 ? -.4 : .3) * (1 + h * 2) + q;
-        c.strokeStyle = `rgba(125,249,255,${.4 - q * .1})`; c.lineWidth = q === 0 ? 2 : 1;
-        for (let s2 = 0; s2 < 3; s2++) { c.beginPath(); c.arc(cx, cy, rad, s0 + s2 * 2.09, s0 + s2 * 2.09 + .7 + q * .15); c.stroke(); }
-      }
-      c.strokeStyle = `rgba(${(125 + 70 * h) | 0},${(249 - 90 * h) | 0},255,.55)`; c.lineWidth = 2;
-      for (let b = 0; b < 96; b++) {
-        const an = b / 96 * Math.PI * 2, r0 = R * 1.86;
-        const amp = st === "speaking" ? 3 + Math.abs(Math.sin(b * .7 + t * 11) * Math.cos(b * .23 - t * 5)) * 26 * voice : busy ? 4 + 3 * Math.sin(b * .5 + t * 8) : st === "listening" ? 2 + voice * 20 * Math.abs(Math.sin(b + t * 6)) : 2 + Math.sin(b + t * 2);
-        c.beginPath(); c.moveTo(cx + Math.cos(an) * r0, cy + Math.sin(an) * r0); c.lineTo(cx + Math.cos(an) * (r0 + amp), cy + Math.sin(an) * (r0 + amp)); c.stroke();
-      }
+      const voice = st === "speaking" ? Math.max(lvl, .2 + .2 * Math.abs(Math.sin(t * 7))) : st === "listening" ? lvl : busy ? .3 + .15 * Math.sin(t * 6) : 0;
+      lv += (voice - lv) * .2; const v = lv, k = 1 + v * 1.5 + (busy ? 1.5 : 0); ph += dt * k; const r = ph;
+      c.clearRect(0, 0, 600, 600); c.lineCap = "round";
+      const bg = c.createRadialGradient(cx, cy, 0, cx, cy, 240); bg.addColorStop(0, `rgba(${C},${.16 + v * .2})`); bg.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = bg; c.fillRect(0, 0, 600, 600);
+      const arc = (rad: number, a0: number, a1: number, w: number, a: number, glow = 0) => { c.shadowBlur = glow; c.shadowColor = `rgb(${C})`; c.strokeStyle = `rgba(${C},${a})`; c.lineWidth = w; c.beginPath(); c.arc(cx, cy, rad, a0, a1); c.stroke(); };
+      arc(215, 0, T, 1, .25);
+      for (let i = 0; i < 3; i++) { const a = r * .25 + i * T / 3; arc(200, a, a + 1.3, 3, .95, 12); }
+      for (let i = 0; i < 3; i++) { const a = -r * .15 + i * T / 3 + .6; arc(186, a, a + .35, 8, .55, 12); }
+      c.shadowBlur = 0; c.lineWidth = 1; c.strokeStyle = `rgba(${C},.7)`;
+      for (let i = 0; i < 120; i++) { const a = i / 120 * T - t * .05, L = i % 10 ? 5 : 12; c.beginPath(); c.moveTo(cx + Math.cos(a) * 165, cy + Math.sin(a) * 165); c.lineTo(cx + Math.cos(a) * (165 - L), cy + Math.sin(a) * (165 - L)); c.stroke(); }
+      c.setLineDash([2, 7]); c.save(); c.translate(cx, cy); c.rotate(r * .4); c.shadowBlur = 12; c.shadowColor = `rgb(${C})`; c.strokeStyle = `rgba(${C},.6)`; c.lineWidth = 2; c.beginPath(); c.arc(0, 0, 140, 0, T); c.stroke(); c.restore(); c.setLineDash([]);
+      arc(122, 0, T, 10, .15);
+      const g = c.createLinearGradient(cx - 122, cy, cx + 122, cy); g.addColorStop(0, `rgb(${C})`); g.addColorStop(1, "#ffffff");
+      c.shadowBlur = 12; c.strokeStyle = g; c.beginPath(); c.arc(cx, cy, 122, -Math.PI / 2, -Math.PI / 2 + (.08 + v * .9) * T); c.stroke();
+      for (let i = 0; i < 4; i++) { const a = i * T / 4 + t * .1; arc(98, a - .25, a + .25, 2, .9, 12); }
+      arc(90, 0, T, 1, .3);
+      c.fillStyle = `rgb(${C})`;
+      for (let i = 0; i < 2; i++) { const a = r * .25 + i * Math.PI; c.save(); c.translate(cx + Math.cos(a) * 226, cy + Math.sin(a) * 226); c.rotate(a + Math.PI / 2); c.beginPath(); c.moveTo(0, -6); c.lineTo(5, 4); c.lineTo(-5, 4); c.fill(); c.restore(); }
+      c.save(); c.shadowColor = `rgb(${C})`; c.shadowBlur = 16; c.fillStyle = "#fff"; c.font = "600 20px 'Space Grotesk', sans-serif"; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText("J A R V I S", cx, cy - 6); c.restore();
+      c.shadowBlur = 0; c.fillStyle = `rgba(${C},.8)`; c.font = "500 10px ui-monospace, monospace"; c.textAlign = "center";
+      const tag = st === "speaking" ? "SPEAKING" : st === "listening" ? "LISTENING" : busy ? "THINKING" : "ONLINE";
+      c.fillText(`VOICE ${String(Math.round(v * 100)).padStart(2, "0")}%  ·  ${tag}`, cx, cy + 22);
     };
     const tick = (now: number) => { draw((now - t0) / 1000); if (!mq.matches) raf = requestAnimationFrame(tick); };
     const restart = () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(tick); };
@@ -216,7 +199,6 @@ function Orb({ state, getLevel }: { state: OrbState; getLevel: () => number }) {
   return (
     <div className="cmd-orb">
       <canvas ref={ref} aria-hidden style={{ width: 520, height: 520 }} />
-      <span className="cmd-word">JARVIS</span>
     </div>
   );
 }

@@ -228,16 +228,23 @@ public static class JvOrb {
     Marshal.Copy(buf, 0, d.Scan0, buf.Length); b.UnlockBits(d);
   }
 
-  // the approved corner design: a turning globe of light points, three tilted orbits with moons,
-  // turning outer arcs, a ring of sound bars that moves with the voice, and JARVIS across the middle
-  static readonly double[][] Rings = { new double[] { 1.4, 1.15, 0.2, 48 }, new double[] { 1.58, -0.5, 0.9, 40 }, new double[] { 1.76, 0.35, -0.6, 56 } };
-  static double energy = 0.3;
+  // the approved corner design (orb 12, "Stark HUD"): layered HUD rings turning at different speeds, a tick scale,
+  // a dotted ring, a voice arc that fills as JARVIS speaks, inner brackets, two marker arrows and JARVIS in the middle
+  static double energy = 0.3, hudLv = 0;
+  static float Deg(double r) { return (float)(r * 180 / Math.PI); }
+  static void HudArc(Graphics g, float c, float r, double a0, double sweep, Color col, float wd, bool glow) {
+    if (r <= 1) return;
+    if (glow) using (Pen gp = new Pen(A(col, col.A / 255.0 * 0.22), wd * 3.2f)) { gp.StartCap = gp.EndCap = LineCap.Round; g.DrawArc(gp, c - r, c - r, r * 2, r * 2, Deg(a0), Deg(sweep)); }
+    using (Pen p = new Pen(col, wd)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawArc(p, c - r, c - r, r * 2, r * 2, Deg(a0), Deg(sweep)); }
+  }
   static void DrawOrb(Graphics g, int w, double sz, double t) {
-    float c = w / 2f; double R = sz * 0.42;
+    float c = w / 2f; double R = sz * 0.42; float k = (float)(R * 1.9 / 200.0); const double TAU = Math.PI * 2;
     bool busy = state == "working" || state == "thinking" || state == "approve";
     double target = state == "speaking" ? 1 : busy ? 0.6 : state == "listening" ? 0.45 : 0.22;
     energy += (target - energy) * 0.05;
-    double e = energy, voice = state == "speaking" ? Math.Min(1, level * 1.6) : state == "listening" ? micLevel : 0;
+    double voice = state == "speaking" ? Math.Min(1, level * 1.6) : state == "listening" ? micLevel : 0;
+    hudLv += (Math.Max(voice, busy ? 0.3 + 0.15 * Math.Sin(t * 6) : 0) - hudLv) * 0.2;
+    double v = hudLv, sp = 1 + v * 1.5 + (busy ? 1.5 : 0) + energy * 0.3;
     // dark backdrop so it reads on any wallpaper or window
     using (GraphicsPath hp = new GraphicsPath()) {
       float hr = (float)(R * 2.25); hp.AddEllipse(c - hr, c - hr, hr * 2, hr * 2);
@@ -247,58 +254,37 @@ public static class JvOrb {
         cb.Positions = new float[] { 0f, 0.45f, 1f }; pb.InterpolationColors = cb; g.FillPath(pb, hp);
       }
     }
-    // core glow, brighter with the voice
+    // soft glow behind the rings, brighter with the voice
     using (GraphicsPath cp = new GraphicsPath()) {
-      float cr = (float)(R * 1.25); cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
-      using (PathGradientBrush pb = new PathGradientBrush(cp)) { pb.CenterColor = A(col, 0.32 + voice * 0.35); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, cp); }
+      float cr = 230 * k; cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
+      using (PathGradientBrush pb = new PathGradientBrush(cp)) { pb.CenterColor = A(col, 0.2 + v * 0.25); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, cp); }
     }
     Color hot = Mix(col, Color.White, 0.55);
-    // the globe
-    double ry = t * (0.18 + e * 0.25 + (busy ? 0.6 : 0)), rx = 0.38 + Math.Sin(t * 0.3) * 0.12;
-    double cyr = Math.Cos(ry), syr = Math.Sin(ry), cxr = Math.Cos(rx), sxr = Math.Sin(rx);
-    using (SolidBrush b = new SolidBrush(col)) {
-      for (int i = 0; i < N; i++) {
-        double x0 = px[i], y0 = py[i], z0 = pz[i];
-        double wave = Math.Sin(y0 * 6 + t * 4) * Math.Cos(x0 * 5 - t * 3) * (0.03 + voice * 0.16 * e) + Math.Sin(ps[i] * 40 + t * 2) * 0.012;
-        double k = 1 + wave, x = x0 * k, y = y0 * k, z = z0 * k;
-        double x1 = x * cyr - z * syr, z1 = x * syr + z * cyr, y1 = y * cxr - z1 * sxr, z2 = y * sxr + z1 * cxr;
-        double pr = 3 / (3 + z2), d = Math.Max(0, Math.Min(1, (1 - z2) / 2));
-        b.Color = A(Mix(col, hot, d), 0.25 + d * 0.75);
-        float sd = (float)Math.Max(0.8, (0.6 + d * 1.6) * R / 42.0 * 1.3);
-        g.FillRectangle(b, (float)(c + x1 * R * pr - sd / 2), (float)(c + y1 * R * pr - sd / 2), sd, sd);
-      }
-      // three tilted orbits, each with a few brighter moons
-      for (int r = 0; r < Rings.Length; r++) {
-        double rr = Rings[r][0] * R, tl = Rings[r][1], tw = Rings[r][2]; int n = (int)Rings[r][3];
-        for (int j = 0; j < n; j++) {
-          double ang = j / (double)n * Math.PI * 2 + t * (0.25 + e * 0.5 + (busy ? 1 : 0)) * (r % 2 == 1 ? -1 : 1);
-          double qx = Math.Cos(ang) * rr, qz = Math.Sin(ang) * rr;
-          double qy1 = -qz * Math.Sin(tl), qz1 = qz * Math.Cos(tl);
-          double qx1 = qx * Math.Cos(tw) - qy1 * Math.Sin(tw), qy2 = qx * Math.Sin(tw) + qy1 * Math.Cos(tw);
-          double kk = 3 / (3 + qz1 / R), dd = (1 - qz1 / rr) / 2;
-          float ds = (float)((j % 13 == 0 ? 2.2 : 1.0) * (0.7 + dd * 0.8) * 1.1);
-          b.Color = A(hot, 0.2 + dd * 0.7);
-          g.FillEllipse(b, (float)(c + qx1 * kk - ds), (float)(c + qy2 * kk - ds), ds * 2, ds * 2);
-        }
+    HudArc(g, c, 215 * k, 0, TAU, A(col, 0.28), 0.8f, false);
+    for (int i = 0; i < 3; i++) HudArc(g, c, 200 * k, t * 0.25 * sp + i * TAU / 3, 1.3, A(hot, 0.95), 1.5f, true);
+    for (int i = 0; i < 3; i++) HudArc(g, c, 186 * k, -t * 0.15 * sp + i * TAU / 3 + 0.6, 0.35, A(col, 0.6), Math.Max(2.5f, 8 * k), false);
+    // the tick scale
+    using (Pen p = new Pen(A(col, 0.7), 0.8f)) {
+      for (int i = 0; i < 120; i++) {
+        double a = i / 120.0 * TAU - t * 0.05; float r0 = 165 * k, L = (i % 10 == 0 ? 12 : 5) * k;
+        g.DrawLine(p, (float)(c + Math.Cos(a) * r0), (float)(c + Math.Sin(a) * r0), (float)(c + Math.Cos(a) * (r0 - L)), (float)(c + Math.Sin(a) * (r0 - L)));
       }
     }
-    // turning outer arcs
-    for (int q = 0; q < 3; q++) {
-      float rad = (float)(R * (1.9 + q * 0.08)); double st = (t * (q % 2 == 1 ? -0.4 : 0.3) * (busy ? 3 : 1) + q) * 180 / Math.PI;
-      using (Pen p = new Pen(A(hot, 0.5 - q * 0.12), q == 0 ? 1.4f : 0.8f)) {
-        p.StartCap = p.EndCap = LineCap.Round;
-        for (int s2 = 0; s2 < 3; s2++) g.DrawArc(p, c - rad, c - rad, rad * 2, rad * 2, (float)(st + s2 * 120), (float)((0.7 + q * 0.15) * 180 / Math.PI));
-      }
+    // the dotted ring, turning faster when JARVIS talks
+    using (SolidBrush b = new SolidBrush(A(col, 0.75))) {
+      for (int i = 0; i < 48; i++) { double a = i / 48.0 * TAU + t * 0.4 * sp; float r0 = 140 * k, d = Math.Max(1.1f, 2.2f * k); g.FillEllipse(b, (float)(c + Math.Cos(a) * r0 - d / 2), (float)(c + Math.Sin(a) * r0 - d / 2), d, d); }
     }
-    // the ring of sound bars
-    using (Pen p = new Pen(A(hot, 0.6), 1.1f)) {
-      int bars = 56; double r0 = R * 1.72, top = R / 42.0 * 12;
-      for (int bi = 0; bi < bars; bi++) {
-        double an = bi / (double)bars * Math.PI * 2;
-        double amp = state == "speaking" ? 1.5 + Math.Abs(Math.Sin(bi * 0.7 + t * 11) * Math.Cos(bi * 0.23 - t * 5)) * top * (0.35 + voice)
-          : busy ? 2 + 1.5 * Math.Sin(bi * 0.5 + t * 8) : state == "listening" ? 1.2 + micLevel * top * Math.Abs(Math.Sin(bi + t * 6)) : 1 + 0.6 * Math.Sin(bi + t * 2);
-        amp = Math.Min(top, Math.Max(0.6, amp));
-        g.DrawLine(p, (float)(c + Math.Cos(an) * r0), (float)(c + Math.Sin(an) * r0), (float)(c + Math.Cos(an) * (r0 + amp)), (float)(c + Math.Sin(an) * (r0 + amp)));
+    // the voice arc: a faint track and the lit part, filling with the voice
+    HudArc(g, c, 122 * k, 0, TAU, A(col, 0.16), Math.Max(3f, 10 * k), false);
+    HudArc(g, c, 122 * k, -Math.PI / 2, (0.08 + v * 0.9) * TAU, A(hot, 1), Math.Max(3f, 10 * k), true);
+    for (int i = 0; i < 4; i++) { double a = i * TAU / 4 + t * 0.1; HudArc(g, c, 98 * k, a - 0.25, 0.5, A(hot, 0.9), 1.3f, false); }
+    HudArc(g, c, 90 * k, 0, TAU, A(col, 0.3), 0.7f, false);
+    // two marker arrows riding the outside
+    using (SolidBrush b = new SolidBrush(hot)) {
+      for (int i = 0; i < 2; i++) {
+        double a = t * 0.25 * sp + i * Math.PI; float mx = (float)(c + Math.Cos(a) * 226 * k), my = (float)(c + Math.Sin(a) * 226 * k), s2 = Math.Max(2.2f, 6 * k);
+        double ta = a + Math.PI / 2; Func<double, double, PointF> P = (x, y) => new PointF((float)(mx + x * Math.Cos(ta) - y * Math.Sin(ta)), (float)(my + x * Math.Sin(ta) + y * Math.Cos(ta)));
+        g.FillPolygon(b, new PointF[] { P(0, -s2), P(s2 * 0.8, s2 * 0.7), P(-s2 * 0.8, s2 * 0.7) });
       }
     }
     // JARVIS across the middle, with a light sweeping over it
