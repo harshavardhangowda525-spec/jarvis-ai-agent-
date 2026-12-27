@@ -151,7 +151,7 @@ export async function finish(userId: string, id: string, ok: boolean, error?: st
 /** A reply saying STOP (or similar) → never message that lead again. */
 export async function optOutByReply(userId: string, chatName: string, text: string) {
   if (!/^\s*(stop|unsubscribe|no thanks|not interested|don'?t (message|text|contact))\b/i.test(text)) return false;
-  const m = await db().outreachMessage.findFirst({ where: { userId, status: "sent", OR: [{ name: { equals: chatName, mode: "insensitive" } }, { to: { contains: chatName.replace(/\D/g, "").slice(-10) || "@@none" } }] }, orderBy: { sentAt: "desc" } });
+  const m = await db().outreachMessage.findFirst({ where: { userId, status: "sent", OR: [{ name: { equals: chatName } }, { to: { contains: chatName.replace(/\D/g, "").slice(-10) || "@@none" } }] }, orderBy: { sentAt: "desc" } });
   if (!m?.prospectId) return false;
   await db().prospect.update({ where: { id: m.prospectId }, data: { doNotContact: true } }).catch(() => {});
   await db().outreachMessage.updateMany({ where: { userId, prospectId: m.prospectId, status: { in: ["draft", "approved"] } }, data: { status: "skipped" } });

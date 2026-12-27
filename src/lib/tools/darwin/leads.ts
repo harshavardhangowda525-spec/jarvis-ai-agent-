@@ -81,9 +81,9 @@ export const darwinLeadsTool: ToolDefinition<Input> = {
         ...(input.source ? { source: input.source } : {}),
         ...(input.search
           ? { OR: [
-              { businessName: { contains: input.search, mode: "insensitive" } },
-              { category: { contains: input.search, mode: "insensitive" } },
-              { location: { contains: input.search, mode: "insensitive" } },
+              { businessName: { contains: input.search } },
+              { category: { contains: input.search } },
+              { location: { contains: input.search } },
             ] }
           : {}),
       },

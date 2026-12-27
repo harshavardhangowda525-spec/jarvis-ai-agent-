@@ -57,7 +57,7 @@ export async function storeRemoteMedia(
   }
 
   const media = await getDb().evMedia.create({
-    data: { userId, mimeType, data: bytes, prompt: prompt.slice(0, 4000) },
+    data: { userId, mimeType, data: new Uint8Array(bytes), prompt: prompt.slice(0, 4000) },
     select: { id: true },
   });
   const base = env.appUrl.replace(/\/$/, "");

@@ -1,7 +1,9 @@
 import "server-only";
 import { leadNumberOf } from "./numbers";
-import type { Prisma, RobinLead } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { RobinLead } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
+import { createManySkip } from "@/lib/db-lists";
 import { env } from "@/lib/env";
 import { recordActivity } from "@/lib/activity/record";
 import { validTz, todayIn, startOfDay, addDays } from "@/lib/activity/dates";
@@ -75,7 +77,7 @@ export async function listServices(userId: string) {
   const db = getDb();
   let rows = await db.robinService.findMany({ where: { userId }, orderBy: [{ position: "asc" }, { name: "asc" }] });
   if (!rows.length) {
-    await db.robinService.createMany({ data: DEFAULT_SERVICES.map((name, position) => ({ userId, name, position })), skipDuplicates: true });
+    await createManySkip(db.robinService as never, DEFAULT_SERVICES.map((name, position) => ({ userId, name, position })));
     rows = await db.robinService.findMany({ where: { userId }, orderBy: [{ position: "asc" }, { name: "asc" }] });
   }
   return rows;
@@ -106,7 +108,7 @@ export async function findDuplicate(userId: string, l: { darwinLeadId?: string |
   if (l.darwinLeadId) or.push({ darwinLeadId: l.darwinLeadId });
   const pk = phoneKeyOf(l.phone);
   if (pk) or.push({ phoneKey: pk });
-  if (l.email) or.push({ email: { equals: l.email.trim(), mode: "insensitive" } });
+  if (l.email) or.push({ email: { equals: l.email.trim() } });
   or.push({ fingerprint: fingerprintOf(l.businessName, l.city ?? l.address) });
   return db.robinLead.findFirst({ where: { userId, OR: or }, orderBy: { createdAt: "asc" } });
 }
@@ -276,7 +278,7 @@ export async function findLeadsByName(userId: string, query: string, take = 5): 
   const words = q.split(" ").filter((w) => w.length >= 2 && !["cafe", "the", "and", "shop", "store"].includes(w) || q.split(" ").length === 1);
   const db = getDb();
   const cands = await db.robinLead.findMany({
-    where: { userId, OR: [{ businessName: { contains: query.trim(), mode: "insensitive" } }, ...words.map((w) => ({ businessName: { contains: w, mode: "insensitive" as const } }))] },
+    where: { userId, OR: [{ businessName: { contains: query.trim() } }, ...words.map((w) => ({ businessName: { contains: w } }))] },
     take: 60, orderBy: { updatedAt: "desc" },
   });
   // filler words don't count when comparing names ("Physiotherapy Regain and Rehab Center" = "Regain Physiotherapy and Rehab")

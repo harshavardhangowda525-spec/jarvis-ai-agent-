@@ -82,8 +82,8 @@ export const memoryTool: ToolDefinition<z.infer<typeof schema>> = {
           where: {
             userId: ctx.userId,
             OR: [
-              { content: { contains: q, mode: "insensitive" } },
-              { key: { contains: q, mode: "insensitive" } },
+              { content: { contains: q } },
+              { key: { contains: q } },
             ],
           },
           orderBy: { updatedAt: "desc" },

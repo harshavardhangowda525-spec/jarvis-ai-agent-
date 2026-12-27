@@ -154,7 +154,7 @@ export async function findProspects(userId: string, f: { q?: string; status?: st
   return db().prospect.findMany({
     where: {
       userId, ...(f.status ? { status: f.status } : {}),
-      ...(f.q ? { OR: [{ businessName: { contains: f.q, mode: "insensitive" } }, { area: { contains: f.q, mode: "insensitive" } }, { category: { contains: f.q, mode: "insensitive" } }, { phone: { contains: f.q.replace(/\s/g, "") } }] } : {}),
+      ...(f.q ? { OR: [{ businessName: { contains: f.q } }, { area: { contains: f.q } }, { category: { contains: f.q } }, { phone: { contains: f.q.replace(/\s/g, "") } }] } : {}),
     },
     orderBy: [{ leadScore: "desc" }, { createdAt: "desc" }], take: Math.min(f.take ?? 200, 500),
   });

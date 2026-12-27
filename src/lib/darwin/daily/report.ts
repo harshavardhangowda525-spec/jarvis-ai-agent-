@@ -1,5 +1,5 @@
 import "server-only";
-import type { DarwinDailyRun } from "@prisma/client";
+import type { DarwinDailyRun } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { BUCKETS, type Bucket } from "./verify";
 
@@ -37,7 +37,7 @@ export interface DailyReport {
 
 export async function runLeads(run: Pick<DarwinDailyRun, "id" | "userId">) {
   return getDb().darwinLead.findMany({
-    where: { userId: run.userId, metadata: { path: ["dailyRunId"], equals: run.id } },
+    where: { userId: run.userId, metadata: { path: "$.dailyRunId", equals: run.id } },
     orderBy: [{ leadScore: "desc" }, { discoveredAt: "asc" }],
     select: { id: true, businessName: true, category: true, phone: true, email: true, leadScore: true, location: true, metadata: true },
   });

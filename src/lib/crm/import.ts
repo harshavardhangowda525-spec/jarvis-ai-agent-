@@ -41,7 +41,7 @@ const clean = (v: string | undefined) => (v ?? "").trim() || null;
  */
 async function existingFor(userId: string, l: { businessName: string; phone: string | null; email: string | null; city: string | null; address: string | null }) {
   return (await findDuplicate(userId, l))
-    ?? (await getDb().robinLead.findFirst({ where: { userId, businessName: { equals: l.businessName.trim(), mode: "insensitive" } } }));
+    ?? (await getDb().robinLead.findFirst({ where: { userId, businessName: { equals: l.businessName.trim() } } }));
 }
 const cellOf = (row: string[], m: Mapping, f: ImportField) => (m[f] === undefined ? null : clean(row[m[f]!]));
 const sourceId = (label?: string) => `import:${(label || "csv").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 24) || "csv"}`;

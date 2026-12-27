@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
         userId: user.id,
         archived: false,
         ...(agent && AGENTS.includes(agent) ? { agent } : {}),
-        ...(q ? { title: { contains: q, mode: "insensitive" } } : {}),
+        ...(q ? { title: { contains: q } } : {}),
       },
       orderBy: { updatedAt: "desc" },
       take: 100,

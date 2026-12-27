@@ -1,5 +1,5 @@
 import "server-only";
-import type { RobinLead } from "@prisma/client";
+import type { RobinLead } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { RobinError, advanceTo, logRobin, audit, mustLead, moveStage, dayBounds, userTz, type Source } from "./crm";
 import { CALL_OUTCOMES, CHANNELS, FOLLOWUP_ACTIONS, DEMO_TYPES, OUTCOME_LABEL, type Channel } from "./types";

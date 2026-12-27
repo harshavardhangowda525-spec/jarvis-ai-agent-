@@ -1,5 +1,6 @@
 import "server-only";
-import type { Prisma, RobinLead } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { RobinLead } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { createLead, moveStage, updateLead, userTz, type LeadPatch, type Source } from "@/lib/robin/crm";
 import { fmtWhen } from "@/lib/robin/engage";
@@ -67,8 +68,8 @@ export function whereFor(userId: string, f: CrmFilters, now = new Date()): Prism
   if (f.status && f.status !== "all") {
     and.push(f.status === "open" ? { stage: { notIn: [...stagesOf("converted"), ...stagesOf("rejected")] } } : { stage: { in: stagesOf(f.status) } });
   }
-  if (f.niche) and.push({ category: { equals: f.niche, mode: "insensitive" } });
-  if (f.location) and.push({ OR: [{ city: { contains: f.location, mode: "insensitive" } }, { address: { contains: f.location, mode: "insensitive" } }] });
+  if (f.niche) and.push({ category: { equals: f.niche } });
+  if (f.location) and.push({ OR: [{ city: { contains: f.location } }, { address: { contains: f.location } }] });
   if (f.source) and.push({ source: f.source });
   if (f.ids?.length) and.push({ id: { in: f.ids } });
   if (f.website === "has") and.push({ website: { not: null } });
@@ -87,10 +88,10 @@ export function whereFor(userId: string, f: CrmFilters, now = new Date()): Prism
   if (q) {
     const digits = q.replace(/\D/g, "");
     const or: Prisma.RobinLeadWhereInput[] = [
-      { businessName: { contains: q, mode: "insensitive" } }, { category: { contains: q, mode: "insensitive" } },
-      { city: { contains: q, mode: "insensitive" } }, { address: { contains: q, mode: "insensitive" } },
-      { email: { contains: q, mode: "insensitive" } }, { website: { contains: q, mode: "insensitive" } },
-      { instagram: { contains: q.replace(/^@/, ""), mode: "insensitive" } }, { notes: { contains: q, mode: "insensitive" } },
+      { businessName: { contains: q } }, { category: { contains: q } },
+      { city: { contains: q } }, { address: { contains: q } },
+      { email: { contains: q } }, { website: { contains: q } },
+      { instagram: { contains: q.replace(/^@/, "") } }, { notes: { contains: q } },
     ];
     if (digits.length >= 4) or.push({ phone: { contains: digits.slice(-10) } }, { phoneKey: { contains: digits.slice(-10) } });
     if (/^#?\d{1,6}$/.test(q)) or.push({ number: Number(q.replace("#", "")) });

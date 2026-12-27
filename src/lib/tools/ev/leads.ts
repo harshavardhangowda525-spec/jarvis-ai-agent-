@@ -46,8 +46,8 @@ export const evLeadsTool: ToolDefinition<Input> = {
       const leads = await db.darwinLead.findMany({
         where: {
           userId: ctx.userId,
-          ...(input.niche ? { category: { contains: input.niche, mode: "insensitive" } } : {}),
-          ...(input.location ? { location: { contains: input.location, mode: "insensitive" } } : {}),
+          ...(input.niche ? { category: { contains: input.niche } } : {}),
+          ...(input.location ? { location: { contains: input.location } } : {}),
         },
         orderBy: { discoveredAt: "desc" },
         take: input.limit ?? 25,

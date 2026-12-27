@@ -28,7 +28,7 @@ export async function GET(req: Request) {
     const contact = u.get("contact")?.trim();
     const where: Prisma.DarwinIgLeadWhereInput = {
       userId: user.id,
-      ...(q ? { OR: [{ businessName: { contains: q, mode: "insensitive" } }, { instagramUsername: { contains: q.replace(/^@/, ""), mode: "insensitive" } }, { category: { contains: q, mode: "insensitive" } }, { location: { contains: q, mode: "insensitive" } }] } : {}),
+      ...(q ? { OR: [{ businessName: { contains: q } }, { instagramUsername: { contains: q.replace(/^@/, "") } }, { category: { contains: q } }, { location: { contains: q } }] } : {}),
       ...(contact ? { contactStatus: contact } : {}),
       ...(u.get("high") === "1" ? { highPotential: true } : {}),
     };

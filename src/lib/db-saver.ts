@@ -1,5 +1,6 @@
 import "server-only";
-import type { AgentJob, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { AgentJob } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 
 /**

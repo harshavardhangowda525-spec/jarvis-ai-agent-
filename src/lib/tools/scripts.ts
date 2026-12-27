@@ -47,7 +47,9 @@ export const scriptOpenTool: ToolDefinition<z.infer<typeof openSchema>> = {
   activityLabel: "Opening a script",
   async execute(i, ctx) {
     const tags = i.kind && i.kind !== "any" ? [i.kind] : ["script"];
-    const notes = await getDb().note.findMany({ where: { userId: ctx.userId, tags: { hasEvery: ["script", ...tags.filter((t) => t !== "script")] } }, orderBy: { updatedAt: "desc" }, take: 20, select: { id: true, title: true } });
+    const want = ["script", ...tags.filter((t) => t !== "script")];
+    // tags are a JSON list on D1: match every tag here
+    const notes = (await getDb().note.findMany({ where: { userId: ctx.userId }, orderBy: { updatedAt: "desc" }, take: 300, select: { id: true, title: true, tags: true } })).filter((n) => want.every((t) => n.tags.includes(t))).slice(0, 20);
     const w = (i.which ?? "").toLowerCase();
     const n = w ? notes.find((x) => x.title.toLowerCase().includes(w)) : notes[0];
     if (!n) throw new ToolError(notes.length ? `Which one? ${notes.slice(0, 6).map((x) => x.title).join("; ")}` : "No saved scripts yet — ask me to write one.");

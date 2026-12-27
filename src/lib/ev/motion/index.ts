@@ -31,7 +31,7 @@ export async function makeMotion(userId: string, o: { prompt: string; aspect?: A
       bytes = r.mp4; mimeType = "video/mp4"; width = w; height = h; extra = { frames: r.frames };
     }
     const media = await getDb().evMedia.create({
-      data: { userId, mimeType, data: bytes, prompt: `${design.title} — ${o.prompt}`.slice(0, 4000), width, height },
+      data: { userId, mimeType, data: new Uint8Array(bytes), prompt: `${design.title} — ${o.prompt}`.slice(0, 4000), width, height },
       select: { id: true },
     });
     const url = `${env.appUrl.replace(/\/$/, "")}/api/ev/media/${media.id}${o.kind === "video" ? "?kind=video" : ""}`;

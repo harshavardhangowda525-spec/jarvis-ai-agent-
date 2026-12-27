@@ -1,7 +1,9 @@
 import "server-only";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type { Db as Client } from "@/lib/db";
 import { getDb } from "@/lib/db";
+import { createManySkip } from "@/lib/db-lists";
 import { audit } from "@/lib/robin/crm";
 import { darwinEvidence } from "@/lib/robin/darwin-sync";
 
@@ -18,7 +20,7 @@ import { darwinEvidence } from "@/lib/robin/darwin-sync";
  *   never removes a CRM lead with any contact history.
  */
 
-type Db = PrismaClient;
+type Db = Client;
 const VERSION = 1;
 
 /** Tables in restore order (parents before children). */
@@ -76,10 +78,8 @@ export async function restoreBackup(userId: string, id: string, db: Db = getDb()
   for (const t of TABLES) {
     const rows = parsed.data[t] ?? [];
     if (!rows.length) continue;
-    // createMany + skipDuplicates: only ids that don't exist are written
-    const model = (db as unknown as Record<Table, { createMany: (a: { data: unknown[]; skipDuplicates: boolean }) => Promise<{ count: number }> }>)[t];
-    const res = await model.createMany({ data: rows, skipDuplicates: true });
-    restored[t] = res.count;
+    // only ids that don't exist are written
+    restored[t] = await createManySkip((db as unknown as Record<Table, Parameters<typeof createManySkip>[0]>)[t], rows);
   }
   await audit(userId, "crm_restore", "backup", id, "user", { restored, safetyBackup: before.id });
   return { restored, safetyBackupId: before.id };
@@ -140,12 +140,14 @@ export async function clearDarwin(userId: string, o: { confirm: boolean; include
     await db.robinLead.updateMany({ where: { userId, darwinLeadId: d.id, evidence: { equals: Prisma.DbNull } }, data: { evidence: darwinEvidence(d) as Prisma.InputJsonValue } });
   }
   // remembered, so a cleared business is never "discovered" as new again
-  await db.darwinSeen.createMany({ data: darwin.map((d) => ({ userId, fingerprint: d.fingerprint, sourceRef: d.sourceRef })), skipDuplicates: true });
+  await createManySkip(db.darwinSeen as never, darwin.map((d) => ({ userId, fingerprint: d.fingerprint, sourceRef: d.sourceRef })));
   const { ids } = o.includeUntouchedCrm ? await untouchedCrmIds(db, userId) : { ids: [] as string[] };
-  const [leads, crm] = await db.$transaction([
+  await db.$transaction([
     db.darwinLead.deleteMany({ where: { userId } }), // follow-ups, messages and lead activity cascade
     db.robinLead.deleteMany({ where: { userId, id: { in: ids } } }),
   ]);
+  // the counts of what was asked to go (D1 also counts the rows a delete takes with it)
+  const leads = { count: darwin.length }, crm = { count: ids.length };
   const after = await clearPreview(userId, db);
   await audit(userId, "darwin_cleared", "lead", null, "user", { darwinLeads: leads.count, crmLeads: crm.count, backup: backup.id });
   return { cleared: true as const, removed: { darwinLeads: leads.count, crmLeads: crm.count }, backupId: backup.id, after };

@@ -39,7 +39,7 @@ export const darwinMapTool: ToolDefinition<Input> = {
         where: {
           userId: ctx.userId,
           ...(input.ids?.length ? { id: { in: input.ids } } : {}),
-          ...(input.name ? { businessName: { contains: input.name.trim(), mode: "insensitive" } } : {}),
+          ...(input.name ? { businessName: { contains: input.name.trim() } } : {}),
           ...(input.stage ? { stage: input.stage } : {}),
         },
         orderBy: { discoveredAt: "desc" }, take, select: SELECT,

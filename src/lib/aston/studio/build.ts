@@ -1,7 +1,8 @@
 import "server-only";
 import { existsSync, promises as fs } from "node:fs";
 import path from "node:path";
-import type { AgentJob, AstonProject, Prisma } from "@prisma/client";
+import type { AstonProject, Prisma } from "@prisma/client";
+import type { AgentJob } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { streamWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";

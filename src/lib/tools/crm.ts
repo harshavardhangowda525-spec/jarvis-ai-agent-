@@ -97,7 +97,7 @@ export const crmUpdateTool: ToolDefinition<z.infer<typeof updSchema>> = {
   async execute(i, ctx) {
     let id = i.id;
     if (!id && i.name) {
-      const hits = await getDb().prospect.findMany({ where: { userId: ctx.userId, businessName: { contains: i.name.trim(), mode: "insensitive" } }, take: 3, select: { id: true, businessName: true } });
+      const hits = await getDb().prospect.findMany({ where: { userId: ctx.userId, businessName: { contains: i.name.trim() } }, take: 3, select: { id: true, businessName: true } });
       if (hits.length > 1) throw new ToolError(`More than one lead matches "${i.name}": ${hits.map((h) => h.businessName).join("; ")}. Which one?`);
       id = hits[0]?.id;
     }
@@ -143,7 +143,7 @@ export const crmPlanCallsTool: ToolDefinition<z.infer<typeof planSchema>> = {
   async execute(i, ctx) {
     let ids: string[] | undefined;
     if (i.names?.length) {
-      const rows = await getDb().prospect.findMany({ where: { userId: ctx.userId, OR: i.names.map((n) => ({ businessName: { contains: n.trim(), mode: "insensitive" as const } })) }, select: { id: true }, take: 60 });
+      const rows = await getDb().prospect.findMany({ where: { userId: ctx.userId, OR: i.names.map((n) => ({ businessName: { contains: n.trim() } })) }, select: { id: true }, take: 60 });
       if (!rows.length) throw new ToolError(`None of those businesses are in the CRM.`);
       ids = rows.map((r) => r.id);
     }

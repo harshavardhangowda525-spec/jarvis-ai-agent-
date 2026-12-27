@@ -78,7 +78,7 @@ export const robinLeadsTool: ToolDefinition<z.infer<typeof leadsSchema>> = {
     const rows = await db.robinLead.findMany({
       where: {
         userId: ctx.userId,
-        ...(input.search ? { businessName: { contains: input.search, mode: "insensitive" as const } } : {}),
+        ...(input.search ? { businessName: { contains: input.search } } : {}),
         ...(f === "uncontacted" ? { lastContactAt: null, stage: { in: ["new", "qualified"] } } : {}),
         ...(f === "high_priority" ? { priority: "high", stage: { notIn: ["won", "lost", "not_interested", "do_not_contact"] } } : {}),
       },

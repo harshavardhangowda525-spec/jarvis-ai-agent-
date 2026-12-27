@@ -3,6 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import os from "node:os";
 import type { PhoneLink } from "@prisma/client";
 import { getDb } from "@/lib/db";
+import { createManySkip } from "@/lib/db-lists";
 import { JOB_AGENT_NAME, type JobAgent } from "@/lib/jobs/brief";
 import { listCenter } from "@/lib/approvals/center";
 import { localClock } from "@/lib/ev/daily/schedule";
@@ -174,7 +175,7 @@ export async function collect(userId: string, link: PhoneLink) {
       rows.push({ key: `approval:${a.kind}:${a.id}:${a.createdAt}`, kind: "approval", text: `Needs your approval - ${name(a.agent)}: ${clip(a.title, 90)}` });
     }
   }
-  if (rows.length) await db().phoneEvent.createMany({ data: rows.map((r) => ({ userId, ...r })), skipDuplicates: true });
+  if (rows.length) await createManySkip(db().phoneEvent as never, rows.map((r) => ({ userId, ...r })));
   return rows.length;
 }
 

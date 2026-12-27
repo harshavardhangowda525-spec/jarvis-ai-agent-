@@ -1,5 +1,5 @@
 import "server-only";
-import type { DarwinLead } from "@prisma/client";
+import type { DarwinLead } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { audit, createLead, loadSettings, logRobin, advanceTo, type LeadInput, type Source } from "./crm";
 
@@ -62,7 +62,7 @@ export interface SyncResult { imported: number; duplicates: number; names: strin
  */
 export async function syncFromDarwin(userId: string, o: { ids?: string[]; limit?: number; source?: Source } = {}): Promise<SyncResult> {
   const db = getDb();
-  const known = await db.robinLead.findMany({ where: { userId, OR: [{ darwinLeadId: { not: null } }, { darwinAliases: { isEmpty: false } }] }, select: { darwinLeadId: true, darwinAliases: true } });
+  const known = await db.robinLead.findMany({ where: { userId, OR: [{ darwinLeadId: { not: null } }, { darwinAliases: { not: [] } }] }, select: { darwinLeadId: true, darwinAliases: true } });
   const seen = new Set(known.flatMap((k) => [k.darwinLeadId, ...k.darwinAliases].filter(Boolean) as string[]));
   const limit = Math.min(o.limit ?? 200, 500);
   const where = { userId, ...(o.ids ? { id: { in: o.ids } } : {}), ...(seen.size ? { id: { notIn: [...seen], ...(o.ids ? { in: o.ids } : {}) } } : {}) };
@@ -76,7 +76,7 @@ export async function syncFromDarwin(userId: string, o: { ids?: string[]; limit?
     if (duplicate) {
       res.duplicates++;
       if (lead.darwinLeadId !== d.id && !lead.darwinAliases.includes(d.id)) {
-        await db.robinLead.update({ where: { id: lead.id }, data: { darwinAliases: { push: d.id } } });
+        await db.robinLead.update({ where: { id: lead.id }, data: { darwinAliases: [...lead.darwinAliases, d.id] } });
       }
       continue;
     }

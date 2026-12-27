@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
     const problem = enrollmentProblem(body.samples);
     if (problem) return fail(problem, 422);
 
-    const sealed = sealTemplate(body.samples.map((s) => s.descriptor));
+    const s0 = sealTemplate(body.samples.map((s) => s.descriptor));
+    const sealed = { ...s0, data: new Uint8Array(s0.data), iv: new Uint8Array(s0.iv), tag: new Uint8Array(s0.tag) };
     const keyId = templateKeyId();
     const row = await getDb().faceTemplate.upsert({
       where: { userId_keyId: { userId: user.id, keyId } },

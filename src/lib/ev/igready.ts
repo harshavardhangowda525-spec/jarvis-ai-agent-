@@ -59,7 +59,7 @@ export async function prepareImageForInstagram(userId: string, imageUrl: string)
     .toBuffer();
 
   const media = await getDb().evMedia.create({
-    data: { userId, mimeType: "image/jpeg", data: jpeg, prompt: "Instagram-ready copy" },
+    data: { userId, mimeType: "image/jpeg", data: new Uint8Array(jpeg), prompt: "Instagram-ready copy" },
     select: { id: true },
   });
   const notes = [

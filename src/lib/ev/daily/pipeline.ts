@@ -1,6 +1,7 @@
 import "server-only";
 import sharp from "sharp";
-import type { EvDaily, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { EvDaily } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { recordActivity } from "@/lib/activity/record";
@@ -284,7 +285,7 @@ async function stepImage(p: EvDaily, deps: DailyDeps, log: DailyLogEntry[]): Pro
   }
   if (direct) {
     const img = await deps.image(prompt, p.userId);
-    const media = await getDb().evMedia.create({ data: { userId: p.userId, mimeType: img.mimeType, data: img.bytes, prompt: prompt.slice(0, 4000) }, select: { id: true } });
+    const media = await getDb().evMedia.create({ data: { userId: p.userId, mimeType: img.mimeType, data: new Uint8Array(img.bytes), prompt: prompt.slice(0, 4000) }, select: { id: true } });
     log.push(entry(deps.now(), "creative", `Generated the post image (${img.provider}).`));
     await save(p.id, { imageMediaId: media.id, imageUrl: mediaUrl(media.id), imageProvider: img.provider, stage: "video", error: null }, log);
   }
@@ -318,7 +319,7 @@ function wantsMagicHour(p: EvDaily, deps: DailyDeps): boolean {
 
 async function renderAndStore(p: EvDaily, deps: DailyDeps, base: { kind: "image" | "video"; bytes: Buffer }) {
   const reel = await deps.reel({ base, hook: p.hook ?? "", beats: p.beats, cta: p.cta ?? "", seconds: 12, variant: p.variant });
-  const media = await getDb().evMedia.create({ data: { userId: p.userId, mimeType: reel.mimeType, data: reel.bytes, prompt: `EV Reel · ${p.topic}`.slice(0, 4000), width: reel.width, height: reel.height }, select: { id: true } });
+  const media = await getDb().evMedia.create({ data: { userId: p.userId, mimeType: reel.mimeType, data: new Uint8Array(reel.bytes), prompt: `EV Reel · ${p.topic}`.slice(0, 4000), width: reel.width, height: reel.height }, select: { id: true } });
   return { id: media.id, url: mediaUrl(media.id, true), seconds: reel.seconds, size: reel.bytes.length };
 }
 

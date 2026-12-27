@@ -20,10 +20,9 @@ import os from "node:os";
 import net from "node:net";
 import path from "node:path";
 import crypto from "node:crypto";
-import { fileURLToPath } from "node:url";
-import { retireOldUltronProvider, stopPort, probeDatabase, pendingMigrations, repairDatabase, describeDbError, cloudAiKeys, prismaClientMatches, resolveKeys, pruneBuildCache } from "./local-helpers.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { retireOldUltronProvider, stopPort, cloudAiKeys, prismaClientMatches, resolveKeys, pruneBuildCache } from "./local-helpers.mjs";
 import { ensureSecret, searxngAnswers, startDocker } from "./searxng.mjs";
-import { tuneDatabaseUrl } from "./db-url.mjs";
 import { ensureVoice } from "./voice-setup.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -127,7 +126,7 @@ const edithEnv = readEnv(path.join(EDITH, ".env"));
 const isPlaceholder = (v) => !v || !v.trim() || /^\[sensitive\]$/i.test(v.trim());
 // AUTH_SECRET only signs logins made on THIS PC (separate from Vercel's), so if
 // Vercel withheld it, create a private one here and keep it in .env.local.
-if (appEnv.DATABASE_URL && isPlaceholder(appEnv.AUTH_SECRET)) {
+if (appEnv.D1_URL && isPlaceholder(appEnv.AUTH_SECRET)) {
   const secret = crypto.randomBytes(48).toString("base64url");
   const file = path.join(ROOT, ".env.local");
   const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
@@ -136,7 +135,7 @@ if (appEnv.DATABASE_URL && isPlaceholder(appEnv.AUTH_SECRET)) {
   appEnv.AUTH_SECRET = secret;
   say("  Created a private sign-in secret for this PC (AUTH_SECRET in .env.local).");
 }
-if (!appEnv.DATABASE_URL || !appEnv.AUTH_SECRET) {
+if (!appEnv.D1_URL || !appEnv.AUTH_SECRET) {
   die(
     "JARVIS needs your app settings (database, keys) in a .env.local file here.\n" +
     "  Easiest — copy them from Vercel (one time):\n" +
@@ -146,19 +145,14 @@ if (!appEnv.DATABASE_URL || !appEnv.AUTH_SECRET) {
     "  Then run  npm run local  again.",
   );
 }
-// Vercel won't hand out values marked "Sensitive" — `vercel env pull` writes a
-// blank/placeholder instead, which only fails later at login. Catch it here.
-const dbUrl = appEnv.DATABASE_URL.trim();
-if (!/^postgres(ql)?:\/\//i.test(dbUrl)) {
-  const shown = dbUrl ? `"${dbUrl.slice(0, 12)}…"` : "empty";
+// The database is Cloudflare D1, reached through the jarvis-db Worker (D1_URL + D1_KEY, the same as Vercel's).
+// Vercel won't hand out values marked "Sensitive" — `vercel env pull` writes a blank instead. Catch it here.
+const d1Url = String(appEnv.D1_URL ?? "").trim(), d1Key = String(appEnv.D1_KEY ?? "").trim();
+if (!/^https:\/\//i.test(d1Url) || isPlaceholder(d1Key)) {
   die(
-    `DATABASE_URL in .env.local isn't a database address (it starts with ${shown}).\n` +
-    "  Vercel doesn't copy values marked \"Sensitive\" to your PC. Paste the real one by hand:\n" +
-    "    1. Open console.neon.tech → your project → Dashboard → Connect (or Connection string).\n" +
-    "    2. Copy the connection string that starts with postgresql://  (the pooled one is fine).\n" +
-    "       Copy ONLY the address — not the  psql '…'  wrapper around it.\n" +
-    "    3. In .env.local, set the line to:   DATABASE_URL=\"postgresql://…\"\n" +
-    "  (Or on Vercel → Settings → Environment Variables → DATABASE_URL → the eye icon, if it's shown.)\n" +
+    "D1_URL / D1_KEY in .env.local are missing or blank (the database's address and key).\n" +
+    "  Copy them from Vercel → Settings → Environment Variables (D1_URL and D1_KEY) into .env.local:\n" +
+    "    D1_URL=\"https://jarvis-db….workers.dev\"\n    D1_KEY=\"…\"\n" +
     "  Then run  npm run local  again.",
   );
 }
@@ -287,49 +281,16 @@ if (!built || (head && stamp !== head) || process.argv.includes("--rebuild")) {
   if (head) fs.writeFileSync(stampFile, head);
 }
 
-// ---- 3b. can this PC reach the database? (Neon sleeps when idle — this also wakes it) -------
+// ---- 3b. can this PC reach the database (Cloudflare D1)? Then add anything this version needs -------
 {
-  const db = await probeDatabase(ROOT, dbUrl);
-  if (db.ok) {
-    say(`  Database: connected (${db.ms > 4000 ? `it was asleep — woke up in ${(db.ms / 1000).toFixed(1)} s` : `${db.ms} ms`})`);
-    // this version's database changes (e.g. RUBIN's lead numbers) — applied once per update, safe to repeat
-    // Ask the database itself which of this version's changes it still needs (never trust a
-    // stamp alone — an update that failed once must not leave tables missing for good).
-    // First: add anything this version needs that the database is missing (e.g. "column payload
-    // does not exist" after an update that failed part-way) — additive, safe to repeat.
-    const fix = await repairDatabase(ROOT, dbUrl);
-    if (fix?.error) say(`  ! Couldn't check the database tables: ${fix.error}`);
-    else if (fix) {
-      if (fix.repaired.length) say(`  Database: added what it was missing (${fix.repaired.join(", ")}).`);
-      for (const f of fix.failed) say(`  ! Database change ${f.name} couldn't be added: ${f.error}`);
-    }
-    const before = await pendingMigrations(ROOT, dbUrl);
-    const needed = !before || before.missing.length > 0 || before.failed.length > 0 || process.argv.includes("--migrate");
-    if (needed) {
-      say(`  Updating the database for this version…${before?.missing.length ? ` (${before.missing.length} change${before.missing.length === 1 ? "" : "s"}: ${before.missing.join(", ")})` : ""}`);
-      // a pooled Neon address can't run migrations — use the direct one; and give a sleeping
-      // Neon database time to wake up (Prisma's own default gives up after 5 seconds)
-      const migrate = () => spawnSync(process.execPath, [path.join(ROOT, "node_modules", "prisma", "build", "index.js"), "migrate", "deploy"], {
-        cwd: ROOT, stdio: "inherit", timeout: 180_000,
-        env: { ...process.env, DATABASE_URL: tuneDatabaseUrl(dbUrl.replace("-pooler.", ".")) },
-      });
-      let r = migrate();
-      if (r.status !== 0) {
-        say("  The database didn't answer in time — waking it up and trying once more…");
-        await probeDatabase(ROOT, dbUrl.replace("-pooler.", "."));
-        await repairDatabase(ROOT, dbUrl).catch(() => null); // finishes a change that failed part-way before
-        r = migrate();
-      }
-      const after = await pendingMigrations(ROOT, dbUrl);
-      if (r.status === 0 && after && !after.missing.length) say("  Database is up to date.");
-      else {
-        say("  ! The database couldn't be updated — some features will fail with \"column/table does not exist\" until it is.");
-        if (after?.failed.length) say(`    A database change failed part-way: ${after.failed.join(", ")}. Send the error lines above to get it fixed.`);
-        else if (after?.missing.length) say(`    Still missing: ${after.missing.join(", ")}. Send the error lines above, or run  npm run local -- --migrate  to try again.`);
-      }
-    }
+  const t = Date.now();
+  const r = await fetch(d1Url, { method: "POST", headers: { authorization: `Bearer ${d1Key}`, "content-type": "application/json" }, body: JSON.stringify({ sql: "select 1" }), signal: AbortSignal.timeout(20_000) }).catch((e) => ({ ok: false, status: 0, e }));
+  if (r.ok) {
+    say(`  Database: Cloudflare D1, connected (${Date.now() - t} ms)`);
+    const { sync } = await import(pathToFileURL(path.join(ROOT, "scripts", "d1-sync.mjs")).href);
+    await sync({ url: d1Url, key: d1Key, log: (m) => say(`  ${m.replace(/^\[d1\] /, "")}`) }).catch((e) => say(`  ! Couldn't update the database: ${e.message}`));
   } else {
-    say(`  ! Database: can't connect right now.\n    ${describeDbError(db.error) ?? db.error.split("\n").filter(Boolean).pop()}`);
+    say(`  ! Database: can't reach Cloudflare D1 right now (${r.status === 401 ? "D1_KEY is wrong" : r.status ? `answered ${r.status}` : "no connection"}).`);
     say("    JARVIS will still start and keeps retrying, but sign-in and saving need the database.");
   }
 }
@@ -546,7 +507,8 @@ start("jarvis", [nextBin, "start", "-p", String(PORT)], {
     ...keys.values,
     // EV's images must stay publicly reachable for Instagram — keep the Vercel address.
     APP_URL: appEnv.APP_URL || edithEnv.JARVIS_URL || "",
-    DATABASE_URL: dbUrl,
+    D1_URL: d1Url,
+    D1_KEY: d1Key,
     AUTH_SECRET: appEnv.AUTH_SECRET,
     CRON_SECRET: cronSecret,
     // Google (Gmail, Calendar, Drive): hand the values over directly, so a blank

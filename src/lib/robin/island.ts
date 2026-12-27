@@ -1,5 +1,5 @@
 import "server-only";
-import type { RobinLead } from "@prisma/client";
+import type { RobinLead } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { parseRobinCommand, parseWhen, type LeadFilter } from "./command";
 import { CONFIRM_STAGES, STAGE_LABEL, isStage, nodeOf, type Stage } from "./types";

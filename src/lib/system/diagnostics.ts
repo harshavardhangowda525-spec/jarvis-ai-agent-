@@ -264,12 +264,12 @@ export function plan(userId: string, probe: ClientProbe, deps: DiagnosticDeps): 
     return ms > 15_000 ? warn(`slowest: ${slow.tool} averages ${(ms / 1000).toFixed(1)} s`) : ok(`slowest: ${slow.tool} averages ${(ms / 1000).toFixed(1)} s`);
   });
   add("performance", "core", "Database size", async () => {
-    const r = await db.$queryRaw<{ size: bigint }[]>`SELECT pg_database_size(current_database()) AS size`;
+    const r = await db.$queryRaw<{ size: number | bigint }[]>`SELECT page_count * page_size AS size FROM pragma_page_count(), pragma_page_size()`;
     const bytes = Number(r[0]?.size ?? 0);
-    return bytes > 400 * 1024 * 1024 ? warn(`${mb(bytes)} — close to a 512 MB free-tier limit`) : ok(mb(bytes));
+    return bytes > 400 * 1024 * 1024 ? warn(`${mb(bytes)} — close to D1's 500 MB free limit`) : ok(mb(bytes));
   });
   add("performance", "core", "Media kept in the database", async () => {
-    const r = await db.$queryRaw<{ size: bigint }[]>`SELECT pg_total_relation_size('"EvMedia"') AS size`;
+    const r = await db.$queryRaw<{ size: number | bigint | null }[]>`SELECT sum(length("data")) AS size FROM "EvMedia"`;
     const bytes = Number(r[0]?.size ?? 0);
     const n = await db.evMedia.count();
     return bytes > 150 * 1024 * 1024 ? warn(`${n} files, ${mb(bytes)} — nothing is ever removed`) : info(`${n} files, ${mb(bytes)}`);

@@ -1,5 +1,6 @@
 import "server-only";
-import type { AgentJob, FridayProject } from "@prisma/client";
+import type { FridayProject } from "@prisma/client";
+import type { AgentJob } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
@@ -46,10 +47,10 @@ const STOP = new Set(["make", "model", "create", "build", "design", "render", "f
 export async function gatherSpecs(userId: string, text: string): Promise<{ lines: string[]; sources: string[] }> {
   const terms = [...new Set((text.toLowerCase().match(/[a-z0-9]{4,}/g) ?? []).filter((t) => !STOP.has(t)))].slice(0, 8);
   if (!terms.length) return { lines: [], sources: [] };
-  const or = terms.flatMap((t) => [{ content: { contains: t, mode: "insensitive" as const } }]);
+  const or = terms.flatMap((t) => [{ content: { contains: t } }]);
   const [mems, notes] = await Promise.all([
     getDb().memory.findMany({ where: { userId, OR: or }, orderBy: { updatedAt: "desc" }, take: 20, select: { key: true, content: true } }),
-    getDb().note.findMany({ where: { userId, OR: [...or, ...terms.map((t) => ({ title: { contains: t, mode: "insensitive" as const } }))] }, orderBy: { updatedAt: "desc" }, take: 10, select: { title: true, content: true } }),
+    getDb().note.findMany({ where: { userId, OR: [...or, ...terms.map((t) => ({ title: { contains: t } }))] }, orderBy: { updatedAt: "desc" }, take: 10, select: { title: true, content: true } }),
   ]);
   const relevant = (s: string) => {
     const hits = terms.filter((t) => s.toLowerCase().includes(t));

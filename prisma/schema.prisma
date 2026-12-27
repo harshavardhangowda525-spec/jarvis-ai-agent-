@@ -1,5 +1,5 @@
 // JARVIS AI — Prisma schema
-// PostgreSQL (Supabase / Neon / RDS / local). Per-user isolation enforced in
+// Cloudflare D1 (SQLite). Per-user isolation enforced in
 // application layer; RLS-friendly design (every user-owned row carries userId).
 
 generator client {
@@ -7,8 +7,9 @@ generator client {
 }
 
 datasource db {
-  provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // Cloudflare D1 (SQLite), reached through the jarvis-db Worker (src/lib/d1-remote.ts). The url is only for the CLI.
+  provider = "sqlite"
+  url      = "file:./d1-local.db"
 }
 
 model User {
@@ -160,7 +161,7 @@ model Message {
   conversationId String
   userId         String
   role           String // user | assistant | tool | system
-  content        String   @db.Text
+  content        String  
   // Structured tool-call / tool-result payloads (JSON) for replay + audit.
   toolCalls      Json?
   toolResults    Json?
@@ -177,7 +178,7 @@ model Memory {
   id         String    @id @default(cuid())
   userId     String
   key        String? // optional short label, e.g. "company"
-  content    String    @db.Text
+  content    String   
   source     String    @default("user") // user | agent
   /// note | objective | project | client_requirement | decision | preference | responsibility | workflow | rejected | deadline | research
   kind       String    @default("note")
@@ -201,7 +202,7 @@ model Task {
   id          String    @id @default(cuid())
   userId      String
   title       String
-  details     String?   @db.Text
+  details     String?  
   status      String    @default("pending") // pending | done
   priority    String    @default("normal") // low | normal | high
   dueAt       DateTime?
@@ -218,8 +219,9 @@ model Note {
   id        String   @id @default(cuid())
   userId    String
   title     String   @default("Untitled note")
-  content   String   @db.Text
-  tags      String[] @default([])
+  content   String  
+  /// a list (string[]), stored as JSON on D1
+  tags      Json @default("[]")
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -235,7 +237,7 @@ model ToolLog {
   input      Json?
   output     Json?
   status     String   @default("ok") // ok | error | denied
-  error      String?  @db.Text
+  error      String? 
   durationMs Int?
   createdAt  DateTime @default(now())
 
@@ -259,10 +261,10 @@ model EvContent {
   niche       String? // gyms | cafes | restaurants | salons | ...
   theme       String? // content theme / angle
   title       String    @default("")
-  caption     String?   @db.Text
-  hook        String?   @db.Text
-  cta         String?   @db.Text
-  body        String?   @db.Text // full script / preview / message body
+  caption     String?  
+  hook        String?  
+  cta         String?  
+  body        String?   // full script / preview / message body
   fingerprint String // normalized hash for near-duplicate detection
   metadata    Json?
   scheduledAt DateTime?
@@ -286,7 +288,7 @@ model EvMedia {
   userId    String
   mimeType  String   @default("image/png")
   data      Bytes
-  prompt    String   @db.Text
+  prompt    String  
   width     Int?
   height    Int?
   createdAt DateTime @default(now())
@@ -328,11 +330,12 @@ model DarwinLead {
   serviceInterest String? // e.g. "Website", "Mobile app" (user-entered)
   assignedTo      String?
   opportunityType String? // no_website | outdated_website | no_app | ... (AI analysis)
-  notes           String?   @db.Text
+  notes           String?  
   nextFollowUpAt  DateTime?
   // Which fields are source-VERIFIED facts (the rest of the analysis is AI).
-  verifiedFields  String[]  @default([])
-  aiAnalysis      String?   @db.Text // clearly-labeled AI opportunity analysis
+  /// a list (string[]), stored as JSON on D1
+  verifiedFields  Json  @default("[]")
+  aiAnalysis      String?   // clearly-labeled AI opportunity analysis
   leadScore       Int? // AI analysis, never presented as verified fact
   fingerprint     String
   metadata        Json?
@@ -383,7 +386,7 @@ model DarwinActivity {
   userId    String
   leadId    String?
   type      String // discovered | qualified | stage_changed | note | message_drafted | message_sent | message_failed | reply_received | followup_scheduled | followup_completed
-  detail    String   @db.Text
+  detail    String  
   meta      Json?
   createdAt DateTime @default(now())
 
@@ -400,7 +403,7 @@ model DarwinFollowUp {
   leadId      String
   dueAt       DateTime
   reason      String?
-  message     String?   @db.Text
+  message     String?  
   priority    String    @default("normal") // low | normal | high
   status      String    @default("pending") // pending | completed | cancelled
   createdAt   DateTime  @default(now())
@@ -419,7 +422,7 @@ model DarwinMessage {
   leadId     String
   channel    String    @default("email") // email | instagram_dm | note
   subject    String?
-  body       String    @db.Text
+  body       String   
   // draft | approval_required | sending | sent | delivered | failed | replied
   status     String    @default("draft")
   externalId String? // provider message id when actually sent
@@ -439,8 +442,8 @@ model Integration {
   userId       String
   provider     String // gmail | gcalendar | gdrive | github | slack | notion | ...
   status       String    @default("disconnected") // connected | disconnected
-  accessToken  String?   @db.Text // encrypted at rest in production
-  refreshToken String?   @db.Text
+  accessToken  String?   // encrypted at rest in production
+  refreshToken String?  
   scope        String?
   expiresAt    DateTime?
   metadata     Json?
@@ -460,8 +463,8 @@ model NiosNotice {
   id          String    @id @default(cuid())
   userId      String
   source      String // main | sdmis | voc | results | rc-<centre> | extra
-  title       String    @db.Text
-  url         String    @db.Text
+  title       String   
+  url         String   
   dateText    String?
   publishedAt DateTime?
   category    String    @default("general") // exam | result | admission | fee | general
@@ -550,8 +553,8 @@ model ActivityEvent {
   date        String // YYYY-MM-DD in the user's timezone at the time
   category    String // command | task | development | business | marketing | communication | agent | file | error | solution | decision | notice | conversation
   agent       String // JARVIS | DARWIN | EV | ULTRON | HUMANOID | …
-  action      String   @db.Text
-  result      String?  @db.Text
+  action      String  
+  result      String? 
   status      String   @default("info") // success | failed | info
   importance  Int      @default(2) // 1 minor … 5 critical
   project     String?
@@ -573,7 +576,7 @@ model DailySummary {
   date        String // YYYY-MM-DD
   timezone    String
   data        Json
-  narrative   String    @db.Text
+  narrative   String   
   stats       Json
   eventCount  Int
   lastEventAt DateTime?
@@ -599,21 +602,23 @@ model EvDaily {
   // plan | rewrite_caption | rewrite_tone | rewrite_video | image | image_wait | video | video_wait | qc | ready | publishing | done
   stage           String    @default("plan")
   trigger         String    @default("schedule") // schedule | manual | reject | regenerate | another | caption | tone | video | retry
-  instruction     String?   @db.Text
+  instruction     String?  
   contentType     String    @default("Reel + post")
   niche           String?
   service         String?
   format          String?
   topic           String    @default("")
-  angle           String?   @db.Text
-  hook            String?   @db.Text
-  caption         String?   @db.Text
+  angle           String?  
+  hook            String?  
+  caption         String?  
   cta             String?
-  hashtags        String[]
-  beats           String[]
-  creativeConcept String?   @db.Text
-  videoConcept    String?   @db.Text
-  imagePrompt     String?   @db.Text
+  /// a list (string[]), stored as JSON on D1
+  hashtags        Json @default("[]")
+  /// a list (string[]), stored as JSON on D1
+  beats           Json @default("[]")
+  creativeConcept String?  
+  videoConcept    String?  
+  imagePrompt     String?  
   imageMediaId    String?
   imageUrl        String?
   imageProvider   String?
@@ -626,14 +631,14 @@ model EvDaily {
   variant         Int       @default(0) // Reel motion style
   postingTime     String? // HH:MM planned, local
   qc              Json?
-  error           String?   @db.Text
+  error           String?  
   attempts        Int       @default(0)
   log             Json?
   contentId       String? // mirror in EvContent (EV memory)
   postMediaId     String?
   reelContainerId String?
   reelMediaId     String?
-  publishError    String?   @db.Text
+  publishError    String?  
   lockedUntil     DateTime?
   readyAt         DateTime?
   approvedAt      DateTime?
@@ -661,7 +666,8 @@ model DarwinDailyRun {
   status          String    @default("running")
   config          Json // locations, categories, radius, verification settings used
   comboIndex      Int       @default(0)
-  exhaustedCombos String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  exhaustedCombos Json  @default("[]")
   verified        Int       @default(0)
   candidates      Int       @default(0)
   duplicates      Int       @default(0)
@@ -678,10 +684,11 @@ model DarwinDailyRun {
   outOfArea       Int       @default(0)
   errors          Int       @default(0)
   apiRequests     Json? // { geoapify, google, search }
-  reasons         String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  reasons         Json  @default("[]")
   log             Json?
   report          Json?
-  lastError       String?   @db.Text
+  lastError       String?  
   lockedUntil     DateTime?
   startedAt       DateTime  @default(now())
   completedAt     DateTime?
@@ -707,7 +714,8 @@ model DarwinCandidate {
   address     String?
   status      String // website_exists | unclear | temporarily_unavailable | closed | no_phone | out_of_area
   website     String?
-  reasons     String[] @default([])
+  /// a list (string[]), stored as JSON on D1
+  reasons     Json @default("[]")
   runDate     String
   checkedAt   DateTime @default(now())
 
@@ -729,7 +737,8 @@ model RobinLead {
   id               String    @id @default(cuid())
   userId           String
   darwinLeadId     String? // the DARWIN lead it came from (no FK: CRM history outlives it)
-  darwinAliases    String[]  @default([]) // other DARWIN records found to be this same business
+  /// a list (string[]), stored as JSON on D1
+  darwinAliases    Json  @default("[]") // other DARWIN records found to be this same business
   number           Int? // the lead's short number for this user (1, 2, 3 …) — "follow up with 7"
   businessName     String
   category         String?
@@ -767,7 +776,7 @@ model RobinLead {
   assignedTo       String?
   lastContactAt    DateTime?
   nextFollowUpAt   DateTime?
-  notes            String?   @db.Text
+  notes            String?  
   lostReason       String?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
@@ -829,7 +838,7 @@ model RobinActivity {
   userId    String
   leadId    String?
   type      String // imported | qualified | stage | call | whatsapp | instagram | email | reply | followup_* | demo_* | quotation_* | client_* | payment | note
-  detail    String   @db.Text
+  detail    String  
   meta      Json?
   createdAt DateTime @default(now())
 
@@ -851,7 +860,7 @@ model RobinInteraction {
   outcome    String? // call: no_answer | busy | wrong_number | spoke | interested | not_interested | call_later | wants_demo | wants_quotation; message: replied | no_reply | …
   status     String   @default("logged") // opened | logged | sent | delivered | failed | received
   subject    String?
-  notes      String?  @db.Text
+  notes      String? 
   externalId String?
   occurredAt DateTime @default(now())
   createdAt  DateTime @default(now())
@@ -870,7 +879,7 @@ model RobinFollowUp {
   action      String    @default("call") // call | whatsapp | email | instagram | meeting | task
   dueAt       DateTime
   priority    String    @default("medium") // high | medium | low
-  notes       String?   @db.Text
+  notes       String?  
   status      String    @default("pending") // pending | completed | cancelled
   completedAt DateTime?
   remindedAt  DateTime? // the reminder email went out (once)
@@ -888,7 +897,7 @@ model RobinDemo {
   leadId          String
   scheduledAt     DateTime
   demoType        String    @default("online") // online | in_person | phone
-  notes           String?   @db.Text
+  notes           String?  
   status          String    @default("scheduled") // scheduled | completed | cancelled | rescheduled
   remindedAt      DateTime?
   emailRemindedAt DateTime? // the reminder email went out (once)
@@ -914,8 +923,8 @@ model RobinQuotation {
   taxAmount    Float     @default(0)
   total        Float
   validUntil   DateTime?
-  paymentTerms String?   @db.Text
-  notes        String?   @db.Text
+  paymentTerms String?  
+  notes        String?  
   sentAt       DateTime?
   acceptedAt   DateTime?
   rejectedAt   DateTime?
@@ -961,7 +970,7 @@ model RobinClient {
   status        String    @default("active") // active | completed | maintenance | inactive
   startDate     DateTime?
   deliveryDate  DateTime?
-  notes         String?   @db.Text
+  notes         String?  
   convertedAt   DateTime  @default(now())
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -1052,7 +1061,8 @@ model GateCredential {
   credentialId String    @unique // base64url credential id
   publicKey    Bytes // COSE public key — not biometric data
   counter      BigInt    @default(0)
-  transports   String[]
+  /// a list (string[]), stored as JSON on D1
+  transports   Json @default("[]")
   label        String
   createdAt    DateTime  @default(now())
   lastUsedAt   DateTime?
@@ -1119,7 +1129,8 @@ model DarwinIgRun {
   // running | completed | partial | needs_setup
   status        String    @default("running")
   comboIndex    Int       @default(0)
-  exhausted     String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  exhausted     Json  @default("[]")
   /// businesses looked at (new to DARWIN)
   found         Int       @default(0)
   igVerified    Int       @default(0)
@@ -1133,9 +1144,10 @@ model DarwinIgRun {
   noInstagram   Int       @default(0)
   websiteFound  Int       @default(0)
   apiRequests   Json?
-  reasons       String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  reasons       Json  @default("[]")
   log           Json?
-  lastError     String?   @db.Text
+  lastError     String?  
   lockedUntil   DateTime?
   startedAt     DateTime  @default(now())
   completedAt   DateTime?
@@ -1163,13 +1175,15 @@ model DarwinIgLead {
   instagramUrl      String
   /// verified (only verified accounts are saved)
   instagramStatus   String    @default("verified")
-  instagramEvidence String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  instagramEvidence Json  @default("[]")
   followers         Int?
   posts             Int?
   instagramActivity String?
   /// no_official_website (only confirmed absences are saved)
   websiteStatus     String    @default("no_official_website")
-  websiteReasons    String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  websiteReasons    Json  @default("[]")
   qualityScore      Int       @default(0)
   highPotential     Boolean   @default(false)
   scoreParts        Json?
@@ -1180,7 +1194,7 @@ model DarwinIgLead {
   /// none | scheduled | due | done
   followUpStatus    String    @default("none")
   followUpAt        DateTime?
-  notes             String?   @db.Text
+  notes             String?  
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -1200,7 +1214,8 @@ model DarwinIgCheck {
   name        String
   /// lead | no_instagram | instagram_unverified | website_found | website_unclear | duplicate
   status      String
-  reasons     String[] @default([])
+  /// a list (string[]), stored as JSON on D1
+  reasons     Json @default("[]")
   checkedAt   DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1249,16 +1264,17 @@ model AgentJob {
   /// planning | assigned | running | waiting_approval | completed | failed | cancelled
   status          String    @default("assigned")
   /// What you asked, word for word.
-  request         String    @db.Text
+  request         String   
   /// The structured brief JARVIS wrote for the agent: objective, inputs, constraints, output, acceptance.
   brief           Json
   /// Jobs that must complete first (their results are handed to this one).
-  dependsOn       String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  dependsOn       Json  @default("[]")
   /// [{ at, text, kind }] — real steps only (tools run, approvals, errors).
   progress        Json      @default("[]")
-  result          String?   @db.Text
+  result          String?  
   resultData      Json?
-  error           String?   @db.Text
+  error           String?  
   attempts        Int       @default(0)
   cancelRequested Boolean   @default(false)
   /// While running: the runner's lease. Past it with status "running" = the runner died (restart).
@@ -1268,7 +1284,7 @@ model AgentJob {
   /// Set when the finished job has been announced to you.
   announcedAt     DateTime?
   /// While running: what the agent has written so far (its live answer, for the pop-up).
-  liveText        String?   @db.Text
+  liveText        String?  
   /// Agent-specific input, e.g. ASTON: { siteId, feedback, leadId, kind }.
   payload         Json?
   createdAt       DateTime  @default(now())
@@ -1314,13 +1330,13 @@ model AstonVersion {
   /// ready | failed
   status    String
   spec      Json
-  html      String   @db.Text
+  html      String  
   /// [{ id, type, title }] — the sections the walkthrough visits.
   sections  Json     @default("[]")
   /// The check report the build passed (or failed).
   checks    Json
   /// The change request this version answers (null for the first build).
-  feedback  String?  @db.Text
+  feedback  String? 
   jobId     String?
   createdAt DateTime @default(now())
 
@@ -1339,7 +1355,7 @@ model MarketingPlan {
   status         String    @default("generating")
   niche          String?
   plan           Json?
-  error          String?   @db.Text
+  error          String?  
   attempts       Int       @default(0)
   leaseUntil     DateTime?
   /// Revocable share link /tp/<token> (no customer data is ever in a plan).
@@ -1404,10 +1420,10 @@ model FridayVersion {
   plan      Json
   /// The version it was changed from, and what was asked.
   parentN   Int?
-  change    String?  @db.Text
+  change    String? 
   /// What Blender really produced: parts, size, files, renders (verified).
   result    Json?
-  error     String?  @db.Text
+  error     String? 
   jobId     String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1436,7 +1452,7 @@ model AstonProject {
   previewToken   String    @unique
   /// Marks the browser tests' own form submissions (never counted as real)
   testKey        String
-  brief          String    @db.Text
+  brief          String   
   spec           Json?
   envVars        Json      @default("[]")
   tasks          Json      @default("[]")
@@ -1463,7 +1479,7 @@ model AstonProjectVersion {
   n         Int
   /// building | ready | failed
   status    String   @default("building")
-  change    String?  @db.Text
+  change    String? 
   files     Json     @default("[]")
   tests     Json?
   error     String?
@@ -1649,7 +1665,7 @@ model Proposal {
   refKind   String?
   refId     String?
   title     String
-  detail    String    @db.Text
+  detail    String   
   /// the agent it would be assigned to
   agent     String
   evidence  Json      @default("[]")
@@ -1673,10 +1689,10 @@ model ApprovalDecision {
   refId     String
   /// approve | reject | revise
   decision  String
-  note      String?  @db.Text
+  note      String? 
   /// ok | failed
   outcome   String
-  detail    String?  @db.Text
+  detail    String? 
   createdAt DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1751,7 +1767,7 @@ model PhoneEvent {
 model OperatorPrompt {
   id        String   @id @default(cuid())
   userId    String   @unique
-  content   String   @db.Text
+  content   String  
   enabled   Boolean  @default(true)
   updatedAt DateTime @updatedAt
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -1782,7 +1798,8 @@ model Prospect {
   instagram          String?
   facebook           String?
   hours              String?
-  signals            String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  signals            Json  @default("[]")
   leadScore          Int       @default(0)
   /// google_maps | manual
   source             String    @default("manual")
@@ -1792,7 +1809,8 @@ model Prospect {
   lastContactedAt    DateTime?
   nextAction         String?
   nextActionAt       DateTime?
-  interestedServices String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  interestedServices Json  @default("[]")
   budgetRange        String?
   decisionMaker      String?
   unreachableCount   Int       @default(0)
@@ -1822,7 +1840,7 @@ model ProspectEvent {
   prospectId String?
   /// created | status | note | call | message | meeting | edit
   kind       String
-  text       String   @db.Text
+  text       String  
   /// jarvis | you
   by         String   @default("jarvis")
   meta       Json?
@@ -1845,12 +1863,15 @@ model MapsFinder {
   lastSeenAt    DateTime?
   scheduleOn    Boolean   @default(false)
   /// days of the week, 0 = Sunday
-  scheduleDays  Int[]     @default([1, 2, 3, 4, 5, 6])
+  /// a list (number[]), stored as JSON on D1
+  scheduleDays  Json     @default("[1, 2, 3, 4, 5, 6]")
   /// "HH:MM" in your timezone
   scheduleTime  String    @default("10:30")
   dailyLimit    Int       @default(30)
-  categories    String[]  @default([])
-  areas         String[]  @default([])
+  /// a list (string[]), stored as JSON on D1
+  categories    Json  @default("[]")
+  /// a list (string[]), stored as JSON on D1
+  areas         Json  @default("[]")
   city          String    @default("Bengaluru")
   rotateIndex   Int       @default(0)
   /// the local date (YYYY-MM-DD) the schedule last queued a search
@@ -1907,7 +1928,7 @@ model ProspectCall {
   heartbeatAt DateTime?
   /// [{ who: "jarvis" | "them", text, at }]
   transcript  Json      @default("[]")
-  summary     String?   @db.Text
+  summary     String?  
   /// interested | demo_booked | callback | not_interested | do_not_call | has_vendor | wrong_number | not_reachable | called
   outcome     String?
   callbackAt  DateTime?
@@ -1930,7 +1951,8 @@ model CallSettings {
   hoursFrom       String   @default("10:00")
   hoursTo         String   @default("19:00")
   /// 0 = Sunday
-  days            Int[]    @default([1, 2, 3, 4, 5, 6])
+  /// a list (number[]), stored as JSON on D1
+  days            Json    @default("[1, 2, 3, 4, 5, 6]")
   /// say "this call may be recorded for quality" (transcripts are kept)
   recordingNotice Boolean  @default(true)
   callerName      String   @default("Jarvis")
@@ -1969,12 +1991,12 @@ model OwnerCall {
 model DesktopTask {
   id          String    @id @default(cuid())
   userId      String
-  goal        String    @db.Text
+  goal        String   
   /// queued | running | done | failed | stopped
   status      String    @default("queued")
   /// [{ at, say, action }]
   steps       Json      @default("[]")
-  result      String?   @db.Text
+  result      String?  
   createdAt   DateTime  @default(now())
   startedAt   DateTime?
   heartbeatAt DateTime?
@@ -1991,7 +2013,8 @@ model Contact {
   userId    String
   name      String
   /// other names you call them by: ["amma", "mother"]
-  aliases   String[] @default([])
+  /// a list (string[]), stored as JSON on D1
+  aliases   Json @default("[]")
   relation  String?
   phone     String
   createdAt DateTime @default(now())
@@ -2056,13 +2079,13 @@ model AutopilotItem {
   threadRef    String?
   counterpart  String
   subject      String?
-  incoming     String    @db.Text
-  reply        String?   @db.Text
+  incoming     String   
+  reply        String?  
   /// why it was held for you (money, contract, booking…) or how it was classified
   reason       String?
   amount       Float?
   meta         Json?
-  error        String?   @db.Text
+  error        String?  
   decidedAt    DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
@@ -2136,7 +2159,7 @@ model OutreachMessage {
   /// a phone number (WhatsApp) or an Instagram handle
   to         String
   name       String
-  text       String    @db.Text
+  text       String   
   /// draft | approved | sending | sent | failed | skipped
   status     String    @default("draft")
   error      String?
@@ -2223,7 +2246,7 @@ model IgLead {
   evidence  String?
   /// lead | call_booked | customer | lost
   stage     String   @default("lead")
-  note      String?  @db.Text
+  note      String? 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2269,17 +2292,17 @@ model IgIdea {
   userId        String
   day           String
   hook          String
-  script        String    @db.Text
+  script        String   
   shots         Json
-  onScreen      String?   @db.Text
-  caption       String?   @db.Text
+  onScreen      String?  
+  caption       String?  
   cta           String?
   evidence      Json
   effort        String?
   leadPotential String?
   confidence    String?
   /// the ≤45 s spoken pitch
-  spoken        String?   @db.Text
+  spoken        String?  
   /// new | saved | skipped | production | posted
   status        String    @default("new")
   fingerprint   String
@@ -2298,13 +2321,13 @@ model IgExperiment {
   id         String    @id @default(cuid())
   userId     String
   bottleneck String
-  hypothesis String    @db.Text
-  change     String    @db.Text
+  hypothesis String   
+  change     String   
   measure    String
   /// running | done | abandoned
   status     String    @default("running")
   baseline   Json?
-  result     String?   @db.Text
+  result     String?  
   startedAt  DateTime  @default(now())
   endedAt    DateTime?
   user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -2322,9 +2345,9 @@ model Notice {
   /// 1 (fyi) … 5 (critical)
   priority    Int       @default(2)
   title       String
-  body        String    @db.Text
+  body        String   
   /// what JARVIS says out loud (short)
-  spoken      String?   @db.Text
+  spoken      String?  
   data        Json?
   /// pending | spoken | silent | acknowledged | dismissed | expired
   status      String    @default("pending")
@@ -2384,10 +2407,10 @@ model PulseLog {
   /// WhatsApp | Email
   channel        String
   to             String
-  note           String?   @db.Text
+  note           String?  
   due            DateTime?
   /// the exact message (shown for approval, sent verbatim)
-  text           String    @db.Text
+  text           String   
   /// draft | sending | queued | sent | failed | uncertain | declined | dropped
   status         String    @default("draft")
   waJobId        String?
@@ -2400,7 +2423,7 @@ model PulseLog {
   pendingReports Json      @default("[]")
   reportedAt     DateTime?
   skipped        String?
-  lastReply      String?   @db.Text
+  lastReply      String?  
   lastReplyAt    DateTime?
   replyKind      String?
   /// the one reply JARVIS may send after a client answers

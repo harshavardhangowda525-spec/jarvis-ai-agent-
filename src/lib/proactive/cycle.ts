@@ -199,7 +199,7 @@ async function checkMeetings(userId: string, tz: string, now: Date) {
   for (const m of meetingsSoon([...meetings, ...cal] as { id: string; title: string; at: Date; who: string | null; leadId: string | null }[], now, 90)) {
     const d = demos.find((x) => `demo:${x.id}` === m.id);
     let lead = d?.lead ?? null;
-    if (!lead && m.who) lead = await db().robinLead.findFirst({ where: { userId, OR: [{ businessName: { contains: m.who.split("@")[0], mode: "insensitive" } }, { email: m.who }] }, include: { interactions: { orderBy: { occurredAt: "desc" }, take: 5 }, quotations: { orderBy: { createdAt: "desc" }, take: 2, select: { number: true, total: true, status: true } } } });
+    if (!lead && m.who) lead = await db().robinLead.findFirst({ where: { userId, OR: [{ businessName: { contains: m.who.split("@")[0] } }, { email: m.who }] }, include: { interactions: { orderBy: { occurredAt: "desc" }, take: 5 }, quotations: { orderBy: { createdAt: "desc" }, take: 2, select: { number: true, total: true, status: true } } } });
     const mins = Math.round((m.at.getTime() - now.getTime()) / 60_000);
     const time = new Intl.DateTimeFormat("en-IN", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(m.at);
     const brief = lead ? [

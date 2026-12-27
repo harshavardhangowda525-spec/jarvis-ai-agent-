@@ -1,115 +1,72 @@
 /**
  * Prisma client singleton with graceful degradation.
  *
- * If DATABASE_URL is unset the app must not crash at import time. We expose
- * `getDb()` which throws a typed error only when actually used, and
- * `isDbConfigured` for callers that want to check first.
+ * The database is Cloudflare D1 (SQLite), reached through the small jarvis-db Worker (D1_URL + D1_KEY):
+ * see d1-remote.ts. If those are unset the app must not crash at import time. We expose `getDb()`, which
+ * throws a typed error only when actually used, and `isDbConfigured` for callers that want to check first.
  */
 import "server-only";
 import { PrismaClient } from "@prisma/client";
+import { PrismaD1 } from "@prisma/adapter-d1";
 import { env } from "./env";
-import path from "node:path";
-import { tuneDatabaseUrl, isConnectError, dbHost } from "./db-url";
-import { loadMigrations, repairSchema, type RepairResult } from "./schema/repair-core.mjs";
+import { remoteD1 } from "./d1-remote";
+import { lists } from "./db-lists";
 
-const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
-};
+const extend = (c: PrismaClient) => c.$extends(lists);
+/** The client the app uses: Prisma, with the former list fields typed as lists. */
+export type Db = ReturnType<typeof extend>;
+const globalForPrisma = globalThis as unknown as { prisma: Db | undefined };
 
-export const isDbConfigured = env.databaseUrl.length > 0;
+export const isDbConfigured = env.d1Url.length > 0 && env.d1Key.length > 0;
 
 export class DbNotConfiguredError extends Error {
   constructor() {
-    super("Database is not configured. Set DATABASE_URL.");
+    super("Database is not configured. Set D1_URL and D1_KEY.");
     this.name = "DbNotConfiguredError";
   }
 }
 
-const RETRY_MS = [1_500, 3_000, 6_000];
-
-/** Prisma's "table/column … does not exist" — the database missed an update. */
+/** Prisma's "table/column … does not exist" — the database missed an update (scripts/d1-sync.mjs adds it). */
 export const isSchemaError = (e: unknown) => {
   const code = (e as { code?: string })?.code;
-  return code === "P2021" || code === "P2022" || /does not exist in the current database/i.test(String((e as Error)?.message ?? ""));
+  return code === "P2021" || code === "P2022" || /no such (table|column)|does not exist in the current database/i.test(String((e as Error)?.message ?? ""));
 };
 
-let repairing: Promise<RepairResult | null> | null = null;
-/**
- * Add what this version's database changes need and the database lacks
- * (repeat-safe, additive only — see schema/repair-core.mjs). Once per process;
- * a failed attempt can be retried a minute later.
- */
-function repairOnce(client: PrismaClient): Promise<RepairResult | null> {
-  repairing ??= (async () => {
-    const migrations = await loadMigrations(path.join(process.cwd(), "prisma", "migrations"));
-    if (!migrations.length) return null;
-    const r = await repairSchema(client, migrations);
-    if (r.repaired.length) console.log(`[db] The database was missing ${r.repaired.join(", ")} — added it.`);
-    if (r.failed.length) console.error("[db] Couldn't add a missing database change:", r.failed);
-    return r;
-  })().catch((e) => {
-    console.error("[db] Database check failed:", (e as Error)?.message ?? e);
-    setTimeout(() => { repairing = null; }, 60_000);
-    return null;
-  });
-  return repairing;
-}
-let lastConnectWarn = 0;
-
-/**
- * The client, with two things for a database that sleeps when idle (Neon):
- * a longer connection timeout, and a few retries when it couldn't connect at
- * all (the query never ran, so trying again is safe). Connection trouble is
- * logged as one short line instead of a wall of prisma:error.
- */
-function createClient(): PrismaClient {
+function createClient(): Db {
+  const adapter = new PrismaD1(remoteD1(env.d1Url, env.d1Key) as never);
   const base = new PrismaClient({
-    datasources: { db: { url: tuneDatabaseUrl(env.databaseUrl) } },
+    adapter,
     log: [{ emit: "event", level: "error" }, ...(process.env.NODE_ENV === "development" ? [{ emit: "stdout" as const, level: "warn" as const }] : [])],
   });
-  base.$on("error", (e) => {
-    if (isConnectError(e)) return; // reported once by the retry below
-    console.error("prisma:error", e.message);
-  });
-  const extended = base.$extends({
-    query: {
-      async $allOperations({ args, query }) {
-        let repaired = false;
-        for (let attempt = 0; ; attempt++) {
-          try {
-            return await query(args);
-          } catch (e) {
-            // "column … does not exist": add the missing change, then run the query again (once)
-            if (!repaired && isSchemaError(e)) {
-              repaired = true;
-              const r = await repairOnce(base);
-              if (r?.repaired.length) continue;
-              throw e;
-            }
-            if (!isConnectError(e) || attempt >= RETRY_MS.length) throw e;
-            if (Date.now() - lastConnectWarn > 30_000) {
-              lastConnectWarn = Date.now();
-              console.warn(`[db] Can't reach the database at ${dbHost(env.databaseUrl)} — it may be waking up; retrying…`);
-            }
-            await new Promise((r) => setTimeout(r, RETRY_MS[attempt]));
-          }
-        }
-      },
-    },
-  });
-  return extended as unknown as PrismaClient;
+  base.$on("error", (e) => console.error("prisma:error", e.message));
+  // the former list fields come back as real lists (D1 stores them as JSON)
+  return interactiveAsSteps(extend(base));
 }
 
 /**
- * Returns the shared Prisma client, or throws DbNotConfiguredError when the
- * database is not configured. Route handlers catch this and return a clean
- * 503 rather than a stack trace.
+ * D1 has no transactions: Prisma's adapter already runs a batch `$transaction([...])` as separate queries, but
+ * refuses the interactive form `$transaction(async (tx) => …)`. Run that one the same way — the callback gets
+ * the client itself and its queries run one after another — so the code that uses it keeps working.
  */
-export function getDb(): PrismaClient {
+function interactiveAsSteps(db: Db): Db {
+  return new Proxy(db, {
+    get(target, prop, recv) {
+      if (prop === "$transaction") {
+        const batch = Reflect.get(target, prop, recv) as (a: unknown, o?: unknown) => Promise<unknown>;
+        return (arg: unknown, opts?: unknown) => (typeof arg === "function" ? (arg as (tx: Db) => Promise<unknown>)(target) : batch.call(target, arg, opts));
+      }
+      return Reflect.get(target, prop, recv);
+    },
+  });
+}
+
+/**
+ * Returns the shared Prisma client, or throws DbNotConfiguredError when the database is not configured.
+ * Route handlers catch this and return a clean 503 rather than a stack trace.
+ */
+export function getDb(): Db {
   if (!isDbConfigured) throw new DbNotConfiguredError();
-  if (!globalForPrisma.prisma) {
-    globalForPrisma.prisma = createClient();
-  }
+  globalForPrisma.prisma ??= createClient();
   return globalForPrisma.prisma;
 }
 

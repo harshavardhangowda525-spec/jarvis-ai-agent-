@@ -58,7 +58,7 @@ export const activityTool: ToolDefinition<Input> = {
       if (input.id) target = await db.activityEvent.findFirst({ where: { id: input.id, userId: ctx.userId }, select: { id: true, action: true } });
       else if (input.match?.trim()) {
         target = await db.activityEvent.findFirst({
-          where: { userId: ctx.userId, timestamp: { gte: new Date(Date.now() - 60 * 86_400_000) }, OR: [{ action: { contains: input.match.trim(), mode: "insensitive" } }, { result: { contains: input.match.trim(), mode: "insensitive" } }] },
+          where: { userId: ctx.userId, timestamp: { gte: new Date(Date.now() - 60 * 86_400_000) }, OR: [{ action: { contains: input.match.trim() } }, { result: { contains: input.match.trim() } }] },
           orderBy: { timestamp: "desc" }, select: { id: true, action: true },
         });
       } else {

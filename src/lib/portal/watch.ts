@@ -28,7 +28,7 @@ export async function portalWatchTick(now = new Date(), o: { force?: boolean; in
   const events = await (o.inbox ?? portalInbox)(new Date(st.since.getTime() - 60_000)); // a minute of overlap; repeats are skipped below
   let added = 0;
   for (const e of events) {
-    const seen = await getDb().activityEvent.findFirst({ where: { userId, source: "portal-watch", metadata: { path: ["ref"], equals: e.ref } }, select: { id: true } });
+    const seen = await getDb().activityEvent.findFirst({ where: { userId, source: "portal-watch", metadata: { path: "$.ref", equals: e.ref } }, select: { id: true } });
     if (seen) continue;
     const d = describeEvent(e);
     if (await recordActivity(userId, { category: "communication", agent: "JARVIS", ...d, status: "info", importance: e.kind === "payment" || e.kind === "request" ? 4 : 3, project: e.project || null, source: "portal-watch", metadata: { ref: e.ref, kind: e.kind }, at: e.at })) added++;

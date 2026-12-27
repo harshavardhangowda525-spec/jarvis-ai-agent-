@@ -46,7 +46,7 @@ export async function syncLeadsToSheet(userId: string, runId: string): Promise<S
   try {
     if (!(await hasGoogleScope(userId, WORKSPACE_SCOPES.sheets))) return { added: 0, url: null, skipped: "Google Sheets isn't connected" };
     const leads = await getDb().darwinLead.findMany({
-      where: { userId, metadata: { path: ["dailyRunId"], equals: runId } },
+      where: { userId, metadata: { path: "$.dailyRunId", equals: runId } },
       orderBy: { createdAt: "asc" },
     });
     const todo = leads.filter((l) => !(l.metadata as { sheetAdded?: boolean } | null)?.sheetAdded);

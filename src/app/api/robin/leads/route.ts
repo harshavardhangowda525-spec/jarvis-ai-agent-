@@ -30,7 +30,7 @@ export async function GET(req: Request) {
     if (u.get("active") === "1") where.id = { in: await activeConversationIds(user.id) };
     if (u.get("uncontacted") === "1") { where.lastContactAt = null; where.stage = { in: ["new", "qualified"] }; }
     const q = u.get("q")?.trim();
-    if (q) where.OR = [{ businessName: { contains: q, mode: "insensitive" } }, { category: { contains: q, mode: "insensitive" } }, { city: { contains: q, mode: "insensitive" } }];
+    if (q) where.OR = [{ businessName: { contains: q } }, { category: { contains: q } }, { city: { contains: q } }];
     let leads = await getDb().robinLead.findMany({ where, orderBy: [{ score: "desc" }, { createdAt: "desc" }], take: Math.min(Number(u.get("limit")) || 2000, 5000) });
     const node = u.get("node");
     if (node) leads = leads.filter((l) => nodeOf(l.stage) === node);

@@ -54,7 +54,7 @@ export async function logLead(userId: string, i: { name: string; phone?: string;
   return { lead, reel: post?.fileName ?? null };
 }
 export async function updateLead(userId: string, name: string, stage: "lead" | "call_booked" | "customer" | "lost", note?: string) {
-  const l = await db().igLead.findFirst({ where: { userId, name: { contains: name, mode: "insensitive" } }, orderBy: { createdAt: "desc" } });
+  const l = await db().igLead.findFirst({ where: { userId, name: { contains: name } }, orderBy: { createdAt: "desc" } });
   if (!l) return null;
   return db().igLead.update({ where: { id: l.id }, data: { stage, ...(note ? { note: `${l.note ? `${l.note}\n` : ""}${note}`.slice(0, 2000) } : {}) } });
 }

@@ -118,8 +118,8 @@ export const tasksTool: ToolDefinition<z.infer<typeof schema>> = {
           where: {
             userId: ctx.userId,
             OR: [
-              { title: { contains: q, mode: "insensitive" } },
-              { details: { contains: q, mode: "insensitive" } },
+              { title: { contains: q } },
+              { details: { contains: q } },
             ],
           },
           orderBy: { createdAt: "desc" },

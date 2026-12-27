@@ -32,7 +32,7 @@ function searchWhere(q: string): Prisma.RobinLeadWhereInput | null {
   const s = q.trim().slice(0, 80);
   if (!s) return null;
   const num = /^#?(\d{1,6})$/.exec(s);
-  const c = (f: string) => ({ [f]: { contains: s, mode: "insensitive" as const } });
+  const c = (f: string) => ({ [f]: { contains: s } });
   return { OR: [...(num ? [{ number: Number(num[1]) }] : []), c("businessName"), c("category"), c("city"), c("phone"), c("email"), c("instagram"), c("website"), c("address")] };
 }
 

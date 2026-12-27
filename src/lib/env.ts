@@ -40,6 +40,9 @@ function resolveAppUrl(): string {
 
 export const env = {
   databaseUrl: read("DATABASE_URL"),
+  // Cloudflare D1, through the jarvis-db Worker
+  d1Url: read("D1_URL"),
+  d1Key: read("D1_KEY"),
   authSecret: read("AUTH_SECRET"),
   appUrl: resolveAppUrl(),
   // WhatsApp Cloud API (Meta) — the "daily plan ready" message to your own number.
@@ -608,7 +611,7 @@ export function hasVision(): boolean {
 /** High-level capability matrix used by /api/status and the UI. */
 export const capabilities = {
   get database() {
-    return env.databaseUrl.length > 0;
+    return env.d1Url.length > 0 && env.d1Key.length > 0;
   },
   get auth() {
     return env.authSecret.length >= 16;

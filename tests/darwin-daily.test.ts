@@ -164,7 +164,7 @@ d("DARWIN daily run (integration)", () => {
     expect(done.closed).toBe(1);
     expect(done.duplicates).toBe(1); // only the business that was already in the CRM — not today's own re-reads
     expect(done.candidates).toBe(14);
-    const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run.id } } });
+    const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: "$.dailyRunId", equals: run.id } } });
     expect(leads).toHaveLength(5);
     expect(leads.every((l) => l.website === null && l.opportunityType === "no_website" && l.phone && (l.leadScore ?? 0) > 0)).toBe(true);
     expect(leads[0].notes).toMatch(/verified no website/);
@@ -346,7 +346,7 @@ d("DARWIN daily run (integration)", () => {
     const r = await R.advanceRun(run.id, { grant: await grantFor(userId, "daily", run.id), deps: { ...deps(), google: false, search: false, foursquare: false, now: () => at }, budgetMs: 60_000 });
     expect(r).toMatchObject({ status: "completed", verified: 2, missingPhone: 2 });
     expect(calls.gather - g0).toBe(2); // only the two with phones were verified
-    const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run.id } } });
+    const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: "$.dailyRunId", equals: run.id } } });
     expect(leads.every((l) => !!l.phone)).toBe(true);
     const skipped = await getDb().darwinCandidate.findMany({ where: { userId, name: { startsWith: "Quiet" } } });
     expect(skipped.map((c) => c.status)).toEqual(["no_phone", "no_phone"]);
@@ -421,7 +421,7 @@ d("DARWIN daily run (integration)", () => {
     await getDb().darwinDailyRun.update({ where: { id: run2.id }, data: { startedAt: day2 } });
     const r2 = await R.advanceRun(run2.id, { grant: await grantFor(userId, "daily", run2.id), deps: cityDeps(day2pm), budgetMs: 60_000 });
     expect(r2).toMatchObject({ status: "completed", verified: 3 }); // not cut off at 2 PM
-    const leads2 = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run2.id } }, select: { businessName: true } });
+    const leads2 = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: "$.dailyRunId", equals: run2.id } }, select: { businessName: true } });
     expect(leads2.map((l) => l.businessName).sort()).toEqual(["Area3 Power Fitness", "Area4 Power Fitness", "Area5 Power Fitness"]);
     // day 3: nothing new anywhere — at 2 PM it says so and keeps going (widening) instead of stopping
     empty = true;

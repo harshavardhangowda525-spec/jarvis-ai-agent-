@@ -20,7 +20,7 @@ export async function GET(req: Request) {
         userId: user.id,
         OR: [{ createdAt: { gte: new Date(Date.now() - days * 86_400_000) } }, { status: { in: ["planning", "assigned", "running", "waiting_approval"] } }],
         ...(agent ? { agent } : {}), ...(status ? { status } : {}),
-        ...(q ? { OR: [{ title: { contains: q, mode: "insensitive" as const } }, { request: { contains: q, mode: "insensitive" as const } }] } : {}),
+        ...(q ? { OR: [{ title: { contains: q } }, { request: { contains: q } }] } : {}),
       },
       orderBy: { createdAt: "asc" }, take: 200,
     });

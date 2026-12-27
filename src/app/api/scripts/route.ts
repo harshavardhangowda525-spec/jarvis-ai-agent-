@@ -12,7 +12,8 @@ export async function GET(req: Request) {
     const user = await requireUser();
     const id = new URL(req.url).searchParams.get("id");
     const db = getDb();
-    if (!id) return ok({ scripts: await db.note.findMany({ where: { userId: user.id, tags: { has: "script" } }, orderBy: { updatedAt: "desc" }, take: 30, select: { id: true, title: true, tags: true, updatedAt: true } }) });
+    // tags are a JSON list on D1: find the "script" ones here
+    if (!id) return ok({ scripts: (await db.note.findMany({ where: { userId: user.id, tags: { string_contains: "script" } }, orderBy: { updatedAt: "desc" }, take: 200, select: { id: true, title: true, tags: true, updatedAt: true } })).filter((n) => n.tags.includes("script")).slice(0, 30) });
     const n = await db.note.findFirst({ where: { id, userId: user.id }, select: { title: true, content: true } });
     if (!n) return fail("Script not found.", 404);
     return ok({ title: n.title, sections: fromNote(n.content) });

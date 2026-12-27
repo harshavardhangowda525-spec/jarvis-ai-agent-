@@ -1,6 +1,7 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
-import type { AgentJob, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { AgentJob } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
@@ -88,7 +89,7 @@ export async function gatherFacts(userId: string, p: AstonPayload, text: string,
   const lead = p.leadId
     ? await db.robinLead.findFirst({ where: { id: p.leadId, userId } })
     : businessName && businessName.length >= 3
-      ? await db.robinLead.findFirst({ where: { userId, businessName: { equals: businessName.trim(), mode: "insensitive" } }, orderBy: { updatedAt: "desc" } })
+      ? await db.robinLead.findFirst({ where: { userId, businessName: { equals: businessName.trim() } }, orderBy: { updatedAt: "desc" } })
       : null;
   const fromBrief = factsFromText(text);
   const facts = factsSchema.parse({

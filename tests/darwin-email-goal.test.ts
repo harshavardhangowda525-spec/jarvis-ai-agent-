@@ -98,7 +98,7 @@ d("DARWIN email goal (integration)", () => {
     const done = await finish(run.id, deps(() => at));
     expect(done.reasons).toEqual([]);
     expect(done.status).toBe("completed");
-    const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run.id } }, orderBy: { businessName: "asc" } });
+    const leads = await getDb().darwinLead.findMany({ where: { userId, metadata: { path: "$.dailyRunId", equals: run.id } }, orderBy: { businessName: "asc" } });
     const mailed = leads.filter((l) => l.email);
     expect(mailed.map((l) => l.email)).toEqual(["listed3.fitness@gmail.com", "mailable5fitnessstudio@gmail.com", "mailable7fitnessstudio@gmail.com"]);
     expect(mailed.map((l) => (l.metadata as { emailSource?: string }).emailSource)).toEqual(["listing", "web search (justdial.com)", "web search (justdial.com)"]);

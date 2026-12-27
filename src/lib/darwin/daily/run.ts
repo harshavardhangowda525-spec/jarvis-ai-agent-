@@ -6,7 +6,8 @@ import { allowedCategory, allowedLabel, allowedList, onlyAllowed } from "@/lib/d
 import { BANGALORE_AREAS, areaCenter, bangaloreLocations, nextOffset, rotateAreas } from "@/lib/darwin/bangalore";
 import { sendAutoEmails, autoEmailState, usableEmail, type AutoEmailDeps, type AutoEmailResult, type AutoEmailState } from "@/lib/darwin/auto-email";
 import { createHash } from "node:crypto";
-import type { DarwinDailyRun, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { DarwinDailyRun } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { recordActivity } from "@/lib/activity/record";
@@ -295,7 +296,7 @@ export async function adoptEmailGoal(run: DarwinDailyRun, now = new Date()): Pro
   const cfg = run.config as unknown as DailyConfig;
   const want = (await loadConfig(run.userId)).emailTarget;
   if ((cfg.emailTarget ?? 0) === want && run.emailTarget === want) return run;
-  const found = want ? await getDb().darwinLead.count({ where: { userId: run.userId, email: { not: null }, metadata: { path: ["dailyRunId"], equals: run.id } } }) : 0;
+  const found = want ? await getDb().darwinLead.count({ where: { userId: run.userId, email: { not: null }, metadata: { path: "$.dailyRunId", equals: run.id } } }) : 0;
   const reopen = want > found && (run.status === "completed" || run.status === "partial") && !pastEmailSearch(now, want);
   const log = [...logOf(run), { at: now.toISOString(), text: want ? `Email goal set: ${want} no-website businesses with an email, each emailed by ${emailDeadlineLabel()}${reopen ? " — searching again for them." : "."}` : "Email goal turned off." }];
   return getDb().darwinDailyRun.update({
@@ -323,7 +324,7 @@ async function knowledge(userId: string, now: Date, run: { id: string; date: str
   const [leads, cands, todayLeads, cleared] = await Promise.all([
     db.darwinLead.findMany({ where: { userId }, select: { fingerprint: true, sourceRef: true, phone: true, businessName: true, latitude: true, longitude: true, website: true } }),
     db.darwinCandidate.findMany({ where: { userId }, select: { fingerprint: true, placeId: true, status: true, checkedAt: true, runDate: true, reasons: true } }),
-    db.darwinLead.findMany({ where: { userId, metadata: { path: ["dailyRunId"], equals: run.id } }, select: { fingerprint: true, sourceRef: true } }),
+    db.darwinLead.findMany({ where: { userId, metadata: { path: "$.dailyRunId", equals: run.id } }, select: { fingerprint: true, sourceRef: true } }),
     // businesses whose DARWIN records were cleared are still "already found"
     db.darwinSeen.findMany({ where: { userId }, select: { fingerprint: true, sourceRef: true } }),
   ]);
@@ -454,7 +455,7 @@ export async function advanceRun(runId: string, opts: { grant?: Grant; signal?: 
     const c: Counters = { ...run };
     // what today's saved leads already count toward: the leads goal (phones) and the email goal
     const emailTarget = cfg.emailTarget ?? 0;
-    const savedToday = await db.darwinLead.findMany({ where: { userId: run.userId, metadata: { path: ["dailyRunId"], equals: run.id } }, select: { phone: true, email: true } });
+    const savedToday = await db.darwinLead.findMany({ where: { userId: run.userId, metadata: { path: "$.dailyRunId", equals: run.id } }, select: { phone: true, email: true } });
     let phoneLeads = savedToday.filter((l) => l.phone).length;
     let emailLeads = savedToday.filter((l) => usableEmail(l.email)).length;
     const api: Api = { geoapify: 0, google: 0, search: 0, ...((run.apiRequests as Api | null) ?? {}) };

@@ -14,7 +14,7 @@ export async function GET(req: NextRequest) {
     const memories = await getDb().memory.findMany({
       where: {
         userId: user.id,
-        ...(q ? { content: { contains: q, mode: "insensitive" } } : {}),
+        ...(q ? { content: { contains: q } } : {}),
       },
       orderBy: { updatedAt: "desc" },
       take: 200,

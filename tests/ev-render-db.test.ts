@@ -108,7 +108,7 @@ d("EV: finishing a Magic Hour render in the background", () => {
 
   it("ev_video: if Magic Hour won't take the picture at all, the video is still made from the description", async () => {
     imageRejected = true;
-    const img = await getDb().evMedia.create({ data: { userId, mimeType: "image/png", data: await (await import("sharp")).default({ create: { width: 64, height: 64, channels: 3, background: "#123" } }).png().toBuffer(), prompt: "p" }, select: { id: true } });
+    const img = await getDb().evMedia.create({ data: { userId, mimeType: "image/png", data: await (await import("sharp")).default({ create: { width: 64, height: 64, channels: 3, background: "#123" } }).png().toBuffer().then((b) => new Uint8Array(b)), prompt: "p" }, select: { id: true } });
     let t = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => (t += 60_000));
     const r = await evVideoTool.execute({ prompt: "slow push-in on fresh bread", contentImageId: img.id }, { userId, timezone: "UTC", activity: () => {} } as never);

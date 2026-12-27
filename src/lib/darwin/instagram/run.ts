@@ -1,7 +1,8 @@
 import { consume, type Grant } from "@/lib/prospects/manual";
 import "server-only";
 import { createHash } from "node:crypto";
-import type { DarwinDailyRun, DarwinIgRun, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { DarwinDailyRun, DarwinIgRun } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { env } from "@/lib/env";
 import { recordActivity } from "@/lib/activity/record";

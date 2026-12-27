@@ -1,5 +1,6 @@
 import "server-only";
-import type { AgentJob, Prisma } from "@prisma/client";
+import type { Prisma } from "@prisma/client";
+import type { AgentJob } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 import { jobRows } from "@/lib/db-saver";
 import { runAgent, type AgentEvent, type AgentInput } from "@/lib/ai/agent";
@@ -67,7 +68,7 @@ export async function recoverStale(now = new Date()) {
 
 /** Fail jobs whose prerequisites failed or were cancelled; report which assigned jobs can run now. */
 async function settleDependencies(userId?: string) {
-  const waiting = await db().agentJob.findMany({ where: { status: "assigned", dependsOn: { isEmpty: false }, ...(userId ? { userId } : {}) } });
+  const waiting = await db().agentJob.findMany({ where: { status: "assigned", dependsOn: { not: [] }, ...(userId ? { userId } : {}) } });
   const runnable: string[] = [];
   for (const j of waiting) {
     const deps = await db().agentJob.findMany({ where: { id: { in: j.dependsOn } }, select: { status: true, title: true } });
@@ -83,7 +84,7 @@ async function settleDependencies(userId?: string) {
 export async function runnableJobs(userId?: string): Promise<string[]> {
   await recoverStale();
   const ready = await settleDependencies(userId);
-  const free = await db().agentJob.findMany({ where: { status: "assigned", dependsOn: { isEmpty: true }, ...(userId ? { userId } : {}) }, orderBy: { createdAt: "asc" }, select: { id: true } });
+  const free = await db().agentJob.findMany({ where: { status: "assigned", dependsOn: { equals: [] }, ...(userId ? { userId } : {}) }, orderBy: { createdAt: "asc" }, select: { id: true } });
   return [...free.map((f) => f.id), ...ready];
 }
 

@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { getDb } from "@/lib/db";
+import { createManySkip } from "@/lib/db-lists";
 import { env } from "@/lib/env";
 import { fetchFeed, splitPublisher, type FeedItem } from "./rss";
 import { categorize, DEFAULT_TOPICS, FEEDS, type CategoryId, type Topic } from "./topics";
@@ -104,7 +105,7 @@ export async function refreshIntel(userId: string, o: { force?: boolean; fetch?:
     rows.push({ userId, urlHash: h, url: canonicalUrl(c.url), title: c.title.slice(0, 400), summary: c.summary, publisher: c.publisher?.slice(0, 120) ?? null, publishedAt: c.publishedAt, via: c.via, feed: c.feed, topic: c.topic, category: c.category });
   }
   const before = await db().intelItem.count({ where: { userId } });
-  if (rows.length) await db().intelItem.createMany({ data: rows, skipDuplicates: true });
+  if (rows.length) await createManySkip(db().intelItem as never, rows);
 
   // official videos — live status re-checked on every refresh
   const yt = youtubeStatus();

@@ -125,7 +125,7 @@ export const evImageTool: ToolDefinition<Input> = {
       throw err;
     }
     const media = await getDb().evMedia.create({
-      data: { userId: ctx.userId, mimeType: result.mimeType, data: result.bytes, prompt: input.prompt },
+      data: { userId: ctx.userId, mimeType: result.mimeType, data: new Uint8Array(result.bytes), prompt: input.prompt },
       select: { id: true },
     });
     const url = `${env.appUrl.replace(/\/$/, "")}/api/ev/media/${media.id}`;

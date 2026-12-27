@@ -90,8 +90,8 @@ export const notesTool: ToolDefinition<z.infer<typeof schema>> = {
           where: {
             userId: ctx.userId,
             OR: [
-              { title: { contains: q, mode: "insensitive" } },
-              { content: { contains: q, mode: "insensitive" } },
+              { title: { contains: q } },
+              { content: { contains: q } },
             ],
           },
           orderBy: { updatedAt: "desc" },

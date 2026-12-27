@@ -14,7 +14,7 @@ d("EV video: the start image, however it's referred to", () => {
     const u = await getDb().user.create({ data: { email: `evv-${Date.now()}@example.com`, passwordHash: "x" } });
     const o = await getDb().user.create({ data: { email: `evv2-${Date.now()}@example.com`, passwordHash: "x" } });
     userId = u.id; otherId = o.id;
-    imgId = (await getDb().evMedia.create({ data: { userId, mimeType: "image/png", data: png, prompt: "bakery" }, select: { id: true } })).id;
+    imgId = (await getDb().evMedia.create({ data: { userId, mimeType: "image/png", data: new Uint8Array(png), prompt: "bakery" }, select: { id: true } })).id;
   });
   afterAll(async () => { await getDb().user.deleteMany({ where: { id: { in: [userId, otherId] } } }).catch(() => {}); });
 

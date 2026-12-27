@@ -35,11 +35,11 @@ export async function GET(req: NextRequest) {
     if (followups) and.push({ nextFollowUpAt: { not: null } }, { stage: { notIn: ["converted", "won", "not_interested", "lost"] } });
     if (q) {
       and.push({ OR: [
-        { businessName: { contains: q, mode: "insensitive" } },
-        { category: { contains: q, mode: "insensitive" } },
-        { location: { contains: q, mode: "insensitive" } },
+        { businessName: { contains: q } },
+        { category: { contains: q } },
+        { location: { contains: q } },
         { phone: { contains: q } },
-        { notes: { contains: q, mode: "insensitive" } },
+        { notes: { contains: q } },
       ] });
     }
 
