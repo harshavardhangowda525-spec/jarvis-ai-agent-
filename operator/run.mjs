@@ -30,6 +30,7 @@ import { InstagramDM } from "./src/outreach/instagram.mjs";
 import { CompassOpener } from "./src/crm/compass.mjs";
 import { InstagramInbox } from "./src/instagram/inbox.mjs";
 import { ProactiveVoice } from "./src/proactive/voice.mjs";
+import { Watchdog } from "./src/desktop/watchdog.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -101,6 +102,9 @@ igManager.start();
 const proactive = new ProactiveVoice({ orb });
 if (process.env.OPERATOR_DESKTOP !== "off") proactive.start();
 // the Stop button on the "JARVIS is working" label stops whatever JARVIS is doing
+// add-ons #1 #2 #5: health watchdog, this machine's check-in, nightly backup to this disk (JARVIS_WATCHDOG=off stops it)
+const watchdog = new Watchdog({ orb, whatsapp });
+watchdog.start();
 mgr.onUserStop = () => { session.stop(); finder.stop(); desktop.stop(); };
 
 // Graceful shutdown — keep the browser open on Ctrl+C? No: close cleanly.
@@ -108,6 +112,7 @@ for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, async () => {
     log.info("Shutting down…");
     desktop.stopLoop();
+    watchdog.stop();
     instagram.stop?.();
     igManager.stop();
     proactive.stop();

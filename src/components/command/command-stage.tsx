@@ -26,28 +26,52 @@ const when = (s: string | null) => {
   const today = new Date().toDateString() === d.toDateString();
   return today ? hhmm(s) : d.toLocaleDateString("en-IN", { weekday: "short" }) + (s.length > 10 ? " " + hhmm(s) : "");
 };
-const COLORS = ["#7df9ff", "#c39bff", "#3dffa8", "#ffc46b"];
+
+type Svc = { name: string; ok: boolean | null; note: string; restartedAt?: string };
+type Addons = {
+  checks: { at: string; items: Svc[] } | null;
+  brief: { title: string; say: string; rows?: { k: string; v: string }[]; items?: string[] } | null;
+  health: Svc[];
+  machines: { name: string; role: string; online: boolean; seen: string }[];
+  credits: { savedInr: number; freePct: number; calls: number; paidInr: number };
+  memory: { services: number; clients: number; decisions: number; total: number };
+  approvals: { total: number; items: { id: string; kind: "draft" | "ask" | "center"; title: string; note: string }[] };
+  callbacks: { key: string; at: string; who: string; via: string; status: string }[];
+  followups: { id: string; name: string; days: number; canSend: boolean }[];
+  backups: { last: { at: string; bytes: number; machine: string } | null; recent: number[]; pending: boolean };
+  spend: { claudeInr: number; claudeCap: number; sarvamMin: number; sarvamCap: number; keysDue: boolean };
+};
+const dot = (ok: boolean | null | undefined) => (ok === true ? "cmd-ok" : ok === false ? "cmd-bad" : "cmd-warn");
+const short = (n: string) => n.replace(/ \(.*\)$/, "").replace("Speech-to-text", "Speech").replace("Google review link", "Reviews");
+const kb = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1024))} KB`);
+const pct = (v: number, cap: number) => (cap > 0 ? Math.min(100, Math.round((v / cap) * 100)) : 0);
 
 export function CommandStage({ state, getLevel, userName, onSay }: { state: OrbState; getLevel: () => number; userName: string; onSay: (t: string) => void }) {
   const [d, setD] = useState<Data | null>(null);
-  const [sent, setSent] = useState<Record<string, string>>({});
+  const [a, setA] = useState<Addons | null>(null);
+  const [done, setDone] = useState<Record<string, string>>({});
+  const [ask, setAsk] = useState("");
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     let dead = false;
     const pull = () => fetch("/api/command", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (!dead && j?.ok) setD(j.data); }).catch(() => {});
-    pull();
-    const a = setInterval(() => { if (!document.hidden) void pull(); }, 45_000), b = setInterval(() => setNow(new Date()), 30_000);
-    return () => { dead = true; clearInterval(a); clearInterval(b); };
+    const pullA = () => fetch("/api/addons", { cache: "no-store" }).then((r) => r.json()).then((j) => { if (!dead && j?.ok) setA(j.data); }).catch(() => {});
+    pull(); pullA();
+    const t1 = setInterval(() => { if (!document.hidden) void pull(); }, 60_000), t2 = setInterval(() => { if (!document.hidden) void pullA(); }, 90_000), t3 = setInterval(() => setNow(new Date()), 30_000);
+    return () => { dead = true; clearInterval(t1); clearInterval(t2); clearInterval(t3); };
   }, []);
-  const answer = async (id: string, action: "send" | "skip") => {
-    setSent((s) => ({ ...s, [id]: action === "send" ? "Sending…" : "Skipped" }));
-    const r = await fetch("/api/desktop/replies", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, action }) }).then((x) => x.json()).catch(() => null);
-    setSent((s) => ({ ...s, [id]: action === "skip" ? "Skipped" : r?.ok && r.data?.ok !== false ? "Sent" : "Couldn't send" }));
+  const post = async (key: string, url: string, body: object, okText: string) => {
+    setDone((s) => ({ ...s, [key]: "…" }));
+    const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then((x) => x.json()).catch(() => null);
+    setDone((s) => ({ ...s, [key]: r?.ok && r.data?.ok !== false ? (r.data?.note ?? okText) : (r?.data?.note ?? "Didn't work, try again") }));
   };
+  const approve = (i: Addons["approvals"]["items"][number]) =>
+    i.kind === "draft" ? post(i.id, "/api/desktop/replies", { id: i.id, action: "send" }, "Sent")
+      : i.kind === "ask" ? post(i.id, "/api/ops/answer", { id: i.id, action: "send" }, "Sent")
+      : onSay("Open my approvals");
   const hour = now.getHours();
   const greet = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
-  const total = (d?.pipeline ?? []).reduce((s, p) => s + p.n, 0) || 1;
-  const ticker = (d?.activity ?? []).map((a) => a.text);
+  const calls = d?.calls ?? [];
 
   return (
     <div className="cmd-root" aria-label="JARVIS command centre">
@@ -57,95 +81,115 @@ export function CommandStage({ state, getLevel, userName, onSay }: { state: OrbS
 
       <header className="cmd-head">
         <div>
-          <div className="cmd-date">{now.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }).toUpperCase()} · {hhmm(now.toISOString())}</div>
+          <div className="cmd-date">INFINITY WEB &amp; APPS · {now.toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" }).toUpperCase()} · {hhmm(now.toISOString())}</div>
           <h1 className="cmd-hello">{greet}, {userName}</h1>
         </div>
-        <div className="cmd-chips">
-          <span className="cmd-chip"><i className="cmd-live" />Brain · Claude</span>
-          <span className="cmd-chip"><i style={{ background: d?.laptopOnline ? "#3dffa8" : "#64748b" }} />Laptop {d?.laptopOnline ? "online" : "offline"}</span>
-          <span className="cmd-chip"><i style={{ background: "#3dffa8" }} />Calls agent</span>
-        </div>
+        {/* 3 · morning check */}
+        <section className="cmd-check" aria-label="Morning check">
+          <span className="cmd-no">3</span><b>Morning check</b>
+          {a?.checks ? a.checks.items.slice(0, 7).map((c) => <span key={c.name} className="cmd-chip" title={c.note}><i className={dot(c.ok)} />{short(c.name)}{c.ok === false ? ` · ${c.note.slice(0, 22)}` : ""}</span>)
+            : <span className="cmd-s">Runs at 8 am and 8 pm on the laptop</span>}
+          {a?.checks && <span className="cmd-sub">checked {hhmm(a.checks.at)}</span>}
+          <i aria-hidden className="cmd-sweep" />
+        </section>
       </header>
 
-      {ticker.length > 0 && (
-        <div className="cmd-ticker"><span className="cmd-tag">LIVE</span>
-          <div className="cmd-tick-in"><div className="cmd-tick">{[...ticker, ...ticker].map((t, i) => <span key={i}>{t}</span>)}</div></div>
-        </div>
-      )}
-
       <div className="cmd-col cmd-left">
-        <section className="cmd-card" style={{ animationDelay: ".1s" }} aria-label="Calls answered for you">
-          <div className="cmd-h"><h2>CALLS ANSWERED FOR YOU</h2><span>Last 3 days</span></div>
-          {!d?.calls.length && <p className="cmd-empty">No missed calls — the receptionist will log them here.</p>}
-          {d?.calls.map((c) => (
-            <div key={c.id} className={c.urgent ? "cmd-row cmd-urgent" : "cmd-row"}>
-              <span className="cmd-av" style={{ color: c.urgent ? "#fca5a5" : c.personal ? "#d7b8ff" : "#7df9ff" }}>{c.name.slice(0, 1).toUpperCase()}</span>
-              <div className="cmd-grow"><div className="cmd-t">{c.name}{c.business ? ` · ${c.business}` : ""}{c.urgent && <b className="cmd-u">URGENT</b>}</div>
-                <div className="cmd-s">{c.needs}{c.callback ? ` · ${c.callback}` : ""}</div></div>
-              <a className="cmd-callbtn" href={`tel:${c.number}`} aria-label={`Call ${c.name} back`}><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2" /></svg></a>
-            </div>
+        <section className="cmd-card" aria-label="Today's brief">
+          <div className="cmd-h"><span className="cmd-no">8</span><h2>Today&apos;s brief</h2></div>
+          {a?.brief ? <>
+            {(a.brief.rows ?? []).map((r) => <div key={r.k} className="cmd-line"><b>{r.v}</b>{r.k}</div>)}
+            <div className="cmd-btns"><button type="button" className="cmd-go" onClick={() => onSay("Give me my morning brief")}>▶ Play brief</button></div>
+          </> : <p className="cmd-empty">Ready at 8:30 am.</p>}
+        </section>
+        <section className="cmd-card cmd-fill" aria-label="Health watchdog">
+          <div className="cmd-h"><span className="cmd-no">1</span><h2>Health watchdog</h2><span className="cmd-sub">every minute</span></div>
+          {(a?.health ?? []).map((s) => (
+            <div key={s.name} className="cmd-line"><i className={dot(s.ok)} />{s.name}<span className={s.restartedAt ? "cmd-r cmd-amber" : "cmd-r"}>{s.restartedAt && s.note !== "restarted" ? `restarted ${hhmm(s.restartedAt)}` : s.note}</span></div>
           ))}
         </section>
-        <section className="cmd-card cmd-fill" style={{ animationDelay: ".2s" }} aria-label="WhatsApp replies waiting">
-          <div className="cmd-h"><h2>WHATSAPP DESK</h2>{!!d?.drafts.length && <span className="cmd-pill">{d.drafts.length} waiting</span>}</div>
-          {!d?.drafts.length && <p className="cmd-empty">Nothing waiting for your yes.</p>}
-          {d?.drafts.map((x) => (
-            <div key={x.id} className="cmd-draft">
-              <div className="cmd-s">{x.who} · “{x.incoming}”</div>
-              <p>{x.reply}</p>
-              {sent[x.id] ? <div className="cmd-s" style={{ color: "#6dffbe" }}>{sent[x.id]}</div> : (
-                <div className="cmd-btns"><button type="button" className="cmd-go" onClick={() => void answer(x.id, "send")}>Send</button>
-                  <button type="button" className="cmd-ghost" onClick={() => onSay(`Change the WhatsApp reply to ${x.who}: `)}>Edit</button>
-                  <button type="button" className="cmd-ghost" onClick={() => void answer(x.id, "skip")}>Skip</button></div>
-              )}
-            </div>
-          ))}
+        <section className="cmd-card" aria-label="Always-on machines">
+          <div className="cmd-h"><span className="cmd-no">2</span><h2>Always-on machines</h2></div>
+          {!a?.machines.length && <p className="cmd-empty">Each machine shows up here once JARVIS runs on it.</p>}
+          {a?.machines.map((m) => <div key={m.name} className="cmd-line"><i className={m.online ? "cmd-ok" : "cmd-off"} />{m.name}<span className="cmd-r">{m.online ? m.role : `off · ${when(m.seen)}`}</span></div>)}
+        </section>
+        <section className="cmd-card cmd-row2" aria-label="Nightly backup">
+          <span className="cmd-no">5</span>
+          <div className="cmd-grow"><b>Nightly backup</b>
+            <div className="cmd-s">{a?.backups.last ? `${when(a.backups.last.at)} · ${kb(a.backups.last.bytes)} · encrypted · last 30 kept on ${a.backups.last.machine}` : "02:00 every night, saved on the laptop"}</div>
+            {!!a?.backups.recent.length && <div className="cmd-bars" aria-hidden>{a.backups.recent.map((b, i) => <span key={i} style={{ height: `${8 + 24 * (b / Math.max(...a.backups.recent))}px` }} />)}</div>}
+          </div>
+          <button type="button" className="cmd-ghost" disabled={a?.backups.pending || !!done.backup} onClick={() => void post("backup", "/api/addons", { action: "backup_now" }, "Coming up")}>{done.backup ?? (a?.backups.pending ? "Queued" : "Back up now")}</button>
         </section>
       </div>
 
       <Orb state={state} getLevel={getLevel} />
 
+      <div className="cmd-mid">
+        <section className="cmd-card" aria-label="Credits saved">
+          <div className="cmd-h"><span className="cmd-no">6</span><h2>Credits saved</h2><span className="cmd-sub">this month</span></div>
+          <div className="cmd-big">₹{(a?.credits.savedInr ?? 0).toLocaleString("en-IN")} <small>saved</small></div>
+          <div className="cmd-meter"><span>Answered without paid AI</span><b>{a?.credits.freePct ?? 0}%</b></div>
+          <div className="cmd-track"><i style={{ width: `${a?.credits.freePct ?? 0}%` }} /></div>
+          <div className="cmd-s" style={{ marginTop: 6 }}>{a?.credits.calls ?? 0} answers · ₹{a?.credits.paidInr ?? 0} paid</div>
+        </section>
+        <section className="cmd-card" aria-label="Business memory">
+          <div className="cmd-h"><span className="cmd-no">7</span><h2>Business memory</h2><span className="cmd-sub">{a?.memory.total ?? 0} facts</span></div>
+          <form onSubmit={(e) => { e.preventDefault(); if (ask.trim()) { onSay(`What do you remember about ${ask.trim()}?`); setAsk(""); } }}>
+            <input className="cmd-ask" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="Ask: what did Priya want last time?" aria-label="Ask JARVIS's memory" />
+          </form>
+          <div className="cmd-line">◆ Services &amp; how you work<span className="cmd-r">{a?.memory.services ?? 0}</span></div>
+          <div className="cmd-line">◆ Client needs<span className="cmd-r">{a?.memory.clients ?? 0}</span></div>
+          <div className="cmd-line">◆ Your decisions<span className="cmd-r">{a?.memory.decisions ?? 0}</span></div>
+        </section>
+      </div>
+
       <div className="cmd-col cmd-right">
-        <section className="cmd-card" style={{ animationDelay: ".15s" }} aria-label="Pipeline">
-          <div className="cmd-h"><h2>PIPELINE</h2><span>Leads</span></div>
-          {!d?.pipeline.length ? <p className="cmd-empty">No leads yet.</p> : <>
-            <div className="cmd-bar">{d.pipeline.map((p, i) => <span key={p.status} style={{ flex: p.n / total, background: COLORS[i % 4] }} />)}</div>
-            <div className="cmd-stats">{d.pipeline.map((p) => <div key={p.status}><b>{p.n}</b>{p.status.replace(/_/g, " ")}</div>)}</div>
-          </>}
+        <section className="cmd-card cmd-fill" aria-label="Waiting for your yes">
+          <div className="cmd-h"><span className="cmd-no">9</span><h2>Waiting for your yes</h2>{!!a?.approvals.total && <span className="cmd-pill">{a.approvals.total}</span>}</div>
+          {!a?.approvals.total && <p className="cmd-empty">Nothing waiting for you.</p>}
+          {a?.approvals.items.map((i) => (
+            <div key={i.id} className="cmd-draft">
+              <div className="cmd-t">{i.title}</div><div className="cmd-s">{i.note}</div>
+              {done[i.id] ? <div className="cmd-s cmd-green">{done[i.id]}</div> : (
+                <div className="cmd-btns">
+                  <button type="button" className="cmd-go" onClick={() => void approve(i)}>{i.kind === "center" ? "Open" : "Approve"}</button>
+                  {i.kind === "draft" && <button type="button" className="cmd-ghost" onClick={() => void post(i.id, "/api/desktop/replies", { id: i.id, action: "skip" }, "Skipped")}>Skip</button>}
+                  {i.kind === "ask" && <button type="button" className="cmd-ghost" onClick={() => void post(i.id, "/api/ops/answer", { id: i.id, action: "skip" }, "Skipped")}>Skip</button>}
+                </div>
+              )}
+            </div>
+          ))}
         </section>
-        <section className="cmd-card" style={{ animationDelay: ".25s" }} aria-label="NIFTYBEES">
-          <div className="cmd-h"><h2>NIFTYBEES</h2>{d?.market && <span style={{ color: d.market.change >= 0 ? "#6dffbe" : "#fca5a5" }}>{d.market.change >= 0 ? "▲" : "▼"} {Math.abs(d.market.changePct).toFixed(2)}%</span>}</div>
-          {d?.market ? <>
-            <div className="cmd-price">₹{d.market.price.toFixed(2)}</div>
-            <Spark points={d.market.points} up={d.market.change >= 0} />
-            <div className="cmd-s">{d.market.note} · not financial advice</div>
-          </> : <p className="cmd-empty">Market data is loading…</p>}
+        <section className="cmd-card" aria-label="Calls and callbacks">
+          <div className="cmd-h"><span className="cmd-no">4</span><h2>Missed-call callbacks</h2></div>
+          {!calls.length && !a?.callbacks.length && <p className="cmd-empty">Missed calls get a WhatsApp within 5 minutes.</p>}
+          {calls.slice(0, 2).map((c) => (
+            <div key={c.id} className="cmd-line"><i className={c.urgent ? "cmd-bad" : "cmd-ok"} />{c.name}{c.business ? ` · ${c.business}` : ""}
+              <span className="cmd-r">{c.needs.slice(0, 26)}</span><a className="cmd-callbtn" href={`tel:${c.number}`} aria-label={`Call ${c.name} back`}>☎</a></div>
+          ))}
+          {a?.callbacks.slice(0, 3).map((c) => <div key={c.key} className="cmd-line"><i className="cmd-ok" />{c.who}<span className="cmd-r">{c.via} · WhatsApp sent {hhmm(c.at)}</span></div>)}
         </section>
-        <section className="cmd-card cmd-fill" style={{ animationDelay: ".35s" }} aria-label="Up next">
-          <div className="cmd-h"><h2>UP NEXT</h2></div>
-          {!d?.upcoming.length && <p className="cmd-empty">Nothing on your calendar in the next 3 days.</p>}
-          {d?.upcoming.map((e, i) => <div key={i} className="cmd-next"><span>{when(e.at)}</span>{e.title}</div>)}
-          <div className="cmd-quick">
-            <button type="button" onClick={() => onSay("Give me my morning brief")}>Morning brief</button>
-            <button type="button" onClick={() => onSay("Pull up my business work")}>Business work</button>
-          </div>
+        <section className="cmd-card" aria-label="Lead follow-ups">
+          <div className="cmd-h"><span className="cmd-no">10</span><h2>Lead follow-ups</h2></div>
+          {!a?.followups.length && <p className="cmd-empty">No quiet leads. Proposals quiet for 2+ days show up here.</p>}
+          {a?.followups.map((f) => (
+            <div key={f.id} className="cmd-line">{f.name}<span className="cmd-r">quiet {f.days} day{f.days === 1 ? "" : "s"}</span>
+              {done[f.id] ? <span className="cmd-green cmd-tiny">{done[f.id]}</span> : <button type="button" className="cmd-ghost cmd-sm" disabled={!f.canSend} title={f.canSend ? "" : "No WhatsApp number"} onClick={() => void post(f.id, "/api/addons", { action: "nudge", id: f.id }, "Sent")}>Nudge</button>}
+            </div>
+          ))}
+        </section>
+        <section className="cmd-card" aria-label="Spend caps and keys">
+          <div className="cmd-h"><span className="cmd-no">11</span><h2>Spend caps &amp; keys</h2><span className="cmd-sub">alert at 80%</span></div>
+          <div className="cmd-meter"><span>AI credits</span><b>₹{a?.spend.claudeInr ?? 0} / ₹{a?.spend.claudeCap ?? 0}</b></div>
+          <div className="cmd-track"><i style={{ width: `${pct(a?.spend.claudeInr ?? 0, a?.spend.claudeCap ?? 0)}%` }} /></div>
+          <div className="cmd-meter"><span>Sarvam calls</span><b>{a?.spend.sarvamMin ?? 0} min{a?.spend.sarvamCap ? ` / ${a.spend.sarvamCap}` : ""}</b></div>
+          <div className="cmd-track"><i style={{ width: `${pct(a?.spend.sarvamMin ?? 0, a?.spend.sarvamCap ?? 0)}%` }} /></div>
+          {a?.spend.keysDue && (done.keys ? <div className="cmd-s cmd-green">{done.keys}</div> :
+            <div className="cmd-line"><i className="cmd-warn" />Rotate the keys pasted in chat<button type="button" className="cmd-ghost cmd-sm cmd-r0" onClick={() => void post("keys", "/api/addons", { action: "keys_rotated" }, "Noted")}>Done</button></div>)}
         </section>
       </div>
     </div>
-  );
-}
-
-function Spark({ points, up }: { points: number[]; up: boolean }) {
-  if (points.length < 2) return null;
-  const lo = Math.min(...points), hi = Math.max(...points), w = 300, h = 56, span = hi - lo || 1;
-  const xy = points.map((p, i) => `${(i / (points.length - 1)) * w},${h - 4 - ((p - lo) / span) * (h - 8)}`);
-  const c = up ? "#3dffa8" : "#f87171";
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} role="img" aria-label="Recent price line" style={{ display: "block", margin: "4px 0" }}>
-      <defs><linearGradient id="cmdspark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor={c} stopOpacity=".3" /><stop offset="1" stopColor={c} stopOpacity="0" /></linearGradient></defs>
-      <path d={`M${xy.join(" L")} L${w},${h} L0,${h} Z`} fill="url(#cmdspark)" />
-      <path className="cmd-draw" d={`M${xy.join(" L")}`} fill="none" stroke={c} strokeWidth="2" />
-    </svg>
   );
 }
 
@@ -198,7 +242,7 @@ function Orb({ state, getLevel }: { state: OrbState; getLevel: () => number }) {
   }, []);
   return (
     <div className="cmd-orb">
-      <canvas ref={ref} aria-hidden style={{ width: 520, height: 520 }} />
+      <canvas ref={ref} aria-hidden style={{ width: "100%", height: "100%" }} />
     </div>
   );
 }
@@ -214,7 +258,7 @@ const CSS = `
 @keyframes cmd-pulse{50%{opacity:.35}}
 @keyframes cmd-shine{to{background-position:-200% 0}}
 @keyframes cmd-draw{from{stroke-dashoffset:900}}
-.cmd-head{position:absolute;left:24px;right:250px;top:16px;display:flex;align-items:center;justify-content:space-between;gap:16px;z-index:2}
+.cmd-head{position:absolute;left:24px;right:24px;top:14px;display:flex;align-items:center;justify-content:space-between;gap:16px;z-index:2}
 .cmd-date{font-size:12px;letter-spacing:.24em;color:#7fa7b4}
 .cmd-hello{margin:2px 0 0;font-size:22px;font-weight:600}
 .cmd-chips{display:flex;gap:8px;flex-wrap:wrap;font-size:12px}
@@ -224,12 +268,12 @@ const CSS = `
 .cmd-ticker{position:absolute;left:372px;right:372px;top:84px;height:34px;border-radius:12px;background:rgba(8,18,26,.7);border:1px solid rgba(125,249,255,.12);overflow:hidden;display:flex;align-items:center;z-index:2}
 .cmd-tag{flex:none;height:34px;padding:0 12px;display:grid;place-items:center;font:500 10px ui-monospace,monospace;letter-spacing:.2em;color:#021016;background:#7df9ff}
 .cmd-tick-in{overflow:hidden;flex:1}.cmd-tick{display:flex;gap:44px;width:max-content;padding-left:18px;font-size:12.5px;color:#a9cbd5;white-space:nowrap;animation:cmd-tick 50s linear infinite}
-.cmd-col{position:absolute;top:84px;bottom:24px;width:330px;display:flex;flex-direction:column;gap:14px;z-index:2}
+.cmd-col{position:absolute;top:84px;bottom:20px;width:340px;display:flex;flex-direction:column;gap:12px;z-index:2}
 .cmd-left{left:24px}.cmd-right{right:24px}
-.cmd-card{border-radius:20px;padding:16px;background:linear-gradient(160deg,rgba(14,30,40,.78),rgba(6,12,18,.82));border:1px solid rgba(125,249,255,.14);animation:cmd-rise .8s cubic-bezier(.16,1,.3,1) both;overflow:hidden}
+.cmd-card{border-radius:18px;padding:13px 15px;background:linear-gradient(160deg,rgba(14,30,40,.78),rgba(6,12,18,.82));border:1px solid rgba(125,249,255,.14);animation:cmd-rise .8s cubic-bezier(.16,1,.3,1) both;overflow:hidden}
 .cmd-fill{flex:1;min-height:0;overflow-y:auto}
-.cmd-h{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;font-size:12px;color:#7df9ff}
-.cmd-h h2{margin:0;font-size:12px;letter-spacing:.18em;color:#8fc7d4;font-weight:600}
+.cmd-h{display:flex;align-items:center;gap:9px;margin-bottom:8px;font-size:12px;color:#7df9ff}
+.cmd-h h2{margin:0;font-size:13px;color:#e6f6fa;font-weight:600}
 .cmd-pill{padding:2px 9px;border-radius:999px;background:rgba(61,255,168,.12);color:#6dffbe}
 .cmd-empty{margin:0;font-size:13px;color:#7fa7b4}
 .cmd-row{display:flex;gap:10px;align-items:center;padding:9px 10px;border-radius:13px;background:rgba(255,255,255,.03);margin-top:8px}
@@ -252,15 +296,40 @@ const CSS = `
 .cmd-next{display:flex;gap:10px;font-size:13.5px;margin-top:8px}.cmd-next span{font:12.5px ui-monospace,monospace;color:#7df9ff;width:72px;flex:none}
 .cmd-quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
 .cmd-quick button{min-height:40px;border-radius:12px;border:1px solid rgba(125,249,255,.22);background:rgba(8,20,28,.7);color:#c8fdff;font:13px inherit;cursor:pointer}
-.cmd-orb{position:absolute;left:50%;top:44%;width:520px;height:520px;transform:translate(-50%,-50%);z-index:1;pointer-events:none}
+.cmd-orb{position:absolute;left:50%;top:calc(50% - 150px);width:440px;height:440px;transform:translate(-50%,-50%);z-index:1;pointer-events:none}
 .cmd-word{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;font-family:Orbitron,'Space Grotesk',sans-serif;font-weight:900;font-size:32px;letter-spacing:.3em;padding-left:.3em;
   background-image:linear-gradient(100deg,#7df9ff 0%,#fff 18%,#7df9ff 30%,#00b8d4 50%,#fff 68%,#7df9ff 80%,#00b8d4 100%);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 12px rgba(0,229,255,.6));animation:cmd-shine 4s linear infinite}
 .cmd-root button:focus-visible,.cmd-root a:focus-visible{outline:2px solid #7df9ff;outline-offset:2px}
 /* the console's own reply line and command bar, placed under the orb */
-.os-reply{position:absolute;left:50%;bottom:96px;z-index:20;width:min(calc(100vw - 760px),40rem);transform:translateX(-50%)}
+.os-reply{position:absolute;left:50%;bottom:300px;z-index:20;width:min(calc(100vw - 760px),40rem);transform:translateX(-50%)}
 .os-reply .jv-voice-text{text-align:center;text-shadow:0 0 10px rgba(103,232,249,.35)}
 .os-heard{display:none}
-.os-cmd{position:absolute;left:372px;right:372px;bottom:22px;z-index:20;display:flex;flex-direction:column;align-items:center}
-@media (max-width:1180px){.cmd-col,.cmd-ticker{display:none}.os-reply{width:calc(100% - 32px)}.os-cmd{left:16px;right:16px}}
+.os-cmd{position:absolute;left:384px;right:384px;bottom:18px;z-index:20;display:flex;flex-direction:column;align-items:center}
+.cmd-no{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font:600 11px ui-monospace,monospace;color:#021016;background:#5ef3ff;flex:none;box-shadow:0 0 12px rgba(94,243,255,.55)}
+.cmd-sub{margin-left:auto;font:11px ui-monospace,monospace;color:#7fa7b4}
+.cmd-check{position:relative;flex:1;max-width:1060px;display:flex;align-items:center;gap:8px;padding:10px 14px;border-radius:18px;overflow:hidden;background:linear-gradient(160deg,rgba(14,30,40,.78),rgba(6,12,18,.82));border:1px solid rgba(125,249,255,.14);font-size:13px;flex-wrap:wrap}
+.cmd-check b{margin-right:4px}.cmd-check .cmd-chip{padding:5px 11px}
+.cmd-sweep{position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(94,243,255,.07),transparent);animation:cmd-sw 4s linear infinite;pointer-events:none}
+@keyframes cmd-sw{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+.cmd-ok,.cmd-warn,.cmd-bad,.cmd-off{width:7px;height:7px;border-radius:50%;display:inline-block;flex:none}
+.cmd-ok{background:#4ade80;box-shadow:0 0 8px #4ade80}.cmd-warn{background:#fbbf24;box-shadow:0 0 8px #fbbf24}.cmd-bad{background:#f87171;box-shadow:0 0 8px #f87171}.cmd-off{background:#475569}
+.cmd-ok,.cmd-warn,.cmd-bad{animation:cmd-pulse 2.4s ease-in-out infinite}
+.cmd-line{display:flex;align-items:center;gap:8px;font-size:13px;padding:6px 0;white-space:nowrap;border-top:1px solid rgba(255,255,255,.05);min-width:0}
+.cmd-h+.cmd-line,form+.cmd-line{border-top:0}
+.cmd-line>b{min-width:26px;margin-right:6px;color:#5ef3ff}
+.cmd-r{margin-left:auto;font-size:12px;color:#9fbcc6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.cmd-r0{margin-left:auto}
+.cmd-amber{color:#fbbf24}.cmd-green{color:#6dffbe}.cmd-tiny{font-size:11px;max-width:120px}
+.cmd-sm{min-height:28px;padding:0 10px;font-size:12px}
+.cmd-row2{display:flex;align-items:center;gap:12px}.cmd-row2 b{font-size:13px}
+.cmd-bars{display:flex;align-items:flex-end;gap:3px;height:32px;margin-top:6px}.cmd-bars span{flex:1;border-radius:3px;background:linear-gradient(180deg,#5ef3ff,rgba(94,243,255,.15))}
+.cmd-mid{position:absolute;left:384px;right:384px;bottom:96px;height:196px;display:grid;grid-template-columns:1fr 1fr;gap:12px;z-index:2}
+.cmd-big{font-size:28px;font-weight:300}.cmd-big small{font-size:12px;color:#9fbcc6}
+.cmd-meter{display:flex;font-size:12px;margin-top:8px}.cmd-meter b{margin-left:auto;font:12px ui-monospace,monospace}
+.cmd-track{height:6px;border-radius:6px;background:rgba(255,255,255,.07);overflow:hidden;margin-top:5px}.cmd-track i{display:block;height:100%;border-radius:6px;background:linear-gradient(90deg,#5ef3ff,#a5fff0);transition:width 1.2s cubic-bezier(.3,0,.2,1)}
+.cmd-ask{width:100%;height:34px;border-radius:10px;border:1px solid rgba(94,243,255,.25);background:rgba(2,10,14,.6);color:#e6f6fa;padding:0 10px;font:12.5px inherit}
+.cmd-ask:focus-visible{outline:2px solid #7df9ff;outline-offset:1px}
+.cmd-root button:disabled{opacity:.5;cursor:default}
+@media (max-width:1180px){.cmd-col,.cmd-ticker,.cmd-mid,.cmd-check{display:none}.os-reply{width:calc(100% - 32px)}.os-cmd{left:16px;right:16px}}
 @media (prefers-reduced-motion:reduce){.cmd-root *{animation:none!important}}
 `;

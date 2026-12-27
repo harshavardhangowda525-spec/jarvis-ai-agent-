@@ -52,13 +52,13 @@ describe("answering a task reminder through the orb", () => {
   });
 });
 
-describe("away from the laptop → JARVIS calls instead", () => {
+describe("away from the laptop → JARVIS calls instead (only with ORB_AWAY_CALLS=on)", () => {
   const due = { due: [{ key: "k", title: "Deep development work", text: "Hey buddy…", at: "09:15" }] };
-  const mk = async (idle: number, call: unknown) => {
+  const mk = async (idle: number, call: unknown, env: Record<string, string> = { ORB_AWAY_CALLS: "on" }) => {
     const { CornerOrb } = await import("../operator/src/desktop/orb.mjs");
     const hits: string[] = [];
     const fetchImpl = async (u: string) => { hits.push(u.replace("https://j.example", "")); return new Response(JSON.stringify(u.endsWith("/tick") ? { ok: true, data: due } : call)); };
-    const orb = new CornerOrb({ handsImpl: { on() {}, cmd() {}, card() {} } as never, link: () => ({ url: "https://j.example", token: "t" }), fetchImpl: fetchImpl as never, platform: "win32", env: {} as never });
+    const orb = new CornerOrb({ handsImpl: { on() {}, cmd() {}, card() {} } as never, link: () => ({ url: "https://j.example", token: "t" }), fetchImpl: fetchImpl as never, platform: "win32", env: env as never });
     const said: string[] = []; orb.say = (async (t: string) => { said.push(t); }) as never; (orb as unknown as { idleImpl: () => Promise<number> }).idleImpl = async () => idle;
     await orb.scheduleTick();
     return { hits, said };
@@ -72,6 +72,10 @@ describe("away from the laptop → JARVIS calls instead", () => {
     const r = await mk(20, {});
     expect(r.hits).not.toContain("/api/schedule/call");
     expect(r.said).toEqual(["Hey buddy…"]);
+  });
+  it("off by default: away → no reminder call", async () => {
+    const r = await mk(600, { ok: true, data: { called: true } }, {});
+    expect(r.hits).not.toContain("/api/schedule/call");
   });
   it("away but no call possible (quiet hours) → says it on the laptop", async () => {
     const r = await mk(600, { ok: true, data: { called: false, why: "quiet hours" } });
