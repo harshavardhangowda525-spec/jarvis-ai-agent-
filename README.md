@@ -123,7 +123,7 @@ npm install
 
 # 2. Configure
 cp .env.example .env
-#   set DATABASE_URL and AUTH_SECRET (openssl rand -base64 48)
+#   set D1_URL, D1_KEY (Cloudflare D1) and AUTH_SECRET (openssl rand -base64 48)
 #   optionally set AI_API_KEY, ELEVENLABS_* , SEARCH_API_KEY, WEATHER_API_KEY
 
 # 3. Create the schema
@@ -141,7 +141,9 @@ See [`.env.example`](./.env.example). Summary:
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `DATABASE_URL` | ✅ | PostgreSQL connection string |
+| `D1_URL` | ✅ | Address of the `jarvis-db` Worker (Cloudflare D1) |
+| `D1_KEY` | ✅ | That Worker's secret key |
+| `DATABASE_URL`, `OLD_DATABASE_URL` | — | Old Neon databases, only read by `npm run move-data` |
 | `AUTH_SECRET` | ✅ | Signs session JWTs (≥ 32 chars) |
 | `APP_URL` | ✅ | Public base URL (OAuth callbacks) |
 | `AI_PROVIDER` | optional | `gemini` \| `groq` \| `openai` \| `anthropic` (inferred if blank) |
@@ -229,7 +231,7 @@ or playing sound. JARVIS handles this:
 
 ## Database setup
 
-PostgreSQL (local, Supabase, Neon, RDS, …). Models: `User`, `Profile`,
+Cloudflare D1 (SQLite). Files over 256 KB are stored in pieces (`BlobPart`), because D1 refuses values over 2 MB. `npm run move-data` copies the old Neon databases across: it only reads Neon, never overwrites D1, carries on where it stopped, and switches off anything that was waiting to be sent. Models: `User`, `Profile`,
 `VoicePreference`, `Session`, `Conversation`, `Message`, `Memory`, `Task`,
 `Note`, `ToolLog`, `Integration`. Every user-owned row carries `userId` and all
 queries are scoped to the authenticated user (RLS-friendly).
@@ -295,7 +297,7 @@ npm run local        # builds when the code changed, starts everything, opens ht
 Automated (Vitest): safe math evaluator + calculator, tool registry &
 capability gating, password hashing, JWT sign/verify, request validation, and
 **live DB integration** tests for memory (incl. secret-refusal), tasks, notes,
-and **per-user isolation**. DB tests auto-skip if `DATABASE_URL` is unset.
+and **per-user isolation**. DB tests auto-skip if `D1_URL` / `D1_KEY` are unset.
 
 ```bash
 npm test
@@ -345,9 +347,9 @@ balancer / uptime monitor.
 
 | Symptom | Fix |
 |---|---|
-| "Database is not configured" | Set `DATABASE_URL`, run `npm run db:push`. |
+| "Database is not configured" | Set `D1_URL` and `D1_KEY` in `.env.local`. |
 | "The AI model is not configured" in the `npm run local` window | JARVIS found no AI key. `npm run local` now also uses the `GROQ_API_KEY` / `GEMINI_API_KEY` in `edith/.env` (where they lived when ULTRON used Groq) and says so at startup. If neither file has one, add a free key to `.env.local`: console.groq.com/keys or aistudio.google.com/apikey. |
-| "Can't reach database server at `…neon.tech:5432`" | Neon puts the database to sleep when idle. JARVIS now waits up to 30 s for it to wake (`connect_timeout`/`pool_timeout`, unless `DATABASE_URL` sets its own) and retries a failed connection 3 times, logging one line: `[db] … retrying`. If it keeps failing, `npm run local` says why at startup (`Database: …`). The usual causes are an internet drop; a firewall, antivirus, VPN or office/college Wi-Fi blocking port 5432 (try a phone hotspot); or a Neon project that is suspended or out of compute quota (check console.neon.tech). |
+| "Can't reach the database" | Check the internet, then `D1_URL` / `D1_KEY`. If Cloudflare's free daily limit is used up, it opens again at 5:30 AM India time. |
 | "The AI model is not configured" | Set `AI_API_KEY`. |
 | "JARVIS voice is not configured" | Set `ELEVENLABS_API_KEY` (+ `ELEVENLABS_VOICE_ID`). |
 | Mic not working | Grant permission; use `https://` or `localhost`; click **Enable JARVIS Voice**. |
@@ -2173,7 +2175,7 @@ npm run rubin
 - The first run installs Electron (about 100 MB, once).
 - Each run builds RUBEN's own screen and backend from this code. That takes a
   few seconds, and only after an update.
-- RUBEN connects straight to your CRM database, using the same `DATABASE_URL`
+- RUBEN connects straight to your CRM database, using the same `D1_URL` / `D1_KEY`
   from `.env.local` that JARVIS uses. Your keys (`GROQ_API_KEY`,
   `ELEVENLABS_API_KEY`) come from `.env.local` too. They're given to RUBEN
   only while it runs and are never saved anywhere else.

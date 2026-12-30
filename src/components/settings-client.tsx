@@ -45,7 +45,7 @@ const OAUTH_ERRORS: Record<string, string> = {
   token_exchange_failed:
     "Google rejected the token exchange — your GOOGLE_CLIENT_SECRET is likely wrong. Re-copy it into Vercel and redeploy.",
   no_token: "Google didn't return an access token — check the OAuth client type and secret.",
-  store_failed: "Couldn't save the connection (database error). Check DATABASE_URL.",
+  store_failed: "Couldn't save the connection (database error). Check D1_URL and D1_KEY.",
   bad_state: "Sign-in session expired. Try again in the same browser (not incognito), and ensure AUTH_SECRET is set.",
   missing_code: "Google didn't return an authorization code. Try connecting again.",
   token_unreachable: "Couldn't reach Google's token endpoint. Try again.",

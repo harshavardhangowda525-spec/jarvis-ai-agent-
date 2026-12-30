@@ -57,7 +57,7 @@ export function cloudUrl(argv = args, env = process.env, envFileText = readEnvLo
   return null;
 }
 /**
- * Settings RUBEN's own backend needs (DATABASE_URL, GROQ_API_KEY, ELEVENLABS_API_KEY …), read from
+ * Settings RUBEN's own backend needs (D1_URL + D1_KEY, GROQ_API_KEY, ELEVENLABS_API_KEY …), read from
  * .env then .env.local. They're handed to the RUBEN process only — never written anywhere.
  * @param {string[]} texts
  */
@@ -131,8 +131,8 @@ async function main() {
   const fileEnv = parseEnvFiles([read(".env"), read(".env.local")]);
   const withJarvis = args.includes("--with-jarvis");
   if (!withJarvis) {
-    if (!fileEnv.DATABASE_URL && !process.env.DATABASE_URL) {
-      console.error("RUBEN needs DATABASE_URL (your CRM database) in .env.local — the same one JARVIS uses.");
+    if (!(fileEnv.D1_URL || process.env.D1_URL) || !(fileEnv.D1_KEY || process.env.D1_KEY)) {
+      console.error("RUBEN needs D1_URL and D1_KEY (your CRM database on Cloudflare) in .env.local — the same ones JARVIS uses.");
       process.exit(1);
     }
     // RUBEN's own screen + backend, built from the JARVIS source (only when it changed)
@@ -146,7 +146,7 @@ async function main() {
   child.unref();
   console.log(`RUBEN is starting — the island appears at the top of your screen and its icon in the system tray (right-click → Quit).`);
   if (withJarvis) console.log(`Using JARVIS at ${url} for the CRM.`);
-  else console.log("RUBEN runs on its own — JARVIS doesn't need to be running. (Your CRM database: DATABASE_URL in .env.local.)");
+  else console.log("RUBEN runs on its own — JARVIS doesn't need to be running. (Your CRM database: Cloudflare, D1_URL in .env.local.)");
   console.log(`Shortcuts: Ctrl+Shift+Space opens/closes the CRM · Ctrl+Shift+R talk · right-click the island to talk`);
   console.log(`To close RUBEN completely: npm run rubin -- --quit  (or right-click its tray icon → Quit RUBEN)`);
 }

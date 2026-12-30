@@ -1,7 +1,7 @@
 /**
  * RUBEN's own backend: the island's API answered inside the desktop app, so
  * RUBEN runs without JARVIS. It uses the same CRM code and the same database
- * (DATABASE_URL from .env.local).
+ * (Cloudflare D1: D1_URL + D1_KEY from .env.local).
  *
  * Nothing listens on the network. Electron hands requests for rubin://app/api/…
  * to handle() (see main.cjs), and only RUBEN's own window can make them.
@@ -190,7 +190,7 @@ export async function handle(req: Request): Promise<Response> {
     if (err instanceof z.ZodError) return fail("That request wasn't valid.", 400);
     const msg = String((err as Error)?.message || err);
     // the database is unreachable: the island shows "CRM offline" and retries
-    if (/Can't reach database|P1001|P1002|ECONNREFUSED|ENOTFOUND|timed out|DATABASE_URL/i.test(msg)) return fail("Can't reach the CRM database — check your internet / DATABASE_URL.", 503);
+    if (/Can't reach database|P1001|P1002|ECONNREFUSED|ENOTFOUND|timed out|Can't reach the database|D1_URL/i.test(msg)) return fail("Can't reach the CRM database — check your internet, or D1_URL / D1_KEY in .env.local.", 503);
     console.error("RUBEN server:", err);
     return fail("Something went wrong — nothing was changed.", 500);
   }

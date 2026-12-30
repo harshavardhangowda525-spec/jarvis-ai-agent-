@@ -1,4 +1,5 @@
 import "server-only";
+import { wake } from "@/lib/db-saver";
 import { getDb } from "@/lib/db";
 import { completeWithFallback } from "@/lib/ai/complete";
 import { getLiveBrain } from "@/lib/ai/brain";
@@ -88,6 +89,7 @@ export async function approveOutreach(userId: string, o: { ids?: string[]; all?:
   }
   const where = { userId, status: "draft", ...(o.channel ? { channel: o.channel } : {}), ...(o.all ? {} : { id: { in: o.ids ?? [] } }) };
   const r = await db().outreachMessage.updateMany({ where, data: { status: "approved" } });
+  if (r.count) wake(`instagram:${userId}`); // the laptop's next check picks it up at once
   return { approved: r.count };
 }
 
@@ -107,9 +109,9 @@ async function readyFor(userId: string, channel: Channel, now = Date.now()) {
 
 /** The slow tap: at most one approved WhatsApp outreach handed to WhatsApp Web per gap. Called when the laptop checks in. */
 export async function releaseWhatsAppOutreach(userId: string, now = Date.now()) {
-  if (!(await readyFor(userId, "whatsapp", now))) return null;
+  // the common case, nothing approved, costs one query
   const next = await db().outreachMessage.findFirst({ where: { userId, channel: "whatsapp", status: "approved" }, orderBy: { createdAt: "asc" } });
-  if (!next) return null;
+  if (!next || !(await readyFor(userId, "whatsapp", now))) return null;
   try {
     const { job } = await queueWhatsApp(userId, { to: next.to, text: next.text, name: next.name });
     await db().outreachMessage.update({ where: { id: next.id }, data: { status: "sending", jobId: job.id } });
@@ -131,9 +133,9 @@ export async function whatsappOutreachResults(userId: string, sent: { id?: strin
 
 /** The laptop's Instagram: the next DM to send now (or nothing yet). */
 export async function nextInstagramDm(userId: string, now = Date.now()) {
-  if (!(await readyFor(userId, "instagram", now))) return null;
+  // the common case, nothing approved, costs one query
   const next = await db().outreachMessage.findFirst({ where: { userId, channel: "instagram", status: "approved" }, orderBy: { createdAt: "asc" } });
-  if (!next) return null;
+  if (!next || !(await readyFor(userId, "instagram", now))) return null;
   await db().outreachMessage.update({ where: { id: next.id }, data: { status: "sending" } });
   return { id: next.id, handle: next.to, text: next.text, name: next.name };
 }

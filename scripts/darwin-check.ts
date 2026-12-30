@@ -48,10 +48,10 @@ async function main() {
 
   line("DARWIN pipeline check");
   line("=====================");
-  const present = ["DATABASE_URL", "GEOAPIFY_API_KEY", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "SEARXNG_URL", "BRAVE_SEARCH_API_KEY", "SEARCH_API_KEY", "SERPER_API_KEY"]
+  const present = ["D1_URL", "D1_KEY", "GEOAPIFY_API_KEY", "GOOGLE_PLACES_API_KEY", "FOURSQUARE_API_KEY", "SEARXNG_URL", "BRAVE_SEARCH_API_KEY", "SEARCH_API_KEY", "SERPER_API_KEY"]
     .map((k) => `${k} ${process.env[k]?.trim() ? "set" : "not set"}`);
   line(`Settings (values hidden): ${present.join(" · ")}`);
-  if (!process.env.DATABASE_URL?.trim()) { line("\n✗ DATABASE_URL isn't set in .env / .env.local — nothing can be saved. Stopping."); process.exit(1); }
+  if (!process.env.D1_URL?.trim() || !process.env.D1_KEY?.trim()) { line("\n✗ D1_URL / D1_KEY aren't set in .env / .env.local — nothing can be saved. Stopping."); process.exit(1); }
 
   const { providerHealth, discoveryReady } = await import("../src/lib/darwin/providers/health");
   line("\n1) Provider health (one real test request each)");

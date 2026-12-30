@@ -11,8 +11,9 @@ import { PrismaD1 } from "@prisma/adapter-d1";
 import { env } from "./env";
 import { remoteD1 } from "./d1-remote";
 import { lists } from "./db-lists";
+import { blobs } from "./db-blobs";
 
-const extend = (c: PrismaClient) => c.$extends(lists);
+const extend = (c: PrismaClient) => (c.$extends(blobs) as unknown as PrismaClient).$extends(lists);
 /** The client the app uses: Prisma, with the former list fields typed as lists. */
 export type Db = ReturnType<typeof extend>;
 const globalForPrisma = globalThis as unknown as { prisma: Db | undefined };

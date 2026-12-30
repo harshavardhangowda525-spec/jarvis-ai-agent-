@@ -3,6 +3,7 @@ import { consume, type Grant } from "./manual";
 const MANUAL = ["manual:v1", "manual:v1:no-site"];
 import { createHash, randomBytes } from "node:crypto";
 import type { Prisma } from "@prisma/client";
+import { wake } from "@/lib/db-saver";
 import { getDb } from "@/lib/db";
 import { isPrivateIp, resolveHost } from "@/lib/darwin/daily/checks";
 import {
@@ -193,7 +194,7 @@ export async function finderStatus(userId: string, now = new Date()) {
   const f = await db().mapsFinder.findUnique({ where: { userId } });
   return {
     paired: !!f?.tokenHash, device: f?.device ?? null, lastSeenAt: f?.lastSeenAt ?? null,
-    online: !!f?.lastSeenAt && now.getTime() - f.lastSeenAt.getTime() < 90_000,
+    online: !!f?.lastSeenAt && now.getTime() - f.lastSeenAt.getTime() < 150_000,
     scheduleOn: false, scheduleDays: f?.scheduleDays ?? [1, 2, 3, 4, 5, 6], scheduleTime: f?.scheduleTime ?? "10:30",
     dailyLimit: f?.dailyLimit ?? MAX_DAILY, categories: f?.categories ?? [], areas: f?.areas ?? [], city: f?.city ?? "Bengaluru",
   };
@@ -250,6 +251,7 @@ export async function queueSearch(userId: string, i: { category: string; area: s
   if (left <= 0) throw new CrmError(`Today's ${f.dailyLimit} new leads are already in the CRM.`);
   signal.throwIfAborted();
   const s = await db().mapsSearch.create({ data: { userId, category: category.slice(0, 80), area: area.slice(0, 80), city: (i.city?.trim() || f.city).slice(0, 60), limit: Math.max(1, Math.min(i.limit ?? 20, left)), trigger: MANUAL[i.noWebsite ? 1 : 0] } });
+  wake(`maps:${userId}`); // the laptop's next check picks it up at once
   if (signal.aborted) { await stopSearch(userId, s.id); signal.throwIfAborted(); }
   return { search: s, finderOnline: f.online, paired: f.paired };
 }

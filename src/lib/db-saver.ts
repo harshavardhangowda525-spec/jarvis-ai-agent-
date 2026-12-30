@@ -4,8 +4,8 @@ import type { AgentJob } from "@/lib/db-models";
 import { getDb } from "@/lib/db";
 
 /**
- * Keeps JARVIS's regular checks light on the database. Hosted Postgres counts every byte it sends (Neon's
- * free plan: 5 GB a month), and the checks used to download the same unchanged lists all day.
+ * Keeps JARVIS's regular checks light on the database. Cloudflare D1 counts every row read
+ * and written (free plan, per day), and the checks used to download the same unchanged lists all day.
  *
  * - readMeta / writeMeta: a saved state is downloaded again only when its "updatedAt" changed (the check
  *   itself is a few bytes). Other servers' changes are still seen at once — every read asks the database.
@@ -68,8 +68,11 @@ export async function jobRows(q: { where: Prisma.AgentJobWhereInput; orderBy: Pr
 type Quiet = { at: number; state: string; value: unknown };
 const quiets = (g.__quiet ??= new Map());
 const wakes = (g.__wakes ??= new Map());
-/** How long a check-in with nothing new may skip the database. Things queued elsewhere (your phone) wait at most this long. */
-export const QUIET_MS = 10_000;
+/**
+ * How long a check-in with nothing new may skip the database. Things queued elsewhere (your phone) wait at most this long.
+ * 30 s: every query is one request to the jarvis-db Worker, and Cloudflare's free plan allows 100,000 a day.
+ */
+export const QUIET_MS = 30_000;
 
 /** Something was queued or changed on this server: the next check-in looks at the database at once. */
 export function wake(key: string) { quiets.delete(key); wakes.set(key, (wakes.get(key) ?? 0) + 1); }
@@ -78,9 +81,9 @@ export function wake(key: string) { quiets.delete(key); wakes.set(key, (wakes.ge
  * Run a check-in, or (nothing new since the last one) answer `idle(last answer)` without the database.
  * `busy` = this check-in carries news, so it always runs. A failed check is never remembered.
  */
-export async function quietCheck<T>(key: string, o: { state?: string; busy: boolean; idle: (last: T) => T }, check: () => Promise<T>): Promise<T> {
+export async function quietCheck<T>(key: string, o: { state?: string; busy: boolean; ms?: number; idle: (last: T) => T }, check: () => Promise<T>): Promise<T> {
   const state = o.state ?? "", last = quiets.get(key), at = Date.now();
-  if (last && !o.busy && last.state === state && at - last.at < QUIET_MS) return o.idle(last.value as T);
+  if (last && !o.busy && last.state === state && at - last.at < (o.ms ?? QUIET_MS)) return o.idle(last.value as T);
   quiets.delete(key);
   const before = wakes.get(key) ?? 0;
   const value = await check();

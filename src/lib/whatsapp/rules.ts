@@ -63,4 +63,4 @@ export function mergeInbox(have: WaInbox[], add: WaInbox[]): WaInbox[] {
 }
 
 /** The laptop counts as online if it checked in within the last minute. */
-export const deviceOnline = (s: WaState, now = Date.now()) => !!s.device.seen && now - Date.parse(s.device.seen) < 60_000;
+export const deviceOnline = (s: WaState, now = Date.now()) => !!s.device.seen && now - Date.parse(s.device.seen) < 100_000;

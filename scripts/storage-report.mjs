@@ -1,7 +1,7 @@
 /**
  * npm run storage — how much disk JARVIS and its agents really use on this PC,
  * by agent and category, measured (not estimated). It also lists the database
- * tables by agent (the database lives online, on Neon — not on this disk).
+ * tables by agent (the database lives online, on Cloudflare — not on this disk).
  *
  *   npm run storage            measure only (changes nothing)
  *   npm run storage -- --clean also clear what is safe to clear: the Next.js
@@ -11,7 +11,6 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { dirSize } from "./local-helpers.mjs";
 import { parseEnvFiles } from "./rubin.mjs";
@@ -39,18 +38,19 @@ const sizeOf = (p) => (Array.isArray(p) ? p.reduce((s, x) => s + dirSize(x), 0) 
 
 async function dbTables() {
   const read = (f) => { try { return fs.readFileSync(path.join(ROOT, f), "utf8"); } catch { return ""; } };
-  const env = parseEnvFiles([read(".env"), read(".env.local")]);
-  const url = process.env.DATABASE_URL || env.DATABASE_URL;
-  if (!url) return null;
-  const require = createRequire(import.meta.url);
-  const { PrismaClient } = require("@prisma/client");
-  const db = new PrismaClient({ datasources: { db: { url } } });
+  const env = { ...parseEnvFiles([read(".env"), read(".env.local")]), ...process.env };
+  if (!env.D1_URL || !env.D1_KEY) return null;
+  const ask = async (sql) => {
+    const r = await fetch(env.D1_URL, { method: "POST", headers: { authorization: `Bearer ${env.D1_KEY}`, "content-type": "application/json" }, body: JSON.stringify({ sql }), signal: AbortSignal.timeout(30_000) });
+    const j = await r.json(); if (!j.ok) throw new Error(j.error); return j.rows.slice(1);
+  };
   try {
-    const rows = await db.$queryRawUnsafe(`SELECT relname AS name, pg_total_relation_size(relid)::bigint AS bytes, n_live_tup::bigint AS rows FROM pg_stat_user_tables ORDER BY 2 DESC`);
-    return rows.map((r) => ({ name: String(r.name), bytes: Number(r.bytes), rows: Number(r.rows) }));
-  } catch (e) {
-    return { error: String(e?.message || e).split("\n").pop() };
-  } finally { await db.$disconnect().catch(() => {}); }
+    const names = (await ask(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_%' ESCAPE '\\'`)).map((r) => r[0]);
+    const rows = [];
+    for (const n of names) rows.push({ name: n, rows: Number((await ask(`SELECT count(*) FROM "${n}"`))[0][0]) });
+    const bytes = Number((await ask("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()").catch(() => [[0]]))[0][0]);
+    return { bytes, tables: rows.sort((a, b) => b.rows - a.rows) };
+  } catch (e) { return { error: String(e?.message || e) }; }
 }
 
 const agentOf = (t) => /^Darwin/.test(t) ? "DARWIN" : /^Robin/.test(t) ? "RUBIN" : /^Ev/.test(t) ? "EV" : /^Mike/.test(t) ? "MIKE" : /^(Gate|Face)/.test(t) ? "Gate / Face ID" : /^(Conversation|Message|Memory|Task|Note|ToolLog|ActivityEvent|DailySummary)$/.test(t) ? "JARVIS" : "Other";
@@ -78,15 +78,13 @@ async function main() {
   }
 
   const t = await dbTables();
-  if (!t) console.log("Database: DATABASE_URL isn't set — skipped.");
-  else if ("error" in t) console.log(`Database: couldn't read table sizes (${t.error}).`);
+  if (!t) console.log("Database: D1_URL / D1_KEY aren't set — skipped.");
+  else if ("error" in t) console.log(`Database: couldn't read it (${t.error}).`);
   else {
     const by = new Map();
-    for (const r of t) { const a = agentOf(r.name); const v = by.get(a) ?? { bytes: 0, rows: 0, tables: 0 }; v.bytes += r.bytes; v.rows += r.rows; v.tables++; by.set(a, v); }
-    console.log("Database (online — not on this disk), by agent:");
-    for (const [a, v] of [...by.entries()].sort((x, y) => y[1].bytes - x[1].bytes)) console.log(`${MB(v.bytes)}  ${a.padEnd(15)} ${v.rows} rows in ${v.tables} tables`);
-    console.log("Largest tables:");
-    for (const r of t.slice(0, 6)) console.log(`${MB(r.bytes)}  ${r.name} (${r.rows} rows)`);
+    for (const r of t.tables) { const a = agentOf(r.name); const v = by.get(a) ?? { rows: 0, tables: 0 }; v.rows += r.rows; v.tables++; by.set(a, v); }
+    console.log(`Database (Cloudflare, not on this disk)${t.bytes ? `: ${MB(t.bytes).trim()} of the free 500 MB` : ""}. Rows by agent:`);
+    for (const [a, v] of [...by.entries()].sort((x, y) => y[1].rows - x[1].rows)) console.log(`${String(v.rows).padStart(9)}  ${a.padEnd(15)} in ${v.tables} tables`);
   }
 }
 

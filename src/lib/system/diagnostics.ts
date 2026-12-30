@@ -269,7 +269,7 @@ export function plan(userId: string, probe: ClientProbe, deps: DiagnosticDeps): 
     return bytes > 400 * 1024 * 1024 ? warn(`${mb(bytes)} — close to D1's 500 MB free limit`) : ok(mb(bytes));
   });
   add("performance", "core", "Media kept in the database", async () => {
-    const r = await db.$queryRaw<{ size: number | bigint | null }[]>`SELECT sum(length("data")) AS size FROM "EvMedia"`;
+    const r = await db.$queryRaw<{ size: number | bigint | null }[]>`SELECT coalesce((SELECT sum(length("data")) FROM "EvMedia"), 0) + coalesce((SELECT sum(length("data")) FROM "BlobPart"), 0) AS size`;
     const bytes = Number(r[0]?.size ?? 0);
     const n = await db.evMedia.count();
     return bytes > 150 * 1024 * 1024 ? warn(`${n} files, ${mb(bytes)} — nothing is ever removed`) : info(`${n} files, ${mb(bytes)}`);

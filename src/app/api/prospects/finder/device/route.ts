@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { ok, fail, handleError, rateLimit } from "@/lib/api";
-import { device } from "@/lib/prospects/service";
+import { device, finderUserId } from "@/lib/prospects/service";
+import { quietCheck } from "@/lib/db-saver";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +23,12 @@ export async function POST(req: Request) {
     if (!token) return fail("Missing the finder token.", 401);
     const ip = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
     if (!rateLimit(`maps-finder:${ip}`, 400, 60_000).allowed) return fail("Too many requests.", 429); // the operator + its live CRM window
-    const r = await device(token, Body.parse(await req.json()));
+    const body = Body.parse(await req.json());
+    // "any search for me?" every 20 s: with nothing queued on this server, the database is asked about every 40 s
+    const userId = body.action === "next" ? await finderUserId(token) : null;
+    const r = userId
+      ? await quietCheck<Awaited<ReturnType<typeof device>>>(`maps:${userId}`, { busy: false, ms: 35_000, idle: (last) => (last.authorized ? { authorized: true, search: null } : last) }, () => device(token, body))
+      : await device(token, body);
     if (!r.authorized) return fail("This operator isn't paired (or was unpaired). Pair it again in JARVIS → CRM → Google Maps finder.", 401);
     return ok(r);
   } catch (e) { return handleError(e); }

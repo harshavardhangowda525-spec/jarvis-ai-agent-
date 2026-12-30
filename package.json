@@ -27,6 +27,7 @@
     "db:migrate:dev": "node scripts/d1-sync.mjs --dry",
     "db:seed": "tsx prisma/seed.ts",
     "postinstall": "prisma generate && node scripts/copy-vision-assets.mjs",
+    "move-data": "node scripts/neon-to-d1.mjs",
     "set-key": "node scripts/set-key.mjs",
     "wake": "node scripts/wake.mjs",
     "voice-check": "node scripts/voice-check.mjs"

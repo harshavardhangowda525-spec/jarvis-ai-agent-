@@ -1239,6 +1239,17 @@ model CrmBackup {
   @@index([userId, createdAt])
 }
 
+/// One piece of a file too big for a single D1 value (2 MB): see src/lib/blob-parts.mjs.
+model BlobPart {
+  id        String   @id // "<ownerId>:<n>"
+  ownerId   String
+  n         Int
+  data      String // base64
+  createdAt DateTime @default(now())
+
+  @@index([ownerId])
+}
+
 /// Businesses DARWIN has already discovered, kept after their records are cleared,
 /// so a cleared business is never "discovered" as new again.
 model DarwinSeen {

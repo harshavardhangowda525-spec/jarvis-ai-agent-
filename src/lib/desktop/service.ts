@@ -26,7 +26,7 @@ export async function queueTask(userId: string, goal: string) {
 
 /** The laptop asks for the next job (and closes jobs whose laptop went quiet). */
 const quietKey = (userId: string) => `desktop:${userId}`;
-/** Asked every 3 s; with nothing queued on this server the database is asked every 10 s. */
+/** Asked every 3 s; with nothing queued on this server the database is asked every 30 s. */
 export const nextTask = (userId: string, now?: Date) =>
   now ? takeTask(userId, now) : quietCheck<Awaited<ReturnType<typeof takeTask>>>(quietKey(userId), { busy: false, idle: () => null }, async () => {
     const t = await takeTask(userId, new Date());
@@ -34,6 +34,8 @@ export const nextTask = (userId: string, now?: Date) =>
     return t;
   });
 async function takeTask(userId: string, now: Date) {
+  // the common case, nothing waiting or running, costs one query
+  if (!(await db().desktopTask.findFirst({ where: { userId, status: { in: ["queued", "running"] } }, select: { id: true } }))) return null;
   await db().desktopTask.updateMany({ where: { userId, status: "running", heartbeatAt: { lt: new Date(now.getTime() - STALE_MS) } }, data: { status: "failed", result: "The laptop stopped answering in the middle of this job.", finishedAt: now } });
   if (await db().desktopTask.findFirst({ where: { userId, status: "running" } })) return null;
   const t = await db().desktopTask.findFirst({ where: { userId, status: "queued" }, orderBy: { createdAt: "asc" } });

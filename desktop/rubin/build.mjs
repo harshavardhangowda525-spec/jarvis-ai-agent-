@@ -49,8 +49,8 @@ export async function buildStandalone({ force = false, log = console.log } = {})
   await esbuild.build({
     ...common, entryPoints: [path.join(HERE, "standalone", "server.ts")], outfile: path.join(DIST, "server.cjs"),
     platform: "node", format: "cjs", target: "node20",
-    // Prisma (native engine) and Electron load at runtime; the rest is bundled
-    external: ["@prisma/client", ".prisma/client", "electron"],
+    // Prisma, Electron and packages with native files load at runtime; the rest is bundled
+    external: ["@prisma/client", ".prisma/client", "electron", "@resvg/resvg-js", "sharp", "playwright", "playwright-core"],
     // dist/ sits inside desktop/rubin — let it find JARVIS's node_modules
     banner: { js: `module.paths.push(${JSON.stringify(path.join(ROOT, "node_modules"))});` },
   });

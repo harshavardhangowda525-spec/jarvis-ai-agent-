@@ -8,7 +8,7 @@
  * JARVIS_PROVIDER=ollama to put JARVIS back on the PC brain — then the brain
  * gateway starts too.)
  *
- * Uses the SAME database as your Vercel deployment (DATABASE_URL), so your
+ * Uses the SAME database as your Vercel deployment (Cloudflare D1), so your
  * account, memories, leads and chats are identical in both places.
  *
  * Settings come from .env.local (easiest: `npx vercel env pull .env.local
@@ -135,6 +135,14 @@ if (appEnv.D1_URL && isPlaceholder(appEnv.AUTH_SECRET)) {
   appEnv.AUTH_SECRET = secret;
   say("  Created a private sign-in secret for this PC (AUTH_SECRET in .env.local).");
 }
+if (!appEnv.D1_URL && appEnv.DATABASE_URL) {
+  die(
+    "JARVIS's database moved to Cloudflare, so .env.local needs two new settings.\n" +
+    "  Copy both from Vercel → jarvis-ai-agent → Settings → Environment Variables, then run:\n" +
+    "    npm run set-key -- D1_URL \"the address\"\n    npm run set-key -- D1_KEY \"the key\"\n" +
+    "  Keep DATABASE_URL: your old data is copied from there.",
+  );
+}
 if (!appEnv.D1_URL || !appEnv.AUTH_SECRET) {
   die(
     "JARVIS needs your app settings (database, keys) in a .env.local file here.\n" +
@@ -151,8 +159,8 @@ const d1Url = String(appEnv.D1_URL ?? "").trim(), d1Key = String(appEnv.D1_KEY ?
 if (!/^https:\/\//i.test(d1Url) || isPlaceholder(d1Key)) {
   die(
     "D1_URL / D1_KEY in .env.local are missing or blank (the database's address and key).\n" +
-    "  Copy them from Vercel → Settings → Environment Variables (D1_URL and D1_KEY) into .env.local:\n" +
-    "    D1_URL=\"https://jarvis-db….workers.dev\"\n    D1_KEY=\"…\"\n" +
+    "  Copy both from Vercel → jarvis-ai-agent → Settings → Environment Variables, then run:\n" +
+    "    npm run set-key -- D1_URL \"the address\"\n    npm run set-key -- D1_KEY \"the key\"\n" +
     "  Then run  npm run local  again.",
   );
 }
@@ -516,6 +524,13 @@ start("jarvis", [nextBin, "start", "-p", String(PORT)], {
     ...Object.fromEntries(["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "YOUTUBE_API_KEY", "SEARCH_API_KEY"].filter((k) => !isPlaceholder(appEnv[k])).map((k) => [k, appEnv[k].trim()])),
   },
 });
+// Old Neon data that isn't on Cloudflare yet is copied in the background; it waits by itself while Neon is locked.
+{
+  const { sources, moved } = await import(pathToFileURL(path.join(ROOT, "scripts", "neon-to-d1.mjs")).href);
+  const left = [];
+  for (const s of sources(appEnv)) if (!(await moved({ ...s, url: d1Url, key: d1Key }).catch(() => false))) left.push(s.name);
+  if (left.length) { say(`  Your old data (${left.join(", ")}) is being copied to Cloudflare in the background.`); start("move", [path.join(ROOT, "scripts", "neon-to-d1.mjs"), "--until-done"], { cwd: ROOT, env: { D1_URL: d1Url, D1_KEY: d1Key } }); }
+}
 const local = `http://localhost:${PORT}`;
 if (await waitFor(`${local}/login`, 120)) {
   say(`\n  ✓ JARVIS is running on this PC: ${local}`);

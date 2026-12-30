@@ -89,7 +89,7 @@ export async function askToOpen(userId: string) {
 /** The laptop checks in (every few seconds): its state, what it sent, new chats → the next messages to send. */
 type CheckIn = { loggedIn: boolean; needsQr: boolean; sent?: WaSent[]; inbox?: WaInbox[] };
 export function deviceCheckIn(userId: string, r: CheckIn) {
-  // it checks in every 2 s: with nothing to say and nothing queued here, the database is asked every 10 s
+  // it checks in every 2 s: with nothing to say and nothing queued here, the database is asked every 30 s
   return quietCheck(quietKey(userId), { state: `${r.loggedIn}|${r.needsQr}`, busy: !!(r.sent?.length || r.inbox?.length), idle: () => ({ jobs: [], open: false }) }, () => checkIn(userId, r));
 }
 async function checkIn(userId: string, r: CheckIn): Promise<{ jobs: WaState["queue"]; open: boolean }> {
@@ -102,8 +102,8 @@ async function checkIn(userId: string, r: CheckIn): Promise<{ jobs: WaState["que
   const today = dayKey();
   let changed = false;
   if (s.day !== today) { s.day = today; s.count = 0; changed = true; }
-  // "seen" only needs refreshing every 30 s (online = seen in the last minute)
-  if (s.device.loggedIn !== r.loggedIn || s.device.needsQr !== r.needsQr || !s.device.seen || Date.now() - Date.parse(s.device.seen) > 30_000) changed = true;
+  // "seen" only needs refreshing about once a minute (online = seen in the last 100 s)
+  if (s.device.loggedIn !== r.loggedIn || s.device.needsQr !== r.needsQr || !s.device.seen || Date.now() - Date.parse(s.device.seen) > 50_000) changed = true;
   s.device = { loggedIn: r.loggedIn, needsQr: r.needsQr, seen: changed ? new Date().toISOString() : s.device.seen };
   const legacy = s.sent.length > 0 || s.inbox.length > 0; // an old row still holding the log → move it out
   if (r.sent?.length || r.inbox?.length || legacy) {
@@ -118,6 +118,7 @@ async function checkIn(userId: string, r: CheckIn): Promise<{ jobs: WaState["que
     }
     if (r.inbox?.length) l.inbox = mergeInbox(l.inbox, r.inbox);
     await saveLog(userId, l);
+    wake(`replies:${userId}`); // the reply desk looks at once
     s.sent = []; s.inbox = [];
     changed = true;
   }
