@@ -57,10 +57,14 @@ public static class JvOrb {
   static System.Windows.Forms.Timer timer;
   static int tick = 0;
   static string state = "idle";
-  static double size = 76, sizeT = 76, level = 0, micLevel = 0, flyT = 0, cardAlpha = 0;
-  static Color col = Color.FromArgb(103, 232, 249), colT = Color.FromArgb(103, 232, 249);
+  static double size = 100, sizeT = 100, level = 0, micLevel = 0, flyT = 0, cardAlpha = 0;
+  static Color col = Color.FromArgb(120, 230, 255), colT = Color.FromArgb(120, 230, 255);
   static float[] px, py, pz, ps;
-  const int N = 900, W = 200; // particles; orb window size (the orb + its glow)
+  const int N = 900; // particles
+  // ORB_SIZE in .env.local: 100 = normal, 80 = smaller, 130 = bigger
+  static readonly double Zoom = ReadZoom();
+  static readonly int W = (int)(286 * Zoom); // orb window size (the orb + its glow)
+  static double ReadZoom() { double z; return double.TryParse(Environment.GetEnvironmentVariable("ORB_SIZE"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out z) && z > 0 ? Math.Max(0.6, Math.Min(1.8, z / 100)) : 1; }
   static readonly Random rnd = new Random();
   public static bool On = false;
   public static volatile bool Hidden = false;
@@ -89,12 +93,11 @@ public static class JvOrb {
     if (s == "listening") return Color.FromArgb(94, 234, 212);
     if (s == "working" || s == "thinking") return Color.FromArgb(195, 155, 255);
     if (s == "approve") return Color.FromArgb(251, 191, 36);
-    if (s == "speaking") return Color.FromArgb(125, 249, 255);
     if (s == "error") return Color.FromArgb(248, 113, 113);
-    return Color.FromArgb(103, 232, 249);
+    return Color.FromArgb(120, 230, 255); // the dashboard's own blue
   }
   static double StateSize(string s) {
-    if (s == "listening") return 102; if (s == "speaking") return 100; if (s == "working" || s == "approve" || s == "thinking") return 96; return 86;
+    return (s == "listening" ? 134 : s == "speaking" ? 133 : s == "working" || s == "approve" || s == "thinking" ? 131 : 126) * Zoom;
   }
   static string StateTag(string s) {
     if (s == "listening") return "LISTENING"; if (s == "working") return "WORKING"; if (s == "approve") return "NEEDS YOU";
@@ -197,7 +200,7 @@ public static class JvOrb {
     // where the orb sits: bottom-right, or flying to the centre for "open up"
     double cx = wa.Right - W / 2.0, cy = wa.Bottom - W / 2.0 - 2;
     double scale = 1;
-    if (state == "openup") { flyT = Math.Min(1, flyT + 0.05); double e = 1 - Math.Pow(1 - flyT, 3); cx += (wa.Left + wa.Width / 2.0 - cx) * e; cy += (wa.Top + wa.Height / 2.0 - cy) * e; scale = 1 + e * 2.4; }
+    if (state == "openup") { flyT = Math.Min(1, flyT + 0.05); double e = 1 - Math.Pow(1 - flyT, 3); cx += (wa.Left + wa.Width / 2.0 - cx) * e; cy += (wa.Top + wa.Height / 2.0 - cy) * e; scale = 1 + e * 0.45 / Zoom; }
     else flyT = 0;
     int ow = (int)(W * scale);
     using (Bitmap bmp = new Bitmap(ow, ow, PixelFormat.Format32bppArgb)) {
@@ -228,79 +231,82 @@ public static class JvOrb {
     Marshal.Copy(buf, 0, d.Scan0, buf.Length); b.UnlockBits(d);
   }
 
-  // the approved corner design (orb 12, "Stark HUD"): layered HUD rings turning at different speeds, a tick scale,
-  // a dotted ring, a voice arc that fills as JARVIS speaks, inner brackets, two marker arrows and JARVIS in the middle
-  static double energy = 0.3, hudLv = 0;
+  // The dashboard's centre hologram (Orb in src/components/command/command-stage.tsx), drawn here line for line on the
+  // same 600-unit grid: change one, change the other. Only the dark backdrop is extra, so it reads on any window.
+  static double hudLv = 0, hudPh = 0;
   static float Deg(double r) { return (float)(r * 180 / Math.PI); }
-  static void HudArc(Graphics g, float c, float r, double a0, double sweep, Color col, float wd, bool glow) {
+  /** An arc with the dashboard's soft neon glow (wide faint strokes under the line). */
+  static void HudArc(Graphics g, float c, float r, double a0, double sweep, Pen line, Color glow) {
     if (r <= 1) return;
-    if (glow) using (Pen gp = new Pen(A(col, col.A / 255.0 * 0.22), wd * 3.2f)) { gp.StartCap = gp.EndCap = LineCap.Round; g.DrawArc(gp, c - r, c - r, r * 2, r * 2, Deg(a0), Deg(sweep)); }
-    using (Pen p = new Pen(col, wd)) { p.StartCap = p.EndCap = LineCap.Round; g.DrawArc(p, c - r, c - r, r * 2, r * 2, Deg(a0), Deg(sweep)); }
+    if (!glow.IsEmpty) for (int i = 4; i >= 1; i--) using (Pen gp = new Pen(A(glow, glow.A / 255.0 * 0.085), line.Width + i * 2.4f)) { gp.StartCap = gp.EndCap = LineCap.Round; g.DrawArc(gp, c - r, c - r, r * 2, r * 2, Deg(a0), Deg(sweep)); }
+    line.StartCap = line.EndCap = LineCap.Round; g.DrawArc(line, c - r, c - r, r * 2, r * 2, Deg(a0), Deg(sweep));
+  }
+  static void HudArc(Graphics g, float c, float r, double a0, double sweep, Color col, float wd, bool glow) {
+    using (Pen p = new Pen(col, wd)) HudArc(g, c, r, a0, sweep, p, glow ? col : Color.Empty);
+  }
+  static void HudText(Graphics g, string s, Font f, float c, float y, Color ink, Color glow) {
+    using (StringFormat sf = new StringFormat(StringFormat.GenericTypographic)) {
+      sf.Alignment = StringAlignment.Center; sf.LineAlignment = StringAlignment.Center;
+      using (SolidBrush b = new SolidBrush(A(glow, 0.13))) for (int i = 0; i < 8; i++) { double a = i * Math.PI / 4; g.DrawString(s, f, b, c + (float)Math.Cos(a) * 1.8f, y + (float)Math.Sin(a) * 1.8f, sf); }
+      using (SolidBrush b = new SolidBrush(ink)) g.DrawString(s, f, b, c, y, sf);
+    }
   }
   static void DrawOrb(Graphics g, int w, double sz, double t) {
-    float c = w / 2f; double R = sz * 0.42; float k = (float)(R * 1.9 / 200.0); const double TAU = Math.PI * 2;
+    float c = w / 2f, k = (float)(sz * 0.42 * 1.9 / 200.0); const double TAU = Math.PI * 2;
     bool busy = state == "working" || state == "thinking" || state == "approve";
-    double target = state == "speaking" ? 1 : busy ? 0.6 : state == "listening" ? 0.45 : 0.22;
-    energy += (target - energy) * 0.05;
-    double voice = state == "speaking" ? Math.Min(1, level * 1.6) : state == "listening" ? micLevel : 0;
-    hudLv += (Math.Max(voice, busy ? 0.3 + 0.15 * Math.Sin(t * 6) : 0) - hudLv) * 0.2;
-    double v = hudLv, sp = 1 + v * 1.5 + (busy ? 1.5 : 0) + energy * 0.3;
-    // dark backdrop so it reads on any wallpaper or window
+    double voice = state == "speaking" ? Math.Min(1, level * 1.6) : state == "listening" ? micLevel : busy ? 0.3 + 0.15 * Math.Sin(t * 6) : 0;
+    hudLv += (Math.Max(0, Math.Min(1, voice)) - hudLv) * 0.2;
+    double v = hudLv; hudPh += (1 + v * 1.5 + (busy ? 1.5 : 0)) / 30.0; double r = hudPh;
+    // dark backdrop
     using (GraphicsPath hp = new GraphicsPath()) {
-      float hr = (float)(R * 2.25); hp.AddEllipse(c - hr, c - hr, hr * 2, hr * 2);
+      float hr = 238 * k; hp.AddEllipse(c - hr, c - hr, hr * 2, hr * 2);
       using (PathGradientBrush pb = new PathGradientBrush(hp)) {
-        ColorBlend cb = new ColorBlend(3);
-        cb.Colors = new Color[] { Color.FromArgb(0, 2, 12, 18), Color.FromArgb(120, 2, 12, 18), Color.FromArgb(215, 2, 12, 18) };
-        cb.Positions = new float[] { 0f, 0.45f, 1f }; pb.InterpolationColors = cb; g.FillPath(pb, hp);
+        ColorBlend cb = new ColorBlend(4);
+        cb.Colors = new Color[] { Color.FromArgb(0, 2, 6, 10), Color.FromArgb(200, 2, 6, 10), Color.FromArgb(228, 2, 6, 10), Color.FromArgb(228, 2, 6, 10) };
+        cb.Positions = new float[] { 0f, 0.12f, 0.4f, 1f }; pb.InterpolationColors = cb; g.FillPath(pb, hp);
       }
     }
-    // soft glow behind the rings, brighter with the voice
+    // the glow in the middle, brighter with the voice
     using (GraphicsPath cp = new GraphicsPath()) {
-      float cr = 230 * k; cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
-      using (PathGradientBrush pb = new PathGradientBrush(cp)) { pb.CenterColor = A(col, 0.2 + v * 0.25); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, cp); }
+      float cr = 238 * k; cp.AddEllipse(c - cr, c - cr, cr * 2, cr * 2);
+      using (PathGradientBrush pb = new PathGradientBrush(cp)) { pb.CenterColor = A(col, 0.16 + v * 0.2); pb.SurroundColors = new Color[] { A(col, 0) }; g.FillPath(pb, cp); }
     }
-    Color hot = Mix(col, Color.White, 0.55);
-    HudArc(g, c, 215 * k, 0, TAU, A(col, 0.28), 0.8f, false);
-    for (int i = 0; i < 3; i++) HudArc(g, c, 200 * k, t * 0.25 * sp + i * TAU / 3, 1.3, A(hot, 0.95), 1.5f, true);
-    for (int i = 0; i < 3; i++) HudArc(g, c, 186 * k, -t * 0.15 * sp + i * TAU / 3 + 0.6, 0.35, A(col, 0.6), Math.Max(2.5f, 8 * k), false);
+    HudArc(g, c, 215 * k, 0, TAU, A(col, 0.25), 1f, false);
+    for (int i = 0; i < 3; i++) HudArc(g, c, 200 * k, r * 0.25 + i * TAU / 3, 1.3, A(col, 0.95), Math.Max(1.6f, 3 * k), true);
+    for (int i = 0; i < 3; i++) HudArc(g, c, 186 * k, -r * 0.15 + i * TAU / 3 + 0.6, 0.35, A(col, 0.55), Math.Max(3f, 8 * k), true);
     // the tick scale
-    using (Pen p = new Pen(A(col, 0.7), 0.8f)) {
+    using (Pen p = new Pen(A(col, 0.7), Math.Max(0.7f, k))) {
       for (int i = 0; i < 120; i++) {
-        double a = i / 120.0 * TAU - t * 0.05; float r0 = 165 * k, L = (i % 10 == 0 ? 12 : 5) * k;
-        g.DrawLine(p, (float)(c + Math.Cos(a) * r0), (float)(c + Math.Sin(a) * r0), (float)(c + Math.Cos(a) * (r0 - L)), (float)(c + Math.Sin(a) * (r0 - L)));
+        double a = i / 120.0 * TAU - t * 0.05; float r0 = 165 * k, r1 = (165 - (i % 10 == 0 ? 12 : 5)) * k;
+        g.DrawLine(p, (float)(c + Math.Cos(a) * r0), (float)(c + Math.Sin(a) * r0), (float)(c + Math.Cos(a) * r1), (float)(c + Math.Sin(a) * r1));
       }
     }
-    // the dotted ring, turning faster when JARVIS talks
-    using (SolidBrush b = new SolidBrush(A(col, 0.75))) {
-      for (int i = 0; i < 48; i++) { double a = i / 48.0 * TAU + t * 0.4 * sp; float r0 = 140 * k, d = Math.Max(1.1f, 2.2f * k); g.FillEllipse(b, (float)(c + Math.Cos(a) * r0 - d / 2), (float)(c + Math.Sin(a) * r0 - d / 2), d, d); }
+    // the dotted ring (98 dots: a 2-long dash every 9 units at radius 140)
+    using (SolidBrush halo = new SolidBrush(A(col, 0.12))) using (SolidBrush b = new SolidBrush(A(col, 0.75))) {
+      float d = Math.Max(1.3f, 2.6f * k), h = d * 2.6f;
+      for (int i = 0; i < 98; i++) { double a = i / 98.0 * TAU + r * 0.4; float x = (float)(c + Math.Cos(a) * 140 * k), y = (float)(c + Math.Sin(a) * 140 * k); g.FillEllipse(halo, x - h / 2, y - h / 2, h, h); g.FillEllipse(b, x - d / 2, y - d / 2, d, d); }
     }
-    // the voice arc: a faint track and the lit part, filling with the voice
-    HudArc(g, c, 122 * k, 0, TAU, A(col, 0.16), Math.Max(3f, 10 * k), false);
-    HudArc(g, c, 122 * k, -Math.PI / 2, (0.08 + v * 0.9) * TAU, A(hot, 1), Math.Max(3f, 10 * k), true);
-    for (int i = 0; i < 4; i++) { double a = i * TAU / 4 + t * 0.1; HudArc(g, c, 98 * k, a - 0.25, 0.5, A(hot, 0.9), 1.3f, false); }
-    HudArc(g, c, 90 * k, 0, TAU, A(col, 0.3), 0.7f, false);
+    // the voice arc: a faint track, and the lit part running from the state's colour into white
+    float vr = 122 * k, vw = Math.Max(3.5f, 10 * k);
+    HudArc(g, c, vr, 0, TAU, A(col, 0.15), vw, false);
+    using (LinearGradientBrush lb = new LinearGradientBrush(new RectangleF(c - vr - vw, c - vr - vw, (vr + vw) * 2, (vr + vw) * 2), col, Color.White, 0f))
+    using (Pen p = new Pen(lb, vw)) HudArc(g, c, vr, -Math.PI / 2, (0.08 + v * 0.9) * TAU, p, col);
+    for (int i = 0; i < 4; i++) HudArc(g, c, 98 * k, i * TAU / 4 + t * 0.1 - 0.25, 0.5, A(col, 0.9), Math.Max(1.2f, 2 * k), true);
+    HudArc(g, c, 90 * k, 0, TAU, A(col, 0.3), Math.Max(0.7f, k), false);
     // two marker arrows riding the outside
-    using (SolidBrush b = new SolidBrush(hot)) {
+    using (SolidBrush b = new SolidBrush(col)) {
       for (int i = 0; i < 2; i++) {
-        double a = t * 0.25 * sp + i * Math.PI; float mx = (float)(c + Math.Cos(a) * 226 * k), my = (float)(c + Math.Sin(a) * 226 * k), s2 = Math.Max(2.2f, 6 * k);
-        double ta = a + Math.PI / 2; Func<double, double, PointF> P = (x, y) => new PointF((float)(mx + x * Math.Cos(ta) - y * Math.Sin(ta)), (float)(my + x * Math.Sin(ta) + y * Math.Cos(ta)));
-        g.FillPolygon(b, new PointF[] { P(0, -s2), P(s2 * 0.8, s2 * 0.7), P(-s2 * 0.8, s2 * 0.7) });
+        double a = r * 0.25 + i * Math.PI, ta = a + Math.PI / 2; float mx = (float)(c + Math.Cos(a) * 226 * k), my = (float)(c + Math.Sin(a) * 226 * k), q = Math.Max(0.55f, k);
+        Func<double, double, PointF> P = (x, y) => new PointF((float)(mx + (x * Math.Cos(ta) - y * Math.Sin(ta)) * q), (float)(my + (x * Math.Sin(ta) + y * Math.Cos(ta)) * q));
+        g.FillPolygon(b, new PointF[] { P(0, -6), P(5, 4), P(-5, 4) });
       }
     }
-    // JARVIS across the middle, with a light sweeping over it
-    if (state != "openup" || flyT < 0.2) {
-      float fs = (float)Math.Max(6.5, R * 0.2);
-      using (Font f = new Font("Bahnschrift SemiBold", fs, FontStyle.Bold, GraphicsUnit.Pixel)) {
-        string word = Spaced("JARVIS"); SizeF m = g.MeasureString(word, f);
-        float tx = c - m.Width / 2, ty = c - m.Height / 2;
-        using (SolidBrush sh = new SolidBrush(Color.FromArgb(170, 0, 0, 0))) g.DrawString(word, f, sh, tx + 0.8f, ty + 0.8f);
-        float sweep = (float)(((t * 0.25) % 1.0) * (m.Width * 2) - m.Width * 0.5);
-        using (LinearGradientBrush lb = new LinearGradientBrush(new RectangleF(tx + sweep - m.Width * 0.3f, ty, m.Width * 0.6f, m.Height), A(hot, 0.95), A(hot, 0.95), 0f)) {
-          ColorBlend cb = new ColorBlend(3); cb.Colors = new Color[] { A(hot, 0.92), Color.White, A(hot, 0.92) }; cb.Positions = new float[] { 0f, 0.5f, 1f };
-          lb.InterpolationColors = cb; lb.WrapMode = WrapMode.TileFlipX;
-          g.DrawString(word, f, lb, tx, ty);
-        }
-      }
+    // J A R V I S, and under it how loud the voice is and what it's doing
+    using (Font f = new Font("Bahnschrift SemiBold", Math.Max(9f, 20 * k), FontStyle.Bold, GraphicsUnit.Pixel)) HudText(g, Spaced("JARVIS"), f, c, c - 7 * k, Color.White, col);
+    string tag = state == "speaking" ? "SPEAKING" : state == "listening" ? "LISTENING" : state == "approve" ? "NEEDS YOU" : state == "working" ? "WORKING" : state == "thinking" ? "THINKING" : state == "error" ? "ATTENTION" : "ONLINE";
+    using (Font f = new Font("Consolas", Math.Max(6.8f, 10 * k), FontStyle.Regular, GraphicsUnit.Pixel)) {
+      HudText(g, "VOICE " + ((int)Math.Round(v * 100)).ToString("00") + "%", f, c, c + 20 * k, A(col, 0.85), Color.Black);
+      HudText(g, tag, f, c, c + 37 * k, A(col, 0.95), Color.Black);
     }
   }
   static string Spaced(string s) { StringBuilder b = new StringBuilder(); foreach (char ch in s) { b.Append(ch); b.Append(' '); } return b.ToString().TrimEnd(); }
