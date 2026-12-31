@@ -25,6 +25,7 @@ import { niftyTradeTool } from "./nifty";
 import { marketPageTool } from "./market-page";
 import { tradeCoachTool, tradeRiskTool, zerodhaTool } from "./trading-desk";
 import { quickOpenTool } from "./quick";
+import { secondPcTool } from "./secondPc";
 import { scriptWriteTool, scriptOpenTool } from "./scripts";
 import { geoNearbyTool, geoFocusTool } from "./geo";
 import { openLinkTool } from "./openLink";
@@ -110,6 +111,7 @@ const ALL_TOOLS: ToolDefinition[] = [
   tradeCoachTool as ToolDefinition,
   niftyTradeTool as ToolDefinition,
   quickOpenTool as ToolDefinition,
+  secondPcTool as ToolDefinition,
   scriptWriteTool as ToolDefinition,
   scriptOpenTool as ToolDefinition,
   geoNearbyTool as ToolDefinition,

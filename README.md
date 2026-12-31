@@ -34,6 +34,7 @@ registering a **tool** — the agent loop never changes.
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
 - [Previous-day briefing](#previous-day-briefing)
+- [Your second PC](#your-second-pc)
 - [Shut down your laptop by voice](#shut-down-your-laptop-by-voice)
 - [Open apps on your PC](#open-apps-on-your-pc)
 - [Open links and websites](#open-links-and-websites)
@@ -523,6 +524,21 @@ DARWIN on every brain (cloud or your Ollama PC).
 - **Asking:** "What do you remember about me?" lists everything, with what you asked it to keep first. Questions like "what's my favourite colour?" are answered from memory. What you asked JARVIS to remember always goes into every prompt, even alongside hundreds of facts learned from chats.
 - **Forgetting:** "Forget my favourite colour" or "forget what I told you about the gym" removes exactly that. If it's ambiguous, JARVIS asks which one rather than guessing. You can also edit everything on the Memory page.
 - **Secrets are never stored:** passwords, PINs, keys, tokens and card numbers. "Remember to call mom at 5" is a reminder, not a memory, so it goes to JARVIS as a task.
+
+## Your second PC
+
+Say **"Jarvis, open TradingView and Zerodha on my second laptop"** to the main PC and they open on the other one.
+The second PC shows no orb, has no microphone on and only takes orders from the main PC.
+
+1. On the main PC, double-click `connect-second-pc.cmd` (say Yes to the Windows question).
+2. Copy the `JARVIS-Second-PC` folder from the desktop to the second PC and double-click `start-second-pc.cmd` there.
+
+Both PCs must be on the same Wi-Fi, set to *Private* in Windows, with JARVIS running on the main PC. The line between
+them is encrypted with a key only those two hold; nothing goes over the internet for "open …" orders. For clicking and
+typing there ("in Chrome search for … on my second laptop") the vision AI is sent screenshots of that PC's screen.
+It never buys, sells, pays, sends, deletes or shuts down on that PC: it stops and leaves that click to you. If the
+second PC is off, JARVIS says so and doesn't keep the order for later. Status: "is my second PC on?". Stop:
+"stop on my second PC". Turn off for good: `stop-second-pc.cmd` there, or `connect-second-pc.cmd --off` here.
 
 ## Shut down your laptop by voice
 

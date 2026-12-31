@@ -34,6 +34,7 @@ const GROUPS: [RegExp, string[]][] = [
   [/\b(rubin|robin|sales report)\b/i, ["robin_report"]],
   [/\b(tasks?|jobs?|agents?|stop|pause|cancel)\b/i, ["task_control"]],
   [/\b(open|launch|start)\b/i, ["open_app"]],
+  [/\b(second|secondary|2nd|other|another)\s+(laptop|pc|computer|system|machine)\b/i, ["second_pc"]],
 ];
 
 export function pickTools<T extends { name: string }>(tools: T[], message: string, recent: string[] = []): T[] {

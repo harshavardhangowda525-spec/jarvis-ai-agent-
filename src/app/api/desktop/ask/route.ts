@@ -7,6 +7,7 @@ import { runAgent } from "@/lib/ai/agent";
 import { recordActivity } from "@/lib/activity/record";
 import { isTrivialCommand } from "@/lib/activity/tool-events";
 import { heardContext, recentHeard } from "@/lib/desktop/heard";
+import { sayToSecondPc } from "@/lib/second-pc/hub";
 import { summaryPopup, type Popup } from "@/lib/desktop/popups";
 
 export const runtime = "nodejs";
@@ -27,6 +28,12 @@ export async function POST(req: Request) {
     const user = await callerUser(req);
     if (!rateLimit(`orb:${user.id}`, 30, 60_000).allowed) return fail("Slow down — too many commands.", 429);
     const { text } = Body.parse(await req.json());
+    // "… on my second laptop": straight to that PC, before the database and the brain
+    const there = await sayToSecondPc(text);
+    if (there) {
+      void recordActivity(user.id, { category: "command", agent: "JARVIS", source: "laptop", action: text, result: there.slice(0, 220), status: "info" }).catch(() => {});
+      return ok({ reply: there, did: [], error: null, popup: null, navigate: null, openUrl: null });
+    }
     const db = getDb();
     const [profile, found] = await Promise.all([
       db.profile.findUnique({ where: { userId: user.id } }),

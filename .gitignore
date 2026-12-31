@@ -66,5 +66,7 @@ desktop/*/node_modules
 /tools/calls-audio/
 .env.local.*
 .no-autostart
+.second-pc.json
+/JARVIS-Second-PC/
 voice-check.wav
 /tools/platform-tools/

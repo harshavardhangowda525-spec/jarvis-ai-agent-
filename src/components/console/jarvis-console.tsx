@@ -30,6 +30,7 @@ import { QuoteView, type QuotePrint } from "@/components/quote/quote-view";
 import { isRecall } from "@/lib/recall-intent";
 import { AgentDock, type DockApi } from "@/components/agent-dock/agent-dock";
 import { JOB_AGENTS, type JobAgent } from "@/lib/jobs/brief";
+import { mentionsSecondPc } from "../../../operator/src/second/words.mjs";
 import { inIndia, parseOpenLinkRef, parseOpenSite, pickLink, type SiteTarget } from "@/lib/open-site";
 import { installedAppNames, openLocalApp, openUrlOnPc, parseBrowserSearch, parseOpenApp, planOpen, refreshInstalledApps, ultronKnown } from "@/lib/local-apps";
 import { parseMemoryCommand } from "@/lib/memory/intent";
@@ -631,6 +632,14 @@ export function JarvisConsole({ userName }: { assistantName: string; userName: s
         agent.appendLocalExchange(t, answer);
         if (voiceStarted && !voice.muted && voice.enabled) voice.speak(answer);
       };
+
+      // ===== "open TradingView on my second laptop" → that PC, straight away (never this one) =====
+      if (mentionsSecondPc(t)) {
+        fetch("/api/second-pc/say", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: t }) })
+          .then(async (r) => { const j = await r.json().catch(() => null); if (r.ok && j?.data?.reply) reply(j.data.reply); else agent.send(t); })
+          .catch(() => reply("I couldn't reach JARVIS on this PC just now, so nothing was done on the second one."));
+        return;
+      }
 
       // ===== memory: "remember that …", "forget …", "what do you remember?" =====
       // Saved straight to the database (shared by every agent and brain) — no AI

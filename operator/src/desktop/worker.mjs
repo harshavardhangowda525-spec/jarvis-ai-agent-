@@ -29,9 +29,9 @@ const HANDS_DIR = path.resolve(__dirname, "../../.hands");
  * PowerShell script that clicks, types and reads the screen, so this is a
  * normal small program instead (and much faster: it stays running).
  */
-export function buildHands({ platform = process.platform, exec = execFileSync, env = process.env } = {}) {
+export function buildHands({ platform = process.platform, exec = execFileSync, env = process.env, orb = true } = {}) {
   if (platform !== "win32") return null;
-  const hash = createHash("sha1").update(fs.readFileSync(HANDS_CS)).update(fs.readFileSync(ORB_CS)).digest("hex").slice(0, 10);
+  const hash = createHash("sha1").update(fs.readFileSync(HANDS_CS)).update(orb ? fs.readFileSync(ORB_CS) : "no orb").digest("hex").slice(0, 10);
   const exe = path.join(HANDS_DIR, `jarvis-hands-${hash}.exe`);
   if (fs.existsSync(exe)) return exe;
   fs.mkdirSync(HANDS_DIR, { recursive: true });
@@ -44,8 +44,9 @@ export function buildHands({ platform = process.platform, exec = execFileSync, e
   // the corner orb's ears: Windows' own offline speech recognition (System.Speech, part of .NET Framework)
   const speech = ["/define:SPEECH", "/r:System.Speech.dll"];
   // last resort: without the corner orb, so calls and laptop control never break because of it
-  const defs = [[...uia, ...speech], [...speech], [...uia], [], [...uia, "/define:NOORB"], ["/define:NOORB"]];
-  log.info("[hands] building JARVIS's hands and corner orb for this PC (once)…");
+  const noOrb = [[...uia, "/define:NOORB"], ["/define:NOORB"]]; // all the second PC ever gets
+  const defs = orb ? [[...uia, ...speech], [...speech], [...uia], [], ...noOrb] : noOrb;
+  log.info(`[hands] building JARVIS's hands${orb ? " and corner orb" : ""} for this PC (once)…`);
   let built = false, why = "";
   for (const extra of defs) {
     // csc wants one /define with all symbols

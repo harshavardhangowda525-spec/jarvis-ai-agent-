@@ -1,11 +1,15 @@
 import "server-only";
 import type { AgentEvent } from "@/lib/ai/agent";
+import { sayToSecondPc } from "@/lib/second-pc/hub";
 import { leadCommand, manualPost } from "./manual";
 
 // Called only by the signed-in chat / paired orb routes, before adding context.
 // A manual command executes once, without a model round trip or model arguments.
 export async function* manualTurn(req: Request, userId: string, raw: string, signal: AbortSignal,
   otherwise: AsyncGenerator<AgentEvent>): AsyncGenerator<AgentEvent> {
+  // "… on my second laptop" (typed chat, phone app): straight to that PC
+  const there = await sayToSecondPc(raw);
+  if (there) { yield { type: "text", delta: there }; yield { type: "done", text: there }; return; }
   const cmd = leadCommand(raw);
   if (!cmd) return yield* otherwise;
   let text = "Do you want a new lead search? Please say the quantity, business type and location, for example “Find 20 gyms in Bengaluru”.";

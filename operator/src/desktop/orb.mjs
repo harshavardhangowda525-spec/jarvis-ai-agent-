@@ -3,6 +3,7 @@ import { isOpenCompass } from "../crm/compass.mjs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, execFile } from "node:child_process";
+import { mentionsSecondPc } from "../second/words.mjs";
 import { log } from "../log.mjs";
 import { readLink } from "../maps/finder.mjs";
 import { hands as sharedHands } from "./worker.mjs";
@@ -363,6 +364,7 @@ export class CornerOrb {
     if (ev === "wake") { if (this.pending || this.steps.length) return; this.cancelVoice(); this.set("listening", { mode: "listening", tag: "MIC", text: "I'm listening… (I'll go when you stop talking)", wave: "1" }); this.idleSoon(12_000); return; }
     if (ev === "summon") return this.summon();
     if (ev === "listen-timeout") { if (this.state === "listening") this.set("idle"); return; }
+    if (ev === "openup" && mentionsSecondPc(a[0])) return this.heard(a[0], a[1] || "");
     if (ev === "openup" || ev === "orb-open") return this.openUp(ev === "openup" ? a[0] || "" : "");
     if (ev === "orb-btn") return this.button(a[0]);
     if (ev === "heard") return this.heard(a[0] || "", a[1] || "");
@@ -388,7 +390,7 @@ export class CornerOrb {
         this.confirmOff = 0;
       }
       if (isCancelShutdown(cmd)) { this.power("cancel"); await this.say("Shutdown cancelled. I'm staying on."); return; }
-      if (isDoneForToday(cmd)) {
+      if (!mentionsSecondPc(cmd) && isDoneForToday(cmd)) {
         await this.say("Done for today, boss? Say yes and I'll shut the laptop down.");
         this.confirmOff = Date.now() + 20_000;
         this.h.cmd("listen");
@@ -396,12 +398,13 @@ export class CornerOrb {
         return;
       }
       if (!cmd || isSmallTalk(cmd) || /^(nothing|never ?mind|cancel|stop)\.?$/i.test(cmd)) { this.set("idle"); return; }
-      if (isRecall(cmd)) { await this.recall(); return; }
-      if (isOpenUp(cmd) || isOpenUp(text)) { await this.openUp(cmd || text); return; }
+      const there = mentionsSecondPc(cmd); // "open up TradingView on my second laptop" is never for this screen
+      if (!there && isRecall(cmd)) { await this.recall(); return; }
+      if (!there && (isOpenUp(cmd) || isOpenUp(text))) { await this.openUp(cmd || text); return; }
       if (isForgetVoice(cmd)) { await this.forgetVoice(); return; }
       if (isLearnVoice(cmd)) { await this.startEnroll(); return; }
       // "open Compass / my CRM": straight to the CRM, signed in (no trip to the server)
-      if (isOpenCompass(cmd) && this.openCompass) {
+      if (!there && isOpenCompass(cmd) && this.openCompass) {
         this.set("working", { mode: "working", tag: "CRM", title: "Opening Compass and signing you in…", wave: "0" });
         const r = await this.openCompass().catch((e) => ({ ok: false, note: `Couldn't open Compass: ${e.message}` }));
         await this.say(r.note, [], { kind: "crm", head: "COMPASS CRM", accent: "#67e8f9", title: r.ok ? "Open in front of you" : "Didn't open", items: [] });
